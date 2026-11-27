@@ -1,4 +1,4 @@
-import {createRenderer} from './gpu.js?v=2';
+import {createRenderer} from './gpu.js?v=3';
 
 function readPoint(event, canvas, rect, size) {
   const pen = event.pointerType === 'pen';
@@ -14,8 +14,8 @@ function readPoint(event, canvas, rect, size) {
     minor: base, angle: Math.atan2(ty, tx), tiltDegrees: Math.round(tilt / radians)};
 }
 
-function dab(mark, destination) {
-  destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle));
+function dab(mark, destination, deposit) {
+  destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit);
 }
 
 export function startStudio(canvas, initialLayers, callbacks) {
@@ -27,6 +27,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   const dirty = new Set();
   let layers = initialLayers, selectedLayer = 0;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
+  let thickness = 0, lightDegrees = 0;
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   const historyState = () => callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -48,7 +49,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         }
       }
       dirty.clear();
-      renderer.present(layers);
+      renderer.present(layers, lightDegrees);
       if (readout !== shown) { callbacks.input(readout); shown = readout; }
       reset = false;
     });
@@ -66,15 +67,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const point = readPoint(event, canvas, rect, brushSize);
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
-    if (!last) dab(point, stroke.marks);
+    if (!last) dab(point, stroke.marks, point.minor * 0.55);
     else {
       const dx = point.x - last.x, dy = point.y - last.y;
-      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / Math.max(.7, Math.min(last.minor, point.minor) * .35)));
+      const distance = Math.hypot(dx, dy);
+      const steps = Math.max(1, Math.ceil(distance / Math.max(.7, Math.min(last.minor, point.minor) * .35)));
       const turn = Math.atan2(Math.sin(point.angle - last.angle), Math.cos(point.angle - last.angle));
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
         dab({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
-          minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t}, stroke.marks);
+          minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t}, stroke.marks, distance / steps);
       }
     }
     dirty.add(stroke);
@@ -91,7 +93,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     inputType = event.pointerType;
     event.preventDefault();
     active = event.pointerId;
-    stroke = {layer: selectedLayer, color: brushColor, marks: [], drawn: 0};
+    stroke = {layer: selectedLayer, color: brushColor, thickness, marks: [], drawn: 0};
     history.push(stroke);
     future.length = 0;
     canvas.setPointerCapture(active);
@@ -157,6 +159,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   connect();
   return {undo, redo, setSize(value) { brushSize = value; },
+    setThickness(value) { thickness = value; },
+    setLightAngle(value) { lightDegrees = value; requestFrame(); },
     setColor(hex) {
       const channels = hex.slice(1).match(/../g);
       brushColor = new Float32Array([...channels.map(channel => parseInt(channel, 16) / 255), 1]);

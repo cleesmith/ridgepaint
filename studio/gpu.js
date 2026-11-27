@@ -3,13 +3,15 @@ const shader = `
 struct Vertex {
   @builtin(position) position: vec4f,
   @location(0) local: vec2f,
+  @location(1) deposit: f32,
 };
 @group(0) @binding(0) var<uniform> page: vec2f;
 @group(0) @binding(1) var<uniform> ink: vec4f;
 
 @vertex fn vertexMain(
   @builtin(vertex_index) index: u32,
-  @location(0) center: vec2f, @location(1) radius: vec2f, @location(2) axis: vec2f
+  @location(0) center: vec2f, @location(1) radius: vec2f, @location(2) axis: vec2f,
+  @location(3) deposit: f32
 ) -> Vertex {
   let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1),
     vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
@@ -17,13 +19,18 @@ struct Vertex {
   let offset = local * radius;
   let pixel = center + axis * offset.x + vec2f(-axis.y, axis.x) * offset.y;
   let clip = pixel / page * vec2f(2,-2) + vec2f(-1,1);
-  return Vertex(vec4f(clip, 0, 1), local);
+  return Vertex(vec4f(clip, 0, 1), local, deposit);
 }
-@fragment fn fragmentMain(vertex: Vertex) -> @location(0) vec4f {
+struct PaintDab {
+  @location(0) color: vec4f,
+  @location(1) height: f32,
+};
+@fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
   let dist = length(vertex.local);
   let edge = clamp(fwidth(dist) * 0.65, 0.01, 0.16);
   let alpha = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, dist);
-  return vec4f(ink.rgb, alpha);
+  let profile = max(0.0, 1.0 - dist * dist);
+  return PaintDab(vec4f(ink.rgb, alpha), ink.w * vertex.deposit * profile * profile);
 }`;
 
 const compositeShader = `
@@ -31,6 +38,14 @@ const compositeShader = `
 @group(0) @binding(1) var upper: texture_2d<f32>;
 // Each pair is effective opacity followed by the Multiply flag.
 @group(0) @binding(2) var<uniform> settings: vec4f;
+@group(0) @binding(3) var baseHeight: texture_2d<f32>;
+@group(0) @binding(4) var upperHeight: texture_2d<f32>;
+@group(0) @binding(5) var<uniform> light: vec2f;
+fn elevation(xy: vec2i) -> f32 {
+  let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
+  let p = clamp(xy, vec2i(0), end);
+  return textureLoad(baseHeight, p, 0).r * settings.x + textureLoad(upperHeight, p, 0).r * settings.z;
+}
 @vertex fn fullScreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   let corners = array<vec2f,3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
   return vec4f(corners[i], 0, 1);
@@ -43,7 +58,17 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, multiply: f32) -> vec3f {
   let xy = vec2i(pos.xy);
   let paper = vec3f(251,250,245) / 255.0;
   let lower = paintOver(paper, textureLoad(base, xy, 0), settings.x, settings.y);
-  return vec4f(paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w), 1);
+  let color = paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
+  if (elevation(xy) <= 0.0) { return vec4f(color, 1); }
+  let dx = elevation(xy + vec2i(1,0)) - elevation(xy - vec2i(1,0));
+  let dy = elevation(xy + vec2i(0,1)) - elevation(xy - vec2i(0,1));
+  let normal = normalize(vec3f(-0.5 * dx, -0.5 * dy, 1));
+  let lamp = normalize(vec3f(light, 0.68));
+  // Normalize against flat paint so a level surface keeps its original color.
+  let contrast = dot(normal, lamp) - lamp.z;
+  let lit = color * (1.0 + 0.72 * min(contrast, 0.0))
+          + (vec3f(1) - color) * 0.45 * max(contrast, 0.0);
+  return vec4f(clamp(lit, vec3f(0), vec3f(1)), 1);
 }`;
 
 export async function createRenderer(canvas, onLoss) {
@@ -58,15 +83,19 @@ export async function createRenderer(canvas, onLoss) {
     const pipeline = await device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: {module, entryPoint: 'vertexMain', buffers: [{
-        arrayStride: 24, stepMode: 'instance', attributes: [
+        arrayStride: 28, stepMode: 'instance', attributes: [
           {shaderLocation: 0, offset: 0, format: 'float32x2'},
           {shaderLocation: 1, offset: 8, format: 'float32x2'},
-          {shaderLocation: 2, offset: 16, format: 'float32x2'}
+          {shaderLocation: 2, offset: 16, format: 'float32x2'},
+          {shaderLocation: 3, offset: 24, format: 'float32'}
         ]
       }]},
       fragment: {module, entryPoint: 'fragmentMain', targets: [{format: 'rgba8unorm', blend: {
         color: {srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha'},
         alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'}
+      }}, {format: 'r16float', blend: {
+        color: {srcFactor: 'one', dstFactor: 'one'},
+        alpha: {srcFactor: 'one', dstFactor: 'one'}
       }}]},
       primitive: {topology: 'triangle-list'}
     });
@@ -81,48 +110,57 @@ export async function createRenderer(canvas, onLoss) {
     if (!context) throw new Error('This browser could not open a WebGPU canvas.');
     context.configure({device, format, alphaMode: 'opaque'});
     const size = [canvas.width, canvas.height];
-    const views = Array.from({length: 2}, () => device.createTexture({
-      size, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+    const layerViews = format => Array.from({length: 2}, () => device.createTexture({
+      size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
     }).createView());
+    const views = layerViews('rgba8unorm');
+    const heights = layerViews('r16float');
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(16), settings = uniform(16);
+    const page = uniform(8), ink = uniform(16), settings = uniform(16), light = uniform(8);
     device.queue.writeBuffer(page, 0, new Float32Array(size));
     const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}
     ]});
     const compositeGroup = device.createBindGroup({layout: compositePipeline.getBindGroupLayout(0), entries: [
-      {binding: 0, resource: views[0]}, {binding: 1, resource: views[1]}, {binding: 2, resource: {buffer: settings}}
+      {binding: 0, resource: views[0]}, {binding: 1, resource: views[1]}, {binding: 2, resource: {buffer: settings}},
+      {binding: 3, resource: heights[0]}, {binding: 4, resource: heights[1]}, {binding: 5, resource: {buffer: light}}
     ]});
     const batchSize = 4096;
-    const instances = device.createBuffer({size: batchSize * 24,
+    const instances = device.createBuffer({size: batchSize * 28,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {
       clear() {
         const encoder = device.createCommandEncoder();
-        for (const view of views) {
+        for (const view of [...views, ...heights]) {
           encoder.beginRenderPass({colorAttachments: [{view, loadOp: 'clear', storeOp: 'store',
             clearValue: {r: 0, g: 0, b: 0, a: 0}}]}).end();
         }
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start) {
-        device.queue.writeBuffer(ink, 0, stroke.color);
-        for (let offset = start; offset < stroke.marks.length; offset += batchSize * 6) {
-          const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * 6));
+        const paint = new Float32Array(stroke.color);
+        paint[3] = stroke.thickness / 100;
+        device.queue.writeBuffer(ink, 0, paint);
+        for (let offset = start; offset < stroke.marks.length; offset += batchSize * 7) {
+          const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * 7));
           device.queue.writeBuffer(instances, 0, data);
           const encoder = device.createCommandEncoder();
-          const pass = encoder.beginRenderPass({colorAttachments: [{view: views[stroke.layer],
-            loadOp: 'load', storeOp: 'store'}]});
+          const pass = encoder.beginRenderPass({colorAttachments: [
+            {view: views[stroke.layer], loadOp: 'load', storeOp: 'store'},
+            {view: heights[stroke.layer], loadOp: 'load', storeOp: 'store'}
+          ]});
           pass.setPipeline(pipeline);
           pass.setBindGroup(0, group);
           pass.setVertexBuffer(0, instances);
-          pass.draw(6, data.length / 6);
+          pass.draw(6, data.length / 7);
           pass.end();
           device.queue.submit([encoder.finish()]);
         }
       },
-      present(layers) {
+      present(layers, lightDegrees) {
+        const angle = lightDegrees * Math.PI / 180;
+        device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle)]));
         const values = new Float32Array(4);
         layers.forEach((layer, index) => {
           values[index * 2] = layer.visible ? layer.opacity / 100 : 0;

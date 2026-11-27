@@ -1,5 +1,5 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=2';
+import {startStudio} from './brush.js?v=3';
 
 const newLayer = () => ({visible: true, opacity: 100, mode: 'normal'});
 
@@ -7,7 +7,10 @@ function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
   const [layers, setLayers] = useState(() => [newLayer()]);
   const [selected, setSelected] = useState(0);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(null);
+  const surfaceButton = useRef(null);
+  const [thickness, setThickness] = useState(0);
+  const [lightAngle, setLightAngle] = useState(0);
   const [status, setStatus] = useState({kind: 'starting', text: 'Starting WebGPU…'});
   const [buttons, setButtons] = useState([false, false]);
   const [size, setSize] = useState(18);
@@ -46,8 +49,23 @@ function App() {
       h('label', {className: 'visibility'}, h('input', {type: 'checkbox', checked: layer.visible,
         'aria-label': 'Show ' + label, onChange: e => changeLayer(index, {visible: e.target.checked})}), 'Visible'));
   }).reverse();
-  const panel = open && h('section', {id: 'layers-panel', className: 'panel', 'aria-label': 'Layers',
-    onKeyDown: e => { if (e.key === 'Escape') { setOpen(false); layersButton.current?.focus(); } }},
+  const surfacePanel = open === 'surface' && h('section', {id: 'surface-panel', className: 'panel',
+    'aria-label': 'Paint surface',
+    onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); surfaceButton.current?.focus(); } }},
+    h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
+      'aria-label': 'Brush thickness', value: thickness, onChange: e => {
+        const value = +e.target.value;
+        setThickness(value);
+        engine.current?.setThickness(value);
+      }}), h('output', null, thickness + '%')),
+    h('label', {className: 'property'}, 'Light angle', h('input', {type: 'range', min: 0, max: 360,
+      'aria-label': 'Light angle', value: lightAngle, onChange: e => {
+        const value = +e.target.value;
+        setLightAngle(value);
+        engine.current?.setLightAngle(value);
+      }}), h('output', null, lightAngle + '°')));
+  const panel = open === 'layers' && h('section', {id: 'layers-panel', className: 'panel', 'aria-label': 'Layers',
+    onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); layersButton.current?.focus(); } }},
     layers.length === 1 && h('button', {type: 'button', className: 'add',
       onClick: () => updateLayers([...layers, newLayer()], 1)}, '+ Add layer'),
     h('div', {className: 'rows'}, ...layerRows),
@@ -69,8 +87,11 @@ function App() {
         'aria-label': 'Brush size', onChange: e => { setSize(+e.target.value); engine.current?.setSize(+e.target.value); }}),
         h('output', null, size + ' px')),
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
-        'aria-label': 'Layers, painting on Layer ' + (selected + 1), 'aria-expanded': open, 'aria-controls': 'layers-panel',
-        onClick: () => setOpen(!open)}, 'Layers · ' + (selected + 1)), panel),
+        'aria-label': 'Layers, painting on Layer ' + (selected + 1), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
+        onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (selected + 1)), panel),
+      h('div', {className: 'layers'}, h('button', {type: 'button', ref: surfaceButton, className: 'layers-button',
+        'aria-expanded': open === 'surface', 'aria-controls': 'surface-panel',
+        onClick: () => setOpen(open === 'surface' ? null : 'surface')}, 'Surface'), surfacePanel),
       h('div', {className: 'history'}, ...['undo', 'redo'].map((action, i) => h('button', {key: action,
         type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo stroke' : 'Redo stroke',
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
