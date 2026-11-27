@@ -1,5 +1,5 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=4';
+import {startStudio} from './brush.js?v=5.1';
 
 const newLayer = () => ({visible: true, opacity: 100, mode: 'normal'});
 
@@ -84,9 +84,10 @@ function App() {
       h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
         h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
           setColor(e.target.value); engine.current?.setColor(e.target.value); }})),
-      h('select', {'aria-label': 'Brush', title: 'Brush', value: brush,
+      h('select', {'aria-label': 'Painting tool', title: 'Painting tool', value: brush,
         onChange: e => { const kind = e.target.value; setBrush(kind); engine.current?.setBrush(kind); }},
-        h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Flat bristle')),
+        h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Flat bristle'),
+        h('option', {value: 'knife'}, 'Palette knife')),
       h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: 3, max: 56, value: size,
         'aria-label': 'Brush size', onChange: e => { setSize(+e.target.value); engine.current?.setSize(+e.target.value); }}),
         h('output', null, size + ' px')),

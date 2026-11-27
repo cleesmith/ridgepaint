@@ -1,3 +1,6 @@
+import {createKnife} from './knife.js?v=5.1';
+import {createPaperGrain} from './paper.js?v=5';
+
 // Each paint layer retains premultiplied color and coverage. Only the final composite goes to the canvas.
 const shader = `
 struct Vertex {
@@ -59,6 +62,7 @@ const compositeShader = `
 @group(0) @binding(3) var baseHeight: texture_2d<f32>;
 @group(0) @binding(4) var upperHeight: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> light: vec2f;
+@group(0) @binding(6) var paperGrain: texture_2d<f32>;
 fn elevation(xy: vec2i) -> f32 {
   let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
   let p = clamp(xy, vec2i(0), end);
@@ -76,8 +80,12 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, multiply: f32) -> vec3f {
   let xy = vec2i(pos.xy);
   let paper = vec3f(251,250,245) / 255.0;
   let lower = paintOver(paper, textureLoad(base, xy, 0), settings.x, settings.y);
-  let color = paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
-  if (elevation(xy) <= 0.0) { return vec4f(color, 1); }
+  let pigment = paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
+  let height = elevation(xy);
+  let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), 0).rg * 2.0 - vec2f(1.0);
+  let tooth = (0.13 * dot(slope, light) - 0.012) / (1.0 + 2.0 * height);
+  let color = pigment * (1.0 + tooth);
+  if (height <= 0.0) { return vec4f(color, 1); }
   let dx = elevation(xy + vec2i(1,0)) - elevation(xy - vec2i(1,0));
   let dy = elevation(xy + vec2i(0,1)) - elevation(xy - vec2i(0,1));
   let normal = normalize(vec3f(-0.5 * dx, -0.5 * dy, 1));
@@ -118,9 +126,10 @@ export async function createRenderer(canvas, onLoss) {
       primitive: {topology: 'triangle-list'}
     });
     const mixModule = device.createShaderModule({code: compositeShader});
+    const fullScreen = {module: mixModule, entryPoint: 'fullScreen'};
     const compositePipeline = await device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: {module: mixModule, entryPoint: 'fullScreen'},
+      vertex: fullScreen,
       fragment: {module: mixModule, entryPoint: 'composite', targets: [{format}]},
       primitive: {topology: 'triangle-list'}
     });
@@ -128,11 +137,15 @@ export async function createRenderer(canvas, onLoss) {
     if (!context) throw new Error('This browser could not open a WebGPU canvas.');
     context.configure({device, format, alphaMode: 'opaque'});
     const size = [canvas.width, canvas.height];
-    const layerViews = format => Array.from({length: 2}, () => device.createTexture({
-      size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
-    }).createView());
-    const views = layerViews('rgba8unorm');
-    const heights = layerViews('r16float');
+    const layerTextures = format => Array.from({length: 2}, () => device.createTexture({
+      size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    }));
+    const colors = layerTextures('rgba8unorm'), relief = layerTextures('r16float');
+    const views = colors.map(texture => texture.createView());
+    const heights = relief.map(texture => texture.createView());
+    const [paper, pushPaint] = await Promise.all([
+      createPaperGrain(device, fullScreen), createKnife(device, size, colors, relief)
+    ]);
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const page = uniform(8), ink = uniform(32), settings = uniform(16), light = uniform(8);
     device.queue.writeBuffer(page, 0, new Float32Array(size));
@@ -141,7 +154,8 @@ export async function createRenderer(canvas, onLoss) {
     ]});
     const compositeGroup = device.createBindGroup({layout: compositePipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: views[0]}, {binding: 1, resource: views[1]}, {binding: 2, resource: {buffer: settings}},
-      {binding: 3, resource: heights[0]}, {binding: 4, resource: heights[1]}, {binding: 5, resource: {buffer: light}}
+      {binding: 3, resource: heights[0]}, {binding: 4, resource: heights[1]}, {binding: 5, resource: {buffer: light}},
+      {binding: 6, resource: paper}
     ]});
     const batchSize = 4096;
     const instances = device.createBuffer({size: batchSize * 28,
@@ -157,6 +171,7 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start) {
+        if (stroke.tool === 'knife') { pushPaint(stroke, start); return; }
         const paint = new Float32Array(8);
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;

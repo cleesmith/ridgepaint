@@ -1,4 +1,4 @@
-import {createRenderer} from './gpu.js?v=4';
+import {createRenderer} from './gpu.js?v=5.1';
 
 function readPoint(event, canvas, rect, size) {
   const pen = event.pointerType === 'pen';
@@ -18,11 +18,32 @@ function dab(mark, destination, deposit) {
   destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit);
 }
 
+// Preserve a consistent push distance regardless of how often the browser sends events.
+function knifeSteps(anchor, point, marks, flush) {
+  const dx = point.x - anchor.x, dy = point.y - anchor.y;
+  const distance = Math.hypot(dx, dy);
+  const spacing = Math.max(0.5, Math.min(7, point.major * 0.18));
+  if (distance < 0.001 || (distance < spacing && !flush)) return anchor;
+  const count = flush ? Math.ceil(distance / spacing) : Math.floor(distance / spacing);
+  let next = anchor;
+  for (let i = 1; i <= count; i++) {
+    const t = Math.min(1, i * spacing / distance);
+    const previous = next;
+    next = {x: anchor.x + t * dx, y: anchor.y + t * dy,
+      major: anchor.major + (point.major - anchor.major) * t};
+    const moveX = next.x - previous.x, moveY = next.y - previous.y;
+    if (Math.hypot(moveX, moveY) >= 0.001) {
+      marks.push({x: previous.x, y: previous.y, dx: moveX, dy: moveY, radius: Math.max(1.5, next.major)});
+    }
+  }
+  return next;
+}
+
 export function startStudio(canvas, initialLayers, callbacks) {
   const events = new AbortController();
   const history = [];
   const future = [];
-  let active = null, last = null, stroke = null;
+  let active = null, last = null, stroke = null, knifeAnchor = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
   let layers = initialLayers, selectedLayer = 0;
@@ -57,6 +78,18 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function finish() {
     if (active === null) return;
+    if (stroke.tool === 'knife' && stroke === history.at(-1)) {
+      if (last && knifeAnchor) knifeSteps(knifeAnchor, last, stroke.marks, true);
+      if (stroke.marks.length) {
+        dirty.add(stroke);
+        future.length = 0;
+        requestFrame();
+      } else {
+        history.pop();
+        dirty.delete(stroke);
+      }
+    }
+    knifeAnchor = null;
     // A tap has no travel direction. Print the flat tip at its contact angle.
     if (stroke === history.at(-1) && stroke.tufts && !stroke.marks.length && last) {
       dab(last, stroke.marks, last.minor * 0.55);
@@ -74,6 +107,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const point = readPoint(event, canvas, rect, brushSize);
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
+    if (stroke.tool === 'knife') {
+      knifeAnchor = knifeAnchor ? knifeSteps(knifeAnchor, point, stroke.marks, false) : point;
+      last = point;
+      dirty.add(stroke);
+      return;
+    }
     if (stroke.tufts) point.minor = Math.max(0.75, point.minor * 0.32);
     if (!last) {
       // Orient the first bristle impression from the first motion sample.
@@ -121,9 +160,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
     event.preventDefault();
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
-    stroke = {layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
+    stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
     history.push(stroke);
-    future.length = 0;
+    if (brushKind !== 'knife') future.length = 0;
     canvas.setPointerCapture(active);
     sample(event, canvas.getBoundingClientRect());
     historyState();
