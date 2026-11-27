@@ -6,7 +6,12 @@ struct Vertex {
   @location(1) deposit: f32,
 };
 @group(0) @binding(0) var<uniform> page: vec2f;
-@group(0) @binding(1) var<uniform> ink: vec4f;
+struct BrushPaint {
+  rgb: vec3f,
+  thickness: f32,
+  tufts: f32,
+};
+@group(0) @binding(1) var<uniform> ink: BrushPaint;
 
 @vertex fn vertexMain(
   @builtin(vertex_index) index: u32,
@@ -26,11 +31,24 @@ struct PaintDab {
   @location(1) height: f32,
 };
 @fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
-  let dist = length(vertex.local);
+  var dist = length(vertex.local);
+  var contact = 1.0;
+  var relief = 1.0;
+  if (ink.tufts > 0.0) {
+    // A flat ferrule leaves a squared footprint with rounded corners.
+    let square = vertex.local * vertex.local;
+    dist = sqrt(sqrt(dot(square, square)));
+    let x = vertex.local.x;
+    let phase = x * ink.tufts * 0.5 + 0.11 * sin(5.0 * x) + 0.04 * sin(13.0 * x);
+    let tuft = 0.5 + 0.5 * cos(6.2831853 * phase);
+    let filterWidth = clamp(fwidth(phase), 0.015, 0.22);
+    contact = smoothstep(0.20 - filterWidth, 0.20 + filterWidth, tuft);
+    relief = contact * (0.32 + 0.68 * tuft);
+  }
   let edge = clamp(fwidth(dist) * 0.65, 0.01, 0.16);
-  let alpha = 1.0 - smoothstep(1.0 - edge, 1.0 + edge, dist);
+  let alpha = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, dist)) * contact;
   let profile = max(0.0, 1.0 - dist * dist);
-  return PaintDab(vec4f(ink.rgb, alpha), ink.w * vertex.deposit * profile * profile);
+  return PaintDab(vec4f(ink.rgb, alpha), ink.thickness * vertex.deposit * profile * profile * relief);
 }`;
 
 const compositeShader = `
@@ -116,7 +134,7 @@ export async function createRenderer(canvas, onLoss) {
     const views = layerViews('rgba8unorm');
     const heights = layerViews('r16float');
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(16), settings = uniform(16), light = uniform(8);
+    const page = uniform(8), ink = uniform(32), settings = uniform(16), light = uniform(8);
     device.queue.writeBuffer(page, 0, new Float32Array(size));
     const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}
@@ -139,8 +157,10 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start) {
-        const paint = new Float32Array(stroke.color);
+        const paint = new Float32Array(8);
+        paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
+        paint[4] = stroke.tufts;
         device.queue.writeBuffer(ink, 0, paint);
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * 7) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * 7));

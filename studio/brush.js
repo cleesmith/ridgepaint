@@ -1,4 +1,4 @@
-import {createRenderer} from './gpu.js?v=3';
+import {createRenderer} from './gpu.js?v=4';
 
 function readPoint(event, canvas, rect, size) {
   const pen = event.pointerType === 'pen';
@@ -28,6 +28,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let layers = initialLayers, selectedLayer = 0;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, lightDegrees = 0;
+  let brushKind = 'round';
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   const historyState = () => callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -56,6 +57,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function finish() {
     if (active === null) return;
+    // A tap has no travel direction. Print the flat tip at its contact angle.
+    if (stroke === history.at(-1) && stroke.tufts && !stroke.marks.length && last) {
+      dab(last, stroke.marks, last.minor * 0.55);
+      dirty.add(stroke);
+      requestFrame();
+    }
     const id = active;
     active = null;
     last = null;
@@ -67,12 +74,32 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const point = readPoint(event, canvas, rect, brushSize);
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
-    if (!last) dab(point, stroke.marks, point.minor * 0.55);
-    else {
+    if (stroke.tufts) point.minor = Math.max(0.75, point.minor * 0.32);
+    if (!last) {
+      // Orient the first bristle impression from the first motion sample.
+      if (!stroke.tufts) dab(point, stroke.marks, point.minor * 0.55);
+    } else {
       const dx = point.x - last.x, dy = point.y - last.y;
       const distance = Math.hypot(dx, dy);
-      const steps = Math.max(1, Math.ceil(distance / Math.max(.7, Math.min(last.minor, point.minor) * .35)));
-      const turn = Math.atan2(Math.sin(point.angle - last.angle), Math.cos(point.angle - last.angle));
+      if (stroke.tufts && distance < 0.01) return;
+      let turn;
+      if (stroke.tufts) {
+        const normal = Math.atan2(dy, dx) + Math.PI / 2;
+        if (!stroke.marks.length) {
+          last.angle = normal;
+          dab(last, stroke.marks, last.minor * 0.55);
+        }
+        // The tip is symmetric. Reversing direction does not flip the bristles.
+        const delta = normal - last.angle;
+        const shortestTurn = 0.5 * Math.atan2(Math.sin(2 * delta), Math.cos(2 * delta));
+        turn = shortestTurn * (1 - Math.exp(-distance / Math.max(1, point.major * 0.18)));
+        point.angle = last.angle + turn;
+      } else {
+        turn = Math.atan2(Math.sin(point.angle - last.angle), Math.cos(point.angle - last.angle));
+      }
+      const travel = distance + Math.abs(turn) * (stroke.tufts ? point.major : 0);
+      const spacing = Math.max(.7, Math.min(last.minor, point.minor) * .35);
+      const steps = Math.max(1, Math.ceil(travel / spacing));
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
         dab({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
@@ -93,7 +120,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     inputType = event.pointerType;
     event.preventDefault();
     active = event.pointerId;
-    stroke = {layer: selectedLayer, color: brushColor, thickness, marks: [], drawn: 0};
+    const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
+    stroke = {layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
     history.push(stroke);
     future.length = 0;
     canvas.setPointerCapture(active);
@@ -159,6 +187,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   connect();
   return {undo, redo, setSize(value) { brushSize = value; },
+    setBrush(kind) { brushKind = kind; },
     setThickness(value) { thickness = value; },
     setLightAngle(value) { lightDegrees = value; requestFrame(); },
     setColor(hex) {
