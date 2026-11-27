@@ -1,50 +1,81 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js';
+import {startStudio} from './brush.js?v=2';
 
-const paths = {
-  logo: 'm3 17 7-11m-1 13L18 5m-1 13 4-6',
-  brush: 'm9 14 9-10c1-1 3 0 2 2l-8 11m-3-3c-5 0-2 5-6 6 4 1 9 0 9-3z',
-  undo: 'M8 5 3 10l5 5M4 10h10a6 6 0 0 1 6 6v2',
-  redo: 'm16 5 5 5-5 5m4-5H10a6 6 0 0 0-6 6v2'
-};
-function icon(name) {
-  return h('svg', {viewBox: '0 0 24 24', 'aria-hidden': true, fill: 'none',
-    stroke: 'currentColor', strokeWidth: name === 'logo' ? 2.8 : 1.7, strokeLinecap: 'round',
-    strokeLinejoin: 'round'}, h('path', {d: paths[name]}));
-}
-const portrait = window.innerHeight > window.innerWidth;
-const width = portrait ? 960 : 1440;
-const height = portrait ? 1200 : 960;
+const newLayer = () => ({visible: true, opacity: 100, mode: 'normal'});
+
 function App() {
-  const canvas = useRef(null), engine = useRef(null), input = useRef(null);
+  const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
+  const [layers, setLayers] = useState(() => [newLayer()]);
+  const [selected, setSelected] = useState(0);
+  const [open, setOpen] = useState(false);
   const [status, setStatus] = useState({kind: 'starting', text: 'Starting WebGPU…'});
   const [buttons, setButtons] = useState([false, false]);
   const [size, setSize] = useState(18);
+  const [color, setColor] = useState('#213029');
+
   useEffect(() => {
-    engine.current = startStudio(canvas.current, {
+    const surface = canvas.current;
+    const rect = surface.parentElement.getBoundingClientRect();
+    const scale = Math.min(window.devicePixelRatio || 1, 2048 / Math.max(rect.width, rect.height),
+      Math.sqrt(2200000 / Math.max(1, rect.width * rect.height)));
+    surface.width = Math.max(1, Math.round(rect.width * scale));
+    surface.height = Math.max(1, Math.round(rect.height * scale));
+    surface.style.setProperty('--ratio', surface.width / surface.height);
+    engine.current = startStudio(surface, layers, {
       status: (kind, text) => setStatus({kind, text}),
       history: (undo, redo) => setButtons([undo, redo]),
       input: text => { if (input.current) input.current.textContent = text; }
     });
     return () => engine.current.dispose();
   }, []);
-  const historyButton = (action, label, enabled) => h('button', {type:'button', disabled: !enabled,
-    title: label, 'aria-label': label, onClick: () => engine.current?.[action]()}, icon(action), h('span', null, label));
-  return h('main', {className:'app'},
-    h('header', null,
-      h('div', {className:'brand'}, h('span', {className:'logo'}, icon('logo')), h('strong',null,'RidgePaint'),
-        h('span',{className:'study'},'Brush study')),
-      h('div',{className:'history'},historyButton('undo','Undo',buttons[0]),historyButton('redo','Redo',buttons[1]))),
-    h('section',{className:'desk','aria-label':'Painting workspace'},
-      h('div',{className:'board'},h('div',{className:'frame'},
-        h('canvas',{ref:canvas,width,height,style:{'--ratio':width/height},'aria-label':'Painting canvas'})),
-        status.kind === 'error' && h('div',{className:'notice',role:'alert'},h('span',null,status.text))),
-      h('div',{className:'dock'},
-        h('div',{className:'tool'},h('span',{className:'tool-icon'},icon('brush')),'Round brush'),
-        h('label',{className:'adjust'},'Size',h('input',{type:'range',min:3,max:56,value:size,
-          'aria-label':'Brush size',onChange:event => { const value=Number(event.target.value); setSize(value); engine.current?.setSize(value); }}),
-          h('output',null,size+' px')))),
-    h('footer',null,h('span',{className:'status',role:'status'},h('i',{className:'dot '+status.kind}),
-      status.kind==='error'?'WebGPU unavailable':status.text),h('span',{ref:input},'Tilt a pen to widen the stroke.')));
+
+  function updateLayers(next, index) {
+    setLayers(next);
+    setSelected(index);
+    engine.current?.setLayers(next, index);
+  }
+  function changeLayer(index, patch) {
+    updateLayers(layers.map((layer, i) => i === index ? {...layer, ...patch} : layer), selected);
+  }
+  const active = layers[selected];
+  const layerRows = layers.map((layer, index) => {
+    const label = 'Layer ' + (index + 1);
+    return h('div', {className: 'layer-row', key: index},
+      h('button', {type: 'button', className: 'select-layer', 'aria-pressed': selected === index,
+        onClick: () => updateLayers(layers, index)}, label),
+      h('label', {className: 'visibility'}, h('input', {type: 'checkbox', checked: layer.visible,
+        'aria-label': 'Show ' + label, onChange: e => changeLayer(index, {visible: e.target.checked})}), 'Visible'));
+  }).reverse();
+  const panel = open && h('section', {id: 'layers-panel', className: 'panel', 'aria-label': 'Layers',
+    onKeyDown: e => { if (e.key === 'Escape') { setOpen(false); layersButton.current?.focus(); } }},
+    layers.length === 1 && h('button', {type: 'button', className: 'add',
+      onClick: () => updateLayers([...layers, newLayer()], 1)}, '+ Add layer'),
+    h('div', {className: 'rows'}, ...layerRows),
+    h('label', {className: 'property'}, 'Blend mode', h('select', {value: active.mode,
+      onChange: e => changeLayer(selected, {mode: e.target.value})},
+      h('option', {value: 'normal'}, 'Normal'), h('option', {value: 'multiply'}, 'Multiply'))),
+    h('label', {className: 'property'}, 'Opacity', h('input', {type: 'range', min: 0, max: 100,
+      'aria-label': 'Layer opacity', value: active.opacity, onChange: e => changeLayer(selected, {opacity: +e.target.value})}),
+      h('output', null, active.opacity + '%')));
+  return h('main', {className: 'studio'},
+    h('div', {className: 'surface'},
+      h('canvas', {ref: canvas, 'aria-label': 'Painting canvas'}),
+      status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
+    h('div', {className: 'controls', role: 'group', 'aria-label': 'Painting controls'},
+      h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
+        h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
+          setColor(e.target.value); engine.current?.setColor(e.target.value); }})),
+      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: 3, max: 56, value: size,
+        'aria-label': 'Brush size', onChange: e => { setSize(+e.target.value); engine.current?.setSize(+e.target.value); }}),
+        h('output', null, size + ' px')),
+      h('div', {className: 'layers'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
+        'aria-label': 'Layers, painting on Layer ' + (selected + 1), 'aria-expanded': open, 'aria-controls': 'layers-panel',
+        onClick: () => setOpen(!open)}, 'Layers · ' + (selected + 1)), panel),
+      h('div', {className: 'history'}, ...['undo', 'redo'].map((action, i) => h('button', {key: action,
+        type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo stroke' : 'Redo stroke',
+        onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
+      h('div', {className: 'readout'}, h('span', {className: 'status', role: 'status'},
+        status.kind === 'error' ? 'WebGPU unavailable' : status.text),
+        h('span', {ref: input, className: 'input-status'}))));
 }
 createRoot(document.getElementById('studio')).render(h(App));

@@ -1,4 +1,4 @@
-import {createRenderer} from './gpu.js';
+import {createRenderer} from './gpu.js?v=2';
 
 function readPoint(event, canvas, rect, size) {
   const pen = event.pointerType === 'pen';
@@ -18,13 +18,16 @@ function dab(mark, destination) {
   destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle));
 }
 
-export function startStudio(canvas, callbacks) {
+export function startStudio(canvas, initialLayers, callbacks) {
   const events = new AbortController();
   const history = [];
   const future = [];
   let active = null, last = null, stroke = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
-  let pending = [], brushSize = 18, inputType = '', readout = '', shown = '';
+  const dirty = new Set();
+  let layers = initialLayers, selectedLayer = 0;
+  let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
+  let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   const historyState = () => callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
   function requestFrame() {
@@ -33,12 +36,20 @@ export function startStudio(canvas, callbacks) {
       frame = 0;
       if (!renderer) return;
       if (reset) {
-        renderer.draw([], true);
-        // Rebuild from retained marks only after undo, redo, or a device reset.
-        for (const marks of history) renderer.draw(marks, false);
-      } else if (pending.length) renderer.draw(pending, false);
+        renderer.clear();
+        for (const item of history) {
+          renderer.draw(item, 0);
+          item.drawn = item.marks.length;
+        }
+      } else {
+        for (const item of dirty) {
+          renderer.draw(item, item.drawn);
+          item.drawn = item.marks.length;
+        }
+      }
+      dirty.clear();
+      renderer.present(layers);
       if (readout !== shown) { callbacks.input(readout); shown = readout; }
-      pending = [];
       reset = false;
     });
   }
@@ -55,8 +66,7 @@ export function startStudio(canvas, callbacks) {
     const point = readPoint(event, canvas, rect, brushSize);
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
-    const begin = stroke.length;
-    if (!last) dab(point, stroke);
+    if (!last) dab(point, stroke.marks);
     else {
       const dx = point.x - last.x, dy = point.y - last.y;
       const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / Math.max(.7, Math.min(last.minor, point.minor) * .35)));
@@ -64,14 +74,14 @@ export function startStudio(canvas, callbacks) {
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
         dab({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
-          minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t}, stroke);
+          minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t}, stroke.marks);
       }
     }
-    for (let i = begin; i < stroke.length; i++) pending.push(stroke[i]);
+    dirty.add(stroke);
     last = point;
   }
   listen(canvas, 'pointerdown', event => {
-    if (!renderer || event.button !== 0) return;
+    if (!renderer || event.button !== 0 || !layers[selectedLayer].visible) return;
     if (active !== null) {
       if (event.pointerType !== 'pen' || inputType !== 'touch') return;
       history.pop();
@@ -81,7 +91,7 @@ export function startStudio(canvas, callbacks) {
     inputType = event.pointerType;
     event.preventDefault();
     active = event.pointerId;
-    stroke = [];
+    stroke = {layer: selectedLayer, color: brushColor, marks: [], drawn: 0};
     history.push(stroke);
     future.length = 0;
     canvas.setPointerCapture(active);
@@ -147,5 +157,15 @@ export function startStudio(canvas, callbacks) {
   }
   connect();
   return {undo, redo, setSize(value) { brushSize = value; },
+    setColor(hex) {
+      const channels = hex.slice(1).match(/../g);
+      brushColor = new Float32Array([...channels.map(channel => parseInt(channel, 16) / 255), 1]);
+    },
+    setLayers(next, selected) {
+      if (selected !== selectedLayer || !next[selected].visible) finish();
+      layers = next;
+      selectedLayer = selected;
+      requestFrame();
+    },
     dispose() { disposed = true; events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }
