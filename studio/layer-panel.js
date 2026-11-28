@@ -175,7 +175,10 @@ export function LayerPanel({layers, order, selected, studio, ready, anchor, upda
             'aria-valuetext':active.opacity+'%',onChange:e=>patch(selected,{opacity:Number(e.target.value)})})),
         h('label',{className:'layer-blend'},'Blend',
           h('select',{value:active.mode,onChange:e=>patch(selected,{mode:e.target.value})},
-            h('option',{value:'normal'},'Normal'),h('option',{value:'multiply'},'Multiply')))),
+            h('option',{value:'normal'},'Normal'),h('option',{value:'multiply'},'Multiply'))),
+        h('label',{className:'layer-alpha-lock'},'Alpha Lock',
+          h('input',{type:'checkbox',checked:active.alphaLocked === true,
+            onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}))),
       ...actions.map(([id,label,disabled])=>h('button',{key:id,type:'button',disabled:!ready || disabled,
         onClick:()=>action(id)},icon(id),label))));
 }

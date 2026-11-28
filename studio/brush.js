@@ -1,10 +1,10 @@
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=12';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=12';
+import {createRenderer} from './gpu.js?v=14';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=13.2';
+import {packPainting, closeImages} from './painting-file.js?v=14';
 import {printResolution} from './image-files.js?v=11';
 import {initialSheet, papers, letter} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -261,12 +261,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function begin(event, map) {
     if (fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
+    if (layers[selectedLayer].alphaLocked && !layerArt(selectedLayer).length) return;
     const {x, y} = map.toPaper(event.clientX, event.clientY);
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     inputType = event.pointerType;
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
+    if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
     if (brushKind === 'pencil') {
       stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
       dryStroke = createPencil(addDryMark);
@@ -452,7 +454,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (value) view.interrupt();
       fileOpen = value;
     },
-    hasPainting() { return history.length > 0 || future.length > 0 || order.length > 1 || Boolean(layers[selectedLayer].name); },
+    hasPainting() { return history.length > 0 || future.length > 0 || order.length > 1 || Boolean(layers[selectedLayer].name || layers[selectedLayer].alphaLocked); },
     async exportFile(format) {
       if (format === 'ridgepaint') {
         return packPainting({layers,order,selectedLayer,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
@@ -503,7 +505,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     setLayers(next, selected) {
       if (allocating || !order.includes(selected) || next.length !== layers.length) return;
-      if (selected !== selectedLayer || !next[selected].visible) finish();
+      if (selected !== selectedLayer || !next[selected].visible ||
+          Boolean(next[selected].alphaLocked) !== Boolean(layers[selected].alphaLocked)) finish();
       layers = next;
       selectedLayer = selected;
       requestFrame();

@@ -2,7 +2,8 @@ import {minScale, maxScale} from './layer-placement.js?v=12';
 import {letter, papers} from './sheet.js?v=9';
 import {openImage} from './image-files.js?v=11';
 
-const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2';
+const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
+const signatures = [originalSignature, stackSignature, alphaSignature];
 const text = new TextEncoder();
 const size = {width:letter.width, height:letter.height, dpi:letter.dpi};
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -23,7 +24,7 @@ function readView(view) {
 
 export async function isPainting(blob) {
   const header = new TextDecoder().decode(await blob.slice(0,8).arrayBuffer());
-  return header === originalSignature || header === stackSignature;
+  return signatures.includes(header);
 }
 
 // The versioned index precedes the binary stroke data and the original image files.
@@ -46,11 +47,15 @@ export function packPainting(project) {
     } else data = new Float32Array(edit.marks);
     pieces.push(data);
     return {tool:edit.tool,layer:edit.layer,color:Array.from(edit.color),thickness:edit.thickness,
-      tufts:edit.tufts,grade:edit.grade,bytes:data.byteLength};
+      tufts:edit.tufts,grade:edit.grade,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
   });
+  // Older builds must not replay an alpha-locked stroke as unrestricted paint.
+  const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
+  if (usesAlphaLock && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size,edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  header.set(text.encode(project.order ? stackSignature : originalSignature));
+  const signature = usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
 }
@@ -91,7 +96,7 @@ function validateStack(project) {
 export async function unpackPainting(blob) {
   expect(blob.size >= 12);
   const header = new TextDecoder().decode(await blob.slice(0,8).arrayBuffer());
-  expect(header === originalSignature || header === stackSignature);
+  expect(signatures.includes(header));
   const length = new DataView(await blob.slice(8,12).arrayBuffer()).getUint32(0,true);
   let offset = 12 + length;
   expect(offset <= blob.size);
@@ -102,10 +107,11 @@ export async function unpackPainting(blob) {
   expect(integer(p.selectedLayer,0,p.layers.length-1) && validSheet(p.sheet) &&
     within(p.lightDegrees,0,360) && within(p.thickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  if (header === stackSignature) validateStack(p);
+  if (header !== originalSignature) validateStack(p);
   else expect(p.order === undefined && p.edits.every(e => e && !e.layout && e.tool !== 'stack'));
   // Names are optional metadata. Older files use their original numbered labels.
   for (const layer of p.layers) {
+    expect(layer.alphaLocked === undefined || typeof layer.alphaLocked === 'boolean');
     if (typeof layer.name === 'string' && layer.name.trim()) layer.name = layer.name.trim();
     else delete layer.name;
   }
@@ -140,6 +146,7 @@ export async function unpackPainting(blob) {
         edits.push({tool:'image',layer:e.layer,image:await openImage(part),marks:[],drawn:0,layout:e.layout});
         continue;
       }
+      expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
       expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
       expect(within(e.thickness,0,100) && integer(e.tufts,0,8) &&
         (e.tool === 'pencil' ? integer(e.grade,1,4) : e.grade === undefined));
@@ -158,7 +165,7 @@ export async function unpackPainting(blob) {
         }
       }
       edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,grade:e.grade,
-        color:new Float32Array(e.color),marks,drawn:0});
+        alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);
     return {layers:p.layers,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,

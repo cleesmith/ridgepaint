@@ -1,5 +1,5 @@
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=12';
+import {createKnife} from './knife.js?v=14';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=9';
 
@@ -44,7 +44,7 @@ struct PaintDab {
   @location(0) color: vec4f,
   @location(1) height: f32,
 };
-@fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
+fn brushDab(vertex: Vertex) -> PaintDab {
   if (ink.charcoal > 0.5) {
     let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
     let grain = textureLoad(paperSurface, xy, 0);
@@ -102,6 +102,18 @@ struct PaintDab {
   let alpha = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, dist)) * contact;
   let profile = max(0.0, 1.0 - dist * dist);
   return PaintDab(vec4f(ink.rgb, alpha), ink.thickness * vertex.deposit * profile * profile * relief);
+}
+@fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
+  return brushDab(vertex);
+}
+@fragment fn lockedPigment(vertex: Vertex) -> @location(0) vec4f {
+  let color = brushDab(vertex).color;
+  return vec4f(color.rgb * color.a, color.a);
+}
+@group(0) @binding(3) var layerPigment: texture_2d<f32>;
+@fragment fn lockedHeight(vertex: Vertex) -> @location(0) f32 {
+  let coverage = textureLoad(layerPigment, vec2i(vertex.position.xy), 0).a;
+  return brushDab(vertex).height * coverage;
 }`;
 
 const compositeShader = `
@@ -164,26 +176,34 @@ export async function createRenderer(canvas, onLoss) {
   try {
     const format = navigator.gpu.getPreferredCanvasFormat();
     const module = device.createShaderModule({code: shader});
-    const pipeline = await device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: {module, entryPoint: 'vertexMain', buffers: [{
-        arrayStride: 32, stepMode: 'instance', attributes: [
-          {shaderLocation: 0, offset: 0, format: 'float32x2'},
-          {shaderLocation: 1, offset: 8, format: 'float32x2'},
-          {shaderLocation: 2, offset: 16, format: 'float32x2'},
-          {shaderLocation: 3, offset: 24, format: 'float32'},
-          {shaderLocation: 4, offset: 28, format: 'float32'}
-        ]
-      }]},
-      fragment: {module, entryPoint: 'fragmentMain', targets: [{format: 'rgba8unorm', blend: {
-        color: {srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha'},
-        alpha: {srcFactor: 'one', dstFactor: 'one-minus-src-alpha'}
-      }}, {format: 'r16float', blend: {
-        color: {srcFactor: 'one', dstFactor: 'one'},
-        alpha: {srcFactor: 'one', dstFactor: 'one'}
-      }}]},
-      primitive: {topology: 'triangle-list'}
-    });
+    const brushVertex = {module, entryPoint: 'vertexMain', buffers: [{
+      arrayStride: 32, stepMode: 'instance', attributes: [
+        {shaderLocation: 0, offset: 0, format: 'float32x2'},
+        {shaderLocation: 1, offset: 8, format: 'float32x2'},
+        {shaderLocation: 2, offset: 16, format: 'float32x2'},
+        {shaderLocation: 3, offset: 24, format: 'float32'},
+        {shaderLocation: 4, offset: 28, format: 'float32'}
+      ]
+    }]};
+    const heightTarget = {format:'r16float', blend:{
+      color:{srcFactor:'one', dstFactor:'one'}, alpha:{srcFactor:'one', dstFactor:'one'}
+    }};
+    function brushPipeline(entryPoint, targets) {
+      return device.createRenderPipelineAsync({layout:'auto', vertex:brushVertex,
+        fragment:{module, entryPoint, targets}, primitive:{topology:'triangle-list'}});
+    }
+    const [pipeline, lockedColorPipeline, lockedHeightPipeline] = await Promise.all([
+      brushPipeline('fragmentMain', [{format:'rgba8unorm', blend:{
+        color:{srcFactor:'src-alpha', dstFactor:'one-minus-src-alpha'},
+        alpha:{srcFactor:'one', dstFactor:'one-minus-src-alpha'}
+      }}, heightTarget]),
+      // Source-atop in premultiplied color. Destination alpha is preserved exactly.
+      brushPipeline('lockedPigment', [{format:'rgba8unorm', blend:{
+        color:{srcFactor:'dst-alpha', dstFactor:'one-minus-src-alpha'},
+        alpha:{srcFactor:'zero', dstFactor:'one'}
+      }}]),
+      brushPipeline('lockedHeight', [heightTarget])
+    ]);
     const mixModule = device.createShaderModule({code: compositeShader});
     const fullScreen = {module: mixModule, entryPoint: 'fullScreen'};
     const compositePipeline = await device.createRenderPipelineAsync({
@@ -214,9 +234,18 @@ export async function createRenderer(canvas, onLoss) {
     const ground = uniform(16);
     let shownSheet = null;
     device.queue.writeBuffer(page, 0, new Float32Array(size));
-    const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
+    const brushEntries = [
       {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}, {binding: 2, resource: paper.view}
-    ]});
+    ];
+    const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0), entries:brushEntries});
+    const lockedColorGroup = device.createBindGroup({layout:lockedColorPipeline.getBindGroupLayout(0), entries:brushEntries});
+    const heightGroups = new WeakMap();
+    function lockedHeightGroup(view) {
+      if (!heightGroups.has(view)) heightGroups.set(view, device.createBindGroup({
+        layout:lockedHeightPipeline.getBindGroupLayout(0), entries:[...brushEntries,{binding:3,resource:view}]
+      }));
+      return heightGroups.get(view);
+    }
     let stackPipeline = null;
     const scratch = [];
     const passes = new Map();
@@ -277,6 +306,14 @@ export async function createRenderer(canvas, onLoss) {
     const batchSize = 4096, floatsPerDab = 8;
     const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
+    function drawDabs(encoder, program, bindings, attachments, count) {
+      const pass = encoder.beginRenderPass({colorAttachments:attachments});
+      pass.setPipeline(program);
+      pass.setBindGroup(0, bindings);
+      pass.setVertexBuffer(0, instances);
+      pass.draw(6, count);
+      pass.end();
+    }
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {prepareLayers, trimLayers, forgetImage: images.forget,
       setSheet(sheet) {
@@ -321,15 +358,18 @@ export async function createRenderer(canvas, onLoss) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));
           device.queue.writeBuffer(instances, 0, data);
           const encoder = device.createCommandEncoder();
-          const pass = encoder.beginRenderPass({colorAttachments: [
-            {view: views[stroke.layer], loadOp: 'load', storeOp: 'store'},
-            {view: heights[stroke.layer], loadOp: 'load', storeOp: 'store'}
-          ]});
-          pass.setPipeline(pipeline);
-          pass.setBindGroup(0, group);
-          pass.setVertexBuffer(0, instances);
-          pass.draw(6, data.length / floatsPerDab);
-          pass.end();
+          const color = {view:views[stroke.layer], loadOp:'load', storeOp:'store'};
+          const height = {view:heights[stroke.layer], loadOp:'load', storeOp:'store'};
+          const count = data.length / floatsPerDab;
+          if (stroke.alphaLocked) {
+            drawDabs(encoder, lockedColorPipeline, lockedColorGroup, [color], count);
+            // The height pass can now read this layer's alpha without copying a mask.
+            if (stroke.thickness && stroke.tool !== 'pencil' && stroke.tool !== 'charcoal') {
+              drawDabs(encoder, lockedHeightPipeline, lockedHeightGroup(color.view), [height], count);
+            }
+          } else {
+            drawDabs(encoder, pipeline, group, [color,height], count);
+          }
           device.queue.submit([encoder.finish()]);
         }
       },

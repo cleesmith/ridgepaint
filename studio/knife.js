@@ -6,7 +6,7 @@ struct Step {
   center: vec2f,
   delta: vec2f,
   radius: f32,
-  padding: f32,
+  alphaLocked: f32,
 };
 @group(0) @binding(0) var pigment: texture_2d<f32>;
 @group(0) @binding(1) var heightField: texture_2d<f32>;
@@ -51,6 +51,16 @@ struct Transfer {
   let area = 1.0 + 6.0 * grip * (1.0 - blade) * along * aspect * aspect * stride;
   let heightScale = clamp(area, 0.65, 1.0 + 0.33 * stride);
   let coverage = sqrt(sqrt(min(1.0, heightScale)));
+  if (step.alphaLocked > 0.5) {
+    let here = textureLoad(pigment, vec2i(pixel), 0);
+    let relief = textureLoad(heightField, vec2i(pixel), 0).r;
+    if (here.a == 0.0 || color.a == 0.0) { return Transfer(here, relief); }
+    // Lay the carried pigment atop the existing coverage, retaining soft edges.
+    let carried = color * coverage;
+    let rgb = carried.rgb * here.a + here.rgb * (1.0 - carried.a);
+    let movedHeight = mix(relief, height * heightScale, min(here.a, carried.a));
+    return Transfer(vec4f(rgb, here.a), movedHeight);
+  }
   return Transfer(color * coverage, height * heightScale);
 }`;
 
@@ -109,7 +119,7 @@ export async function createKnife(device, size, colors, heights) {
         const right = Math.min(size[0], Math.ceil(x + Math.max(0, dx) + radius) + 1);
         const bottom = Math.min(size[1], Math.ceil(y + Math.max(0, dy) + radius) + 1);
         if (right <= left || bottom <= top) continue;
-        data.set([left, top, x, y, dx, dy, radius, 0], regions.length * wordsPerStep);
+        data.set([left, top, x, y, dx, dy, radius, stroke.alphaLocked ? 1 : 0], regions.length * wordsPerStep);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});
         largest = Math.max(largest, right-left, bottom-top);
       }
