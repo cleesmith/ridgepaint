@@ -1,10 +1,11 @@
+import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=12';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=16';
+import {createRenderer} from './gpu.js?v=17.1';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=16';
+import {packPainting, closeImages} from './painting-file.js?v=17.1';
 import {printResolution} from './image-files.js?v=11';
 import {initialSheet, papers, letter} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -27,30 +28,10 @@ function dab(mark, destination, deposit) {
   destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit, mark.pressure ?? 0.5);
 }
 
-// Preserve a consistent push distance regardless of how often the browser sends events.
-function knifeSteps(anchor, point, marks, flush) {
-  const dx = point.x - anchor.x, dy = point.y - anchor.y;
-  const distance = Math.hypot(dx, dy);
-  const spacing = Math.max(0.5, Math.min(7, point.major * 0.18));
-  if (distance < 0.001 || (distance < spacing && !flush)) return anchor;
-  const count = flush ? Math.ceil(distance / spacing) : Math.floor(distance / spacing);
-  let next = anchor;
-  for (let i = 1; i <= count; i++) {
-    const t = Math.min(1, i * spacing / distance);
-    const previous = next;
-    next = {x: anchor.x + t * dx, y: anchor.y + t * dy,
-      major: anchor.major + (point.major - anchor.major) * t};
-    const moveX = next.x - previous.x, moveY = next.y - previous.y;
-    if (Math.hypot(moveX, moveY) >= 0.001) {
-      marks.push({x: previous.x, y: previous.y, dx: moveX, dy: moveY, radius: Math.max(1.5, next.major)});
-    }
-  }
-  return next;
-}
-
 export function startStudio(canvas, initialLayers, callbacks) {
   const events = new AbortController();
-  let history = [], future = [];
+  let history = [], future = [], palette = [];
+  let palettePrefs = null, brushHex = '#213029';
   let fileOpen = false, placement = null;
   const repaintLayers = new Set();
   let active = null, last = null, stroke = null, knifeAnchor = null;
@@ -280,6 +261,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
+    if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
     if (brushKind === 'pencil') {
@@ -459,18 +441,29 @@ export function startStudio(canvas, initialLayers, callbacks) {
     placement = session;
     return session;
   }
+  function setColor(hex) {
+    const channels = hex.slice(1).match(/../g);
+    brushColor = new Float32Array([...channels.map(channel => parseInt(channel,16)/255),1]);
+    brushHex = hex;
+    callbacks.color?.(hex);
+  }
   connect();
   return {undo, redo, view, startTransform,
+    mixerSettings() { return palettePrefs ??= {mode:'dab',paint:brushHex}; },
+    openMixer(canvas) {
+      if (!renderer) throw new Error('The mixer is still starting.');
+      return renderer.openMixer(canvas, palette);
+    },
     changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
     hasImage(layer) { return Boolean(imageOnLayer(layer)); },
     setFileOpen(value) {
       if (value) view.interrupt();
       fileOpen = value;
     },
-    hasPainting() { return history.length > 0 || future.length > 0 || order.length > 1 || Boolean(layers[selectedLayer].name || layers[selectedLayer].alphaLocked); },
+    hasPainting() { return palette.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 || Boolean(layers[selectedLayer].name || layers[selectedLayer].alphaLocked); },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({layers,order,selectedLayer,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
+        return packPainting({layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
@@ -488,7 +481,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
       await provision(restoredOrder.length);
       view.interrupt();
       releaseImages(history); releaseImages(future);
-      history = project.history; future = project.future;
+      history = project.history; future = project.future; palette = project.palette ?? [];
+      palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
+      if (project.mixer) setColor(project.mixer.brush);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
       renderer.trimLayers(order.length);
@@ -517,10 +512,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
     setThickness(value) { thickness = value; },
     setLightAngle(value) { lightDegrees = value; requestFrame(); },
-    setColor(hex) {
-      const channels = hex.slice(1).match(/../g);
-      brushColor = new Float32Array([...channels.map(channel => parseInt(channel, 16) / 255), 1]);
-    },
+    setColor,
     setLayers(next, selected) {
       if (allocating || !order.includes(selected) || next.length !== layers.length) return;
       if (selected !== selectedLayer || !next[selected].visible ||

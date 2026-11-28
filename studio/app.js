@@ -1,9 +1,10 @@
+import {MixerPanel} from './mixer-panel.js?v=17.1';
 import {LayerPanel} from './layer-panel.js?v=15';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=13.2';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=16';
-import {FilePanel} from './file-panel.js?v=16';
+import {startStudio} from './brush.js?v=17.1';
+import {FilePanel} from './file-panel.js?v=17.1';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -17,7 +18,7 @@ function App() {
   const [layerBusy, setLayerBusy] = useState(false), [layerError, setLayerError] = useState('');
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(null), [paintingName,setPaintingName] = useState('Painting');
-  const fileButton = useRef(null);
+  const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [sheet, setSheet] = useState(initialSheet);
@@ -42,7 +43,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      layerBusy: setLayerBusy, layerError: setLayerError,
+      color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -61,6 +62,14 @@ function App() {
 
   useEffect(() => { engine.current?.view.setMoveMode(open === 'view'); }, [open]);
 
+  function loadMixedColor(hex) {
+    const studio = engine.current;
+    studio.setColor(hex);
+    if (isDry || isKnife) {
+      studio.setBrush('round'); studio.setSize(sizes.paint); setBrush('round');
+    }
+    studio.setAction('paint'); setAction('paint');
+  }
   function closeView() { setOpen(null); viewButton.current?.focus(); }
   function viewAction(label, action, title) {
     return h('button', {type: 'button', title, 'aria-label': title,
@@ -133,7 +142,13 @@ function App() {
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
       action === 'paint' && !isDry && !isKnife && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
         h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
-          setColor(e.target.value); engine.current?.setColor(e.target.value); }})),
+          engine.current?.setColor(e.target.value); }})),
+      h('div',{className:'layers mixer-picker'},
+        h('button',{type:'button',ref:mixerButton,className:'layers-button',disabled:status.kind!=='ready',
+          'aria-expanded':open==='mixer','aria-controls':'mixer-panel',
+          onClick:()=>setOpen(open==='mixer' ? null : 'mixer')},'Mixer'),
+        open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:loadMixedColor,
+          close:()=>{setOpen(null);mixerButton.current?.focus();}})),
       h('select', {'aria-label': 'Painting tool', title: 'Painting tool', value: brush,
         onChange: e => {
           const kind = e.target.value;

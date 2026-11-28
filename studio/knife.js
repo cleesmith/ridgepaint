@@ -1,9 +1,11 @@
+import {wetShader} from './wet-paint.js?v=17';
 import {brushTip} from './brush-tip.js?v=16';
 
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
 const knifeShader = `
 ${brushTip}
+${wetShader}
 @group(0) @binding(4) var<uniform> ink: BrushPaint;
 @group(0) @binding(5) var paperSurface: texture_2d<f32>;
 struct Step {
@@ -15,7 +17,8 @@ struct Step {
   tip: vec4f, // radii and axis in sheet coordinates
   deposit: f32,
   pressure: f32,
-  padding: vec2f,
+  wet: f32,
+  padding: f32,
 };
 @group(0) @binding(0) var pigment: texture_2d<f32>;
 @group(0) @binding(1) var heightField: texture_2d<f32>;
@@ -52,7 +55,20 @@ struct Transfer {
   let pull = grip * (1.0 - smoothstep(0.0, 1.0, blade));
   let dimensions = vec2f(textureDimensions(pigment));
   let uv = (pixel + vec2f(0.5) - step.delta * pull) / dimensions;
-  let color = textureSampleLevel(pigment, paintSampler, uv, 0.0);
+  var color = textureSampleLevel(pigment, paintSampler, uv, 0.0);
+  if (step.wet > 0.5) {
+    // Unequal pickup across the blade leaves narrow ribbons of both parent paints.
+    let lane = dot(relative, across) * step.radius;
+    let striation = 0.5 + 0.5 * sin(1.31 * lane + 0.7 * sin(0.47 * lane));
+    let reach = min(step.radius * 0.70, 3.6 * travel);
+    let source = pixel - tangent * reach * pull;
+    let end = vec2i(textureDimensions(pigment)) - vec2i(1);
+    let carried = textureLoad(pigment, clamp(vec2i(floor(source + vec2f(0.5))), vec2i(0), end), 0);
+    let here = textureLoad(pigment, vec2i(pixel), 0);
+    if (here.a > 0.0 && carried.a > 0.0) {
+      color = mixWet(here, carried, pull * mix(0.14, 0.86, striation));
+    }
+  }
   let height = textureSampleLevel(heightField, paintSampler, uv, 0.0).r;
 
   // The local area change thins a stretched ridge and leaves a low lip ahead of the blade.
@@ -121,11 +137,10 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
       fragment:{module,entryPoint,targets:[{format:'rgba8unorm'},{format:'r16float'}]}
     });
     const groups = new WeakMap();
-    return {pipeline, groupFor(index) {
-      const texture = colors[index];
+    return {pipeline, groupFor(texture, height) {
       if (!groups.has(texture)) groups.set(texture, device.createBindGroup({
         layout:pipeline.getBindGroupLayout(0), entries:[
-          {binding:0, resource:texture.createView()}, {binding:1, resource:heights[index].createView()},
+          {binding:0, resource:texture.createView()}, {binding:1, resource:height.createView()},
           {binding:2, resource:{buffer:params}}, {binding:3, resource:sampler}, ...extra
         ]}));
       return groups.get(texture);
@@ -143,7 +158,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'clear', storeOp: 'store',
       clearValue: {r: 0, g: 0, b: 0, a: 0}}));
   }
-  return function push(stroke, start, transform) {
+  const artwork = {size, colors, heights};
+  return function push(stroke, start, transform, target = artwork) {
+    const {size, colors, heights} = target;
     const dragging = stroke.action === 'smudge';
     const program = dragging ? smudge : knife;
     const stride = dragging ? 8 : 1;
@@ -183,6 +200,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         if (right <= left || bottom <= top) continue;
         const base = regions.length * wordsPerStep;
         data.set([left,top,x,y,dx,dy,radius,Number(Boolean(stroke.alphaLocked))], base);
+        data[base+14] = stroke.wet ? 1 : 0;
         if (dragging) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});
         largest = Math.max(largest, right-left, bottom-top);
@@ -195,7 +213,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
       for (const [i, region] of regions.entries()) {
         const pass = encoder.beginRenderPass({colorAttachments: attachments});
         pass.setPipeline(program.pipeline);
-        pass.setBindGroup(0, program.groupFor(index));
+        pass.setBindGroup(0, program.groupFor(colors[index], heights[index]));
         pass.setViewport(0, 0, region.size[0], region.size[1], 0, 1);
         pass.draw(3, 1, 0, i);
         pass.end();

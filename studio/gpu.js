@@ -1,7 +1,8 @@
+import {createMixBoard} from './mixer-gpu.js?v=17.1';
 import {brushTip} from './brush-tip.js?v=16';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=16';
+import {createKnife} from './knife.js?v=17';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=9';
 
@@ -258,6 +259,7 @@ export async function createRenderer(canvas, onLoss) {
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {prepareLayers, trimLayers, forgetImage: images.forget,
+      openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;
         if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
