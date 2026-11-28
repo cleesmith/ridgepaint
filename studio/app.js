@@ -1,6 +1,7 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=8.1';
+import {startStudio} from './brush.js?v=9';
 
+import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const newLayer = () => ({visible: true, opacity: 100, mode: 'normal'});
@@ -13,6 +14,8 @@ function App() {
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(null);
   const surfaceButton = useRef(null);
+  const [sheet, setSheet] = useState(initialSheet);
+  const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
   const [thickness, setThickness] = useState(0);
   const [lightAngle, setLightAngle] = useState(0);
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
@@ -29,13 +32,11 @@ function App() {
 
   useEffect(() => {
     const surface = canvas.current;
-    const rect = surface.parentElement.getBoundingClientRect();
-    const scale = Math.min(window.devicePixelRatio || 1, 2048 / Math.max(rect.width, rect.height),
-      Math.sqrt(2200000 / Math.max(1, rect.width * rect.height)));
-    surface.width = Math.max(1, Math.round(rect.width * scale));
-    surface.height = Math.max(1, Math.round(rect.height * scale));
-    surface.style.setProperty('--ratio', surface.width / surface.height);
     engine.current = startStudio(surface, layers, {
+      sheet: next => {
+        setSheet(next);
+        setFillColor(sheetColor(next));
+      },
       status: (kind, text) => setStatus({kind, text}),
       history: (undo, redo) => setButtons([undo, redo]),
       input: text => { if (input.current) input.current.textContent = text; }
@@ -63,6 +64,18 @@ function App() {
   const surfacePanel = open === 'surface' && h('section', {id: 'surface-panel', className: 'panel',
     'aria-label': 'Paint surface',
     onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); surfaceButton.current?.focus(); } }},
+    h('div', {className: 'paper-settings'},
+      h('strong', {className: 'paper-format'}, 'US Letter · ' + letter.dpi + ' DPI'),
+      h('div', {className: 'paper-dimensions'},
+        letter.widthInches + ' × ' + letter.heightInches + ' in · ' + letter.width + ' × ' + letter.height + ' px'),
+      h('label', {className: 'property'}, 'Paper', h('select', {value: sheet.paper,
+        onChange: e => engine.current?.setPaper(e.target.value)},
+        ...Object.entries(papers).map(([id, paper]) => h('option', {key: id, value: id}, paper.name)))),
+      h('div', {className: 'fill-row'},
+        h('label', {className: 'fill-picker'}, 'Color', h('span', {className: 'swatch', style: {'--ink': fillColor}},
+          h('input', {type: 'color', 'aria-label': 'Canvas fill color', value: fillColor,
+            onChange: e => setFillColor(e.target.value)}))),
+        h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
     !isDry && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
       'aria-label': 'Brush thickness', value: thickness, onChange: e => {
         const value = +e.target.value;
@@ -88,7 +101,8 @@ function App() {
       h('output', null, active.opacity + '%')));
   return h('main', {className: 'studio'},
     h('div', {className: 'surface'},
-      h('canvas', {ref: canvas, 'aria-label': 'Painting canvas'}),
+      h('canvas', {ref: canvas, width: letter.width, height: letter.height,
+        style: {'--ratio': letter.width / letter.height}, 'aria-label': 'Painting canvas'}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     h('div', {className: 'controls', role: 'group', 'aria-label': 'Painting controls'},
       !isDry && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
@@ -123,7 +137,7 @@ function App() {
         'aria-expanded': open === 'surface', 'aria-controls': 'surface-panel',
         onClick: () => setOpen(open === 'surface' ? null : 'surface')}, 'Surface'), surfacePanel),
       h('div', {className: 'history'}, ...['undo', 'redo'].map((action, i) => h('button', {key: action,
-        type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo stroke' : 'Redo stroke',
+        type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo' : 'Redo',
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         h('span', {ref: input, className: 'input-status'}))));

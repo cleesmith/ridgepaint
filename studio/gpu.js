@@ -1,5 +1,6 @@
 import {createKnife} from './knife.js?v=5.1';
-import {createPaperGrain} from './paper.js?v=7';
+import {createPaperGrain} from './paper.js?v=9';
+import {papers, sheetColor} from './sheet.js?v=9';
 
 // Each paint layer retains premultiplied color and coverage. Only the final composite goes to the canvas.
 const shader = `
@@ -107,6 +108,7 @@ const compositeShader = `
 @group(0) @binding(4) var upperHeight: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> light: vec2f;
 @group(0) @binding(6) var paperGrain: texture_2d<f32>;
+@group(0) @binding(7) var<uniform> ground: vec4f;
 fn elevation(xy: vec2i) -> f32 {
   let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
   let p = clamp(xy, vec2i(0), end);
@@ -122,12 +124,11 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, multiply: f32) -> vec3f {
 }
 @fragment fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let xy = vec2i(pos.xy);
-  let paper = vec3f(251,250,245) / 255.0;
-  let lower = paintOver(paper, textureLoad(base, xy, 0), settings.x, settings.y);
+  let lower = paintOver(ground.rgb, textureLoad(base, xy, 0), settings.x, settings.y);
   let pigment = paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
   let height = elevation(xy);
   let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), 0).rg * 2.0 - vec2f(1.0);
-  let tooth = (0.13 * dot(slope, light) - 0.012) / (1.0 + 2.0 * height);
+  let tooth = ground.a * (0.13 * dot(slope, light) - 0.012) / (1.0 + 2.0 * height);
   let color = pigment * (1.0 + tooth);
   if (height <= 0.0) { return vec4f(color, 1); }
   let dx = elevation(xy + vec2i(1,0)) - elevation(xy - vec2i(1,0));
@@ -193,20 +194,30 @@ export async function createRenderer(canvas, onLoss) {
     ]);
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const page = uniform(8), ink = uniform(32), settings = uniform(16), light = uniform(8);
+    const ground = uniform(16);
+    let shownSheet = null;
     device.queue.writeBuffer(page, 0, new Float32Array(size));
     const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
-      {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}, {binding: 2, resource: paper}
+      {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}, {binding: 2, resource: paper.view}
     ]});
     const compositeGroup = device.createBindGroup({layout: compositePipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: views[0]}, {binding: 1, resource: views[1]}, {binding: 2, resource: {buffer: settings}},
       {binding: 3, resource: heights[0]}, {binding: 4, resource: heights[1]}, {binding: 5, resource: {buffer: light}},
-      {binding: 6, resource: paper}
+      {binding: 6, resource: paper.view}, {binding: 7, resource: {buffer: ground}}
     ]});
     const batchSize = 4096, floatsPerDab = 8;
     const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {
+      setSheet(sheet) {
+        if (sheet === shownSheet) return;
+        if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
+        const hex = sheetColor(sheet);
+        const channels = hex.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255);
+        device.queue.writeBuffer(ground, 0, new Float32Array([...channels, Number(sheet.paper !== 'plain')]));
+        shownSheet = sheet;
+      },
       clear() {
         const encoder = device.createCommandEncoder();
         for (const view of [...views, ...heights]) {

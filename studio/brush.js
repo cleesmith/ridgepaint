@@ -1,6 +1,7 @@
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=8';
+import {createRenderer} from './gpu.js?v=9';
 
+import {initialSheet, papers} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
@@ -51,6 +52,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
+  let sheet = initialSheet;
   let layers = initialLayers, selectedLayer = 0;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, lightDegrees = 0;
@@ -64,9 +66,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     frame = requestAnimationFrame(() => {
       frame = 0;
       if (!renderer) return;
+      renderer.setSheet(sheet);
       if (reset) {
         renderer.clear();
         for (const item of history) {
+          if (item.tool === 'sheet') continue;
           renderer.draw(item, 0);
           item.drawn = item.marks.length;
         }
@@ -244,15 +248,32 @@ export function startStudio(canvas, initialLayers, callbacks) {
   });
   listen(window, 'blur', () => { if (spray) finish(); });
   listen(document, 'visibilitychange', () => { if (document.hidden && spray) finish(); });
-  const moveStroke = (from, to) => {
-    if (active !== null || from.length === 0) return;
-    to.push(from.pop());
-    reset = true;
+  function showSheet(next) {
+    // Dry-media contact depends on the paper. A color fill only needs a new composite.
+    if (sheet.paper !== next.paper) reset = true;
+    sheet = next;
+    callbacks.sheet(sheet);
+  }
+  function editSheet(next) {
+    if (next.paper === sheet.paper && next.fill === sheet.fill) return;
+    finish();
+    history.push({tool: 'sheet', before: sheet, after: next});
+    future.length = 0;
+    showSheet(next);
     historyState();
     requestFrame();
-  };
-  const undo = () => moveStroke(history, future);
-  const redo = () => moveStroke(future, history);
+  }
+  function moveEdit(from, to, direction) {
+    if (active !== null || from.length === 0) return;
+    const edit = from.pop();
+    to.push(edit);
+    if (edit.tool === 'sheet') showSheet(edit[direction]);
+    else reset = true;
+    historyState();
+    requestFrame();
+  }
+  const undo = () => moveEdit(history, future, 'before');
+  const redo = () => moveEdit(future, history, 'after');
   listen(window, 'keydown', event => {
     if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
     event.preventDefault();
@@ -278,7 +299,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
   }
   connect();
-  return {undo, redo, setSize(value) { brushSize = value; },
+  return {undo, redo,
+    setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
+    fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
+    setSize(value) { brushSize = value; },
     setBrush(kind) { if (active !== null) finish(); brushKind = kind; },
     setCharcoalGrip(grip) { charcoalGrip = grip; },
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
