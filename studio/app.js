@@ -1,6 +1,6 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {startStudio} from './brush.js?v=11';
-import {FilePanel} from './file-panel.js?v=11';
+import {FilePanel} from './file-panel.js?v=11.1';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';

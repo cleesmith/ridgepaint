@@ -74,6 +74,7 @@ export function FilePanel({studio, name, setName, close}) {
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
         : h('button',{type:'button',disabled:true},'Export'),
       h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import…'),
-      h('input',{ref:picker,hidden:true,type:'file',accept:'.ridgepaint,.png,.jpg,.jpeg,image/png,image/jpeg',onChange:importFile})),
+      // Let Files offer custom extensions on iPad. Import identifies the format from its bytes.
+      h('input',{ref:picker,hidden:true,type:'file',onChange:importFile})),
     error ? h('p',{role:'alert'},error) : (busy || !ready) && h('p',{role:'status'},busy ? 'Importing…' : 'Preparing export…'));
 }
