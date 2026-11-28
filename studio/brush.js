@@ -1,11 +1,12 @@
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
 import {createRenderer} from './gpu.js?v=9';
 
+import {createNavigation} from './navigation.js?v=10';
 import {initialSheet, papers} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-function readPoint(event, canvas, rect, size) {
+function readPoint(event, map, size) {
   const pen = event.pointerType === 'pen';
   const radians = Math.PI / 180;
   const tx = pen ? Math.tan((event.tiltX || 0) * radians) : 0;
@@ -13,10 +14,9 @@ function readPoint(event, canvas, rect, size) {
   const tilt = Math.atan(Math.hypot(tx, ty));
   const pressure = pen && event.pressure > 0 ? Math.min(1, event.pressure) : 0.5;
   const base = size * (.55 + .9 * pressure) / 2;
-  return {x: (event.clientX - rect.left) * canvas.width / rect.width,
-    y: (event.clientY - rect.top) * canvas.height / rect.height,
+  return {...map.toPaper(event.clientX, event.clientY),
     major: base * (1 + 1.8 * Math.sin(tilt)),
-    minor: base, pressure, angle: Math.atan2(ty, tx), tiltDegrees: Math.round(tilt / radians)};
+    minor: base, pressure, angle: Math.atan2(ty, tx) - map.angle, tiltDegrees: Math.round(tilt / radians)};
 }
 
 function dab(mark, destination, deposit) {
@@ -49,6 +49,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   const history = [];
   const future = [];
   let active = null, last = null, stroke = null, knifeAnchor = null;
+  let penSample = null;
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
@@ -102,7 +103,6 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (last && knifeAnchor) knifeSteps(knifeAnchor, last, stroke.marks, true);
       if (stroke.marks.length) {
         dirty.add(stroke);
-        future.length = 0;
         requestFrame();
       } else {
         history.pop();
@@ -116,11 +116,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       dirty.add(stroke);
       requestFrame();
     }
-    const id = active;
+    if (stroke === history.at(-1)) future.length = 0;
+    penSample = null;
     active = null;
     last = null;
     stroke = null;
-    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     historyState();
   }
   function addDryMark(mark, dose) {
@@ -128,8 +128,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
     dirty.add(stroke);
     requestFrame();
   }
-  function sample(event, rect) {
-    const point = readPoint(event, canvas, rect, brushSize);
+  function sample(event, map, time = event.timeStamp) {
+    const point = readPoint(event, map, brushSize);
+    if (inputType === 'pen') penSample = event;
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
     if (dryStroke) {
@@ -145,9 +146,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
     if (stroke.tool === 'airbrush') {
       last = point;
-      if (spray) spray(point, event.timeStamp);
+      if (spray) spray(point, time);
       else {
-        spray = createSpray(point, event.timeStamp, (mark, dose) => {
+        spray = createSpray(point, time, (mark, dose) => {
           dab(mark, stroke.marks, dose);
           dirty.add(stroke);
           requestFrame();
@@ -197,16 +198,21 @@ export function startStudio(canvas, initialLayers, callbacks) {
     dirty.add(stroke);
     last = point;
   }
-  listen(canvas, 'pointerdown', event => {
-    if (!renderer || event.button !== 0 || !layers[selectedLayer].visible) return;
-    if (active !== null) {
-      if (event.pointerType !== 'pen' || inputType !== 'touch') return;
-      history.pop();
-      finish();
-      reset = true;
-    }
+  function cancelFinger() {
+    if (active === null || inputType !== 'touch') return;
+    // The first contact of a two-finger gesture may already have drawn. Remove only
+    // that in-progress stroke and preserve the user's redo stack.
+    history.pop();
+    dirty.delete(stroke);
+    finish();
+    reset = true;
+    requestFrame();
+  }
+  function begin(event, map) {
+    if (!renderer || active !== null || !layers[selectedLayer].visible) return;
+    const {x, y} = map.toPaper(event.clientX, event.clientY);
+    if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     inputType = event.pointerType;
-    event.preventDefault();
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
@@ -217,37 +223,35 @@ export function startStudio(canvas, initialLayers, callbacks) {
       dryStroke = createCharcoal(addDryMark, charcoalGrip, inputType);
     }
     history.push(stroke);
-    if (brushKind !== 'knife') future.length = 0;
-    canvas.setPointerCapture(active);
-    sample(event, canvas.getBoundingClientRect());
+    sample(event, map);
     historyState();
     requestFrame();
-  });
-  listen(canvas, 'pointermove', event => {
+  }
+  function move(event, mapping) {
     if (event.pointerId !== active) return;
-    const rect = canvas.getBoundingClientRect();
+    const map = mapping();
     const samples = event.getCoalescedEvents?.() || [];
-    for (const point of samples) sample(point, rect);
-    if (!samples.length || samples[samples.length-1].timeStamp !== event.timeStamp) sample(event, rect);
+    for (const point of samples) sample(point, map);
+    if (!samples.length || samples[samples.length-1].timeStamp !== event.timeStamp) sample(event, map);
     requestFrame();
-  });
-  listen(canvas, 'pointerup', event => {
+  }
+  function end(event, mapping) {
     if (event.pointerId !== active) return;
-    // Pointer release can arrive at a later position than the last move.
-    if (last) {
-      const rect = canvas.getBoundingClientRect();
-      const x = (event.clientX - rect.left) * canvas.width / rect.width;
-      const y = (event.clientY - rect.top) * canvas.height / rect.height;
-      if (Math.hypot(x-last.x, y-last.y) > .1) sample(event, rect);
+    if (event.type === 'pointerup' && last) {
+      const map = mapping(), point = map.toPaper(event.clientX, event.clientY);
+      if (Math.hypot(point.x - last.x, point.y - last.y) > .1) sample(event, map);
     }
     finish(event.timeStamp);
     requestFrame();
-  });
-  for (const name of ['pointercancel', 'lostpointercapture']) listen(canvas, name, event => {
-    if (event.pointerId === active) finish(event.timeStamp);
-  });
-  listen(window, 'blur', () => { if (spray) finish(); });
-  listen(document, 'visibilitychange', () => { if (document.hidden && spray) finish(); });
+  }
+  function reproject(map, time) {
+    if (!penSample || !last) return;
+    const point = map.toPaper(penSample.clientX, penSample.clientY);
+    if (Math.hypot(point.x - last.x, point.y - last.y) <= .1) return;
+    sample(penSample, map, time);
+    requestFrame();
+  }
+  const view = createNavigation(canvas, {begin, move, end, reproject, cancelFinger, finish}, callbacks.view, events.signal);
   function showSheet(next) {
     // Dry-media contact depends on the paper. A color fill only needs a new composite.
     if (sheet.paper !== next.paper) reset = true;
@@ -299,7 +303,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
   }
   connect();
-  return {undo, redo,
+  return {undo, redo, view,
     setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
     setSize(value) { brushSize = value; },

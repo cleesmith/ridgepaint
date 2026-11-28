@@ -1,5 +1,5 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=9';
+import {startStudio} from './brush.js?v=10';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -13,7 +13,7 @@ function App() {
   const [layers, setLayers] = useState(() => [newLayer()]);
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(null);
-  const surfaceButton = useRef(null);
+  const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
   const [thickness, setThickness] = useState(0);
@@ -33,6 +33,7 @@ function App() {
   useEffect(() => {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
+      view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
       sheet: next => {
         setSheet(next);
         setFillColor(sheetColor(next));
@@ -43,6 +44,25 @@ function App() {
     });
     return () => engine.current.dispose();
   }, []);
+
+  useEffect(() => { engine.current?.view.setMoveMode(open === 'view'); }, [open]);
+
+  function closeView() { setOpen(null); viewButton.current?.focus(); }
+  function viewAction(label, action, title) {
+    return h('button', {type: 'button', title, 'aria-label': title,
+      onClick: () => engine.current?.view[action]()}, label);
+  }
+  const viewPanel = open === 'view' && h('section', {id: 'view-panel', className: 'panel', 'aria-label': 'Canvas view',
+    onKeyDown: e => { if (e.key === 'Escape') closeView(); }},
+    h('div', {className: 'view-status'},
+      h('span', null, 'Drag to move paper'),
+      h('output', {ref: viewReadout}, engine.current?.view.description())),
+    h('div', {className: 'view-row'}, h('span', null, 'Zoom'),
+      viewAction('−', 'zoomOut', 'Zoom out'), viewAction('+', 'zoomIn', 'Zoom in')),
+    h('div', {className: 'view-row'}, h('span', null, 'Rotate'),
+      viewAction('Left', 'turnLeft', 'Rotate left 15°'), viewAction('Right', 'turnRight', 'Rotate right 15°')),
+    h('div', {className: 'view-actions'}, viewAction('Fit sheet', 'fit', 'Fit sheet'),
+      h('button', {type: 'button', onClick: closeView}, 'Done')));
 
   function updateLayers(next, index) {
     setLayers(next);
@@ -136,6 +156,9 @@ function App() {
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: surfaceButton, className: 'layers-button',
         'aria-expanded': open === 'surface', 'aria-controls': 'surface-panel',
         onClick: () => setOpen(open === 'surface' ? null : 'surface')}, 'Surface'), surfacePanel),
+      h('div', {className: 'layers'}, h('button', {type: 'button', ref: viewButton, className: 'layers-button',
+        'aria-expanded': open === 'view', 'aria-controls': 'view-panel',
+        onClick: () => setOpen(open === 'view' ? null : 'view')}, 'View'), viewPanel),
       h('div', {className: 'history'}, ...['undo', 'redo'].map((action, i) => h('button', {key: action,
         type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo' : 'Redo',
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
