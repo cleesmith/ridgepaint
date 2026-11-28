@@ -1,9 +1,11 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=7';
+import {startStudio} from './brush.js?v=8.1';
 
-import {graphiteGrades, defaultGrade} from './pencil.js?v=7';
+import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const newLayer = () => ({visible: true, opacity: 100, mode: 'normal'});
+
+const sizeKey = tool => tool === 'pencil' || tool === 'charcoal' ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -13,14 +15,16 @@ function App() {
   const surfaceButton = useRef(null);
   const [thickness, setThickness] = useState(0);
   const [lightAngle, setLightAngle] = useState(0);
-  const [status, setStatus] = useState({kind: 'starting', text: 'Starting WebGPU…'});
+  const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState('round');
-  const [paintSize, setPaintSize] = useState(18);
-  const [pencilSize, setPencilSize] = useState(5);
+  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32});
+  const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isPencil = brush === 'pencil';
-  const size = isPencil ? pencilSize : paintSize;
+  const isCharcoal = brush === 'charcoal';
+  const isDry = isPencil || isCharcoal;
+  const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
 
   useEffect(() => {
@@ -59,7 +63,7 @@ function App() {
   const surfacePanel = open === 'surface' && h('section', {id: 'surface-panel', className: 'panel',
     'aria-label': 'Paint surface',
     onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); surfaceButton.current?.focus(); } }},
-    !isPencil && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
+    !isDry && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
       'aria-label': 'Brush thickness', value: thickness, onChange: e => {
         const value = +e.target.value;
         setThickness(value);
@@ -87,25 +91,29 @@ function App() {
       h('canvas', {ref: canvas, 'aria-label': 'Painting canvas'}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     h('div', {className: 'controls', role: 'group', 'aria-label': 'Painting controls'},
-      !isPencil && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
+      !isDry && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
         h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
           setColor(e.target.value); engine.current?.setColor(e.target.value); }})),
       h('select', {'aria-label': 'Painting tool', title: 'Painting tool', value: brush,
         onChange: e => {
           const kind = e.target.value;
           engine.current?.setBrush(kind);
-          engine.current?.setSize(kind === 'pencil' ? pencilSize : paintSize);
+          engine.current?.setSize(sizes[sizeKey(kind)]);
           setBrush(kind);
         }},
         h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Flat bristle'),
         h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
-        h('option', {value: 'pencil'}, 'Graphite Pencil')),
+        h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick')),
+      isCharcoal && h('select', {'aria-label': 'Charcoal grip', title: 'Charcoal grip', value: grip,
+        onChange: e => { setGrip(e.target.value); engine.current?.setCharcoalGrip(e.target.value); }},
+        h('option', {value: 'auto'}, 'Auto (pen tilt)'), h('option', {value: 'edge'}, 'Edge'),
+        h('option', {value: 'side'}, 'Side')),
       isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
         onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
         ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))),
       h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isPencil ? 1 : 3, max: 56, value: size,
         'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
-          if (isPencil) setPencilSize(value); else setPaintSize(value);
+          setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),
         h('output', null, size + ' px')),
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
@@ -117,8 +125,7 @@ function App() {
       h('div', {className: 'history'}, ...['undo', 'redo'].map((action, i) => h('button', {key: action,
         type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo stroke' : 'Redo stroke',
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
-      h('div', {className: 'readout'}, h('span', {className: 'status', role: 'status'},
-        status.kind === 'error' ? 'WebGPU unavailable' : status.text),
+      h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         h('span', {ref: input, className: 'input-status'}))));
 }
 createRoot(document.getElementById('studio')).render(h(App));

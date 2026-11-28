@@ -16,6 +16,7 @@ struct BrushPaint {
   tufts: f32,
   airbrush: f32,
   graphite: f32,
+  charcoal: f32,
 };
 @group(0) @binding(1) var<uniform> ink: BrushPaint;
 @group(0) @binding(2) var paperSurface: texture_2d<f32>;
@@ -38,6 +39,22 @@ struct PaintDab {
   @location(1) height: f32,
 };
 @fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
+  if (ink.charcoal > 0.5) {
+    let xy = vec2i(vertex.position.xy) % vec2i(textureDimensions(paperSurface));
+    let grain = textureLoad(paperSurface, xy, 0);
+    // Rounded flats and two chipped corners leave a broken edge on the paper.
+    let square = vertex.local * vertex.local;
+    let footprint = max(sqrt(sqrt(dot(square, square))), abs(vertex.local.x + 0.65 * vertex.local.y) * 0.72);
+    let aa = clamp(0.55 * fwidth(footprint), 0.035, 0.32);
+    let rim = footprint + 0.17 * (0.5 - grain.a) + 0.12 * (0.5 - grain.b);
+    let tip = 1.0 - smoothstep(0.84 - aa, 1.0 + aa, rim);
+    let tooth = 0.59 * grain.b + 0.41 * grain.a;
+    let threshold = 0.59 - 0.25 * vertex.pressure;
+    let pickup = mix(0.014, 1.0, smoothstep(threshold - 0.09, threshold + 0.12, tooth));
+    let dose = vertex.deposit * (0.45 + 2.45 * vertex.pressure) * pickup * tip;
+    let alpha = 1.0 - exp(-dose);
+    return PaintDab(vec4f(0.073, 0.069, 0.066, alpha), 0.0);
+  }
   if (ink.graphite > 0.0) {
     let softness = (ink.graphite - 1.0) / 3.0;
     let xy = vec2i(vertex.position.xy) % vec2i(textureDimensions(paperSurface));
@@ -206,6 +223,7 @@ export async function createRenderer(canvas, onLoss) {
         paint[4] = stroke.tufts;
         paint[5] = Number(stroke.tool === 'airbrush');
         paint[6] = stroke.grade ?? 0;
+        paint[7] = Number(stroke.tool === 'charcoal');
         device.queue.writeBuffer(ink, 0, paint);
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));

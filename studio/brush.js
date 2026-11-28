@@ -1,7 +1,8 @@
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=7';
+import {createRenderer} from './gpu.js?v=8';
 
-import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=7';
+import {createCharcoal} from './charcoal.js?v=8';
+import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 function readPoint(event, canvas, rect, size) {
   const pen = event.pointerType === 'pen';
@@ -53,7 +54,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let layers = initialLayers, selectedLayer = 0;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, lightDegrees = 0;
-  let brushKind = 'round', pencilGrade = defaultGrade, pencil = null;
+  let brushKind = 'round', pencilGrade = defaultGrade, charcoalGrip = 'auto';
+  let dryStroke = null;
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   const historyState = () => callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -82,9 +84,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function finish(time = performance.now()) {
     if (active === null) return;
-    if (pencil) {
-      if (stroke === history.at(-1)) pencil.finish();
-      pencil = null;
+    if (dryStroke) {
+      if (stroke === history.at(-1)) dryStroke.finish();
+      dryStroke = null;
     }
     if (spray) {
       clearInterval(sprayTimer);
@@ -117,23 +119,23 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     historyState();
   }
+  function addDryMark(mark, dose) {
+    dab(mark, stroke.marks, dose);
+    dirty.add(stroke);
+    requestFrame();
+  }
   function sample(event, rect) {
     const point = readPoint(event, canvas, rect, brushSize);
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
-    if (stroke.tool === 'pencil') {
-      if (!pencil) pencil = createPencil((mark, dose) => {
-        dab(mark, stroke.marks, dose);
-        dirty.add(stroke);
-        requestFrame();
-      });
+    if (dryStroke) {
       if (inputType === 'pen' && event.pressure === 0) point.pressure = 0;
       if (event.type === 'pointerup' && last && inputType === 'pen') {
         point.pressure = last.pressure;
         point.angle = last.angle;
         point.tiltDegrees = last.tiltDegrees;
       }
-      pencil.sample(point, brushSize);
+      dryStroke.sample(point, brushSize);
       last = point;
       return;
     }
@@ -204,7 +206,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
-    if (brushKind === 'pencil') stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
+    if (brushKind === 'pencil') {
+      stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
+      dryStroke = createPencil(addDryMark);
+    } else if (brushKind === 'charcoal') {
+      dryStroke = createCharcoal(addDryMark, charcoalGrip, inputType);
+    }
     history.push(stroke);
     if (brushKind !== 'knife') future.length = 0;
     canvas.setPointerCapture(active);
@@ -257,14 +264,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
         if (disposed) return;
         finish();
         renderer = null;
-        callbacks.status('starting', 'Reconnecting to GPU…');
+        callbacks.status('starting', 'Preparing canvas…');
         connect();
       });
       if (disposed) { next.dispose(); return; }
       renderer = next;
       reset = true;
       requestFrame();
-      callbacks.status('ready', 'WebGPU ready');
+      callbacks.status('ready', '');
     } catch (error) {
       if (disposed) return;
       callbacks.status('error', error.message || 'WebGPU could not start.');
@@ -273,6 +280,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   connect();
   return {undo, redo, setSize(value) { brushSize = value; },
     setBrush(kind) { if (active !== null) finish(); brushKind = kind; },
+    setCharcoalGrip(grip) { charcoalGrip = grip; },
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
     setThickness(value) { thickness = value; },
     setLightAngle(value) { lightDegrees = value; requestFrame(); },
