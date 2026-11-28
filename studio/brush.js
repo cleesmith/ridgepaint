@@ -1,4 +1,7 @@
-import {createRenderer} from './gpu.js?v=5.1';
+import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
+import {createRenderer} from './gpu.js?v=7';
+
+import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=7';
 
 function readPoint(event, canvas, rect, size) {
   const pen = event.pointerType === 'pen';
@@ -11,11 +14,11 @@ function readPoint(event, canvas, rect, size) {
   return {x: (event.clientX - rect.left) * canvas.width / rect.width,
     y: (event.clientY - rect.top) * canvas.height / rect.height,
     major: base * (1 + 1.8 * Math.sin(tilt)),
-    minor: base, angle: Math.atan2(ty, tx), tiltDegrees: Math.round(tilt / radians)};
+    minor: base, pressure, angle: Math.atan2(ty, tx), tiltDegrees: Math.round(tilt / radians)};
 }
 
 function dab(mark, destination, deposit) {
-  destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit);
+  destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit, mark.pressure ?? 0.5);
 }
 
 // Preserve a consistent push distance regardless of how often the browser sends events.
@@ -44,12 +47,13 @@ export function startStudio(canvas, initialLayers, callbacks) {
   const history = [];
   const future = [];
   let active = null, last = null, stroke = null, knifeAnchor = null;
+  let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
   let layers = initialLayers, selectedLayer = 0;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, lightDegrees = 0;
-  let brushKind = 'round';
+  let brushKind = 'round', pencilGrade = defaultGrade, pencil = null;
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   const historyState = () => callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -76,8 +80,18 @@ export function startStudio(canvas, initialLayers, callbacks) {
       reset = false;
     });
   }
-  function finish() {
+  function finish(time = performance.now()) {
     if (active === null) return;
+    if (pencil) {
+      if (stroke === history.at(-1)) pencil.finish();
+      pencil = null;
+    }
+    if (spray) {
+      clearInterval(sprayTimer);
+      if (stroke === history.at(-1) && last) spray(last, time, true);
+      spray = null;
+      sprayTimer = null;
+    }
     if (stroke.tool === 'knife' && stroke === history.at(-1)) {
       if (last && knifeAnchor) knifeSteps(knifeAnchor, last, stroke.marks, true);
       if (stroke.marks.length) {
@@ -107,6 +121,35 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const point = readPoint(event, canvas, rect, brushSize);
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
+    if (stroke.tool === 'pencil') {
+      if (!pencil) pencil = createPencil((mark, dose) => {
+        dab(mark, stroke.marks, dose);
+        dirty.add(stroke);
+        requestFrame();
+      });
+      if (inputType === 'pen' && event.pressure === 0) point.pressure = 0;
+      if (event.type === 'pointerup' && last && inputType === 'pen') {
+        point.pressure = last.pressure;
+        point.angle = last.angle;
+        point.tiltDegrees = last.tiltDegrees;
+      }
+      pencil.sample(point, brushSize);
+      last = point;
+      return;
+    }
+    if (stroke.tool === 'airbrush') {
+      last = point;
+      if (spray) spray(point, event.timeStamp);
+      else {
+        spray = createSpray(point, event.timeStamp, (mark, dose) => {
+          dab(mark, stroke.marks, dose);
+          dirty.add(stroke);
+          requestFrame();
+        });
+        sprayTimer = setInterval(() => spray(last, performance.now()), sprayInterval);
+      }
+      return;
+    }
     if (stroke.tool === 'knife') {
       knifeAnchor = knifeAnchor ? knifeSteps(knifeAnchor, point, stroke.marks, false) : point;
       last = point;
@@ -161,6 +204,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
+    if (brushKind === 'pencil') stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
     history.push(stroke);
     if (brushKind !== 'knife') future.length = 0;
     canvas.setPointerCapture(active);
@@ -185,12 +229,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
       const y = (event.clientY - rect.top) * canvas.height / rect.height;
       if (Math.hypot(x-last.x, y-last.y) > .1) sample(event, rect);
     }
-    finish();
+    finish(event.timeStamp);
     requestFrame();
   });
   for (const name of ['pointercancel', 'lostpointercapture']) listen(canvas, name, event => {
-    if (event.pointerId === active) finish();
+    if (event.pointerId === active) finish(event.timeStamp);
   });
+  listen(window, 'blur', () => { if (spray) finish(); });
+  listen(document, 'visibilitychange', () => { if (document.hidden && spray) finish(); });
   const moveStroke = (from, to) => {
     if (active !== null || from.length === 0) return;
     to.push(from.pop());
@@ -226,7 +272,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   connect();
   return {undo, redo, setSize(value) { brushSize = value; },
-    setBrush(kind) { brushKind = kind; },
+    setBrush(kind) { if (active !== null) finish(); brushKind = kind; },
+    setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
     setThickness(value) { thickness = value; },
     setLightAngle(value) { lightDegrees = value; requestFrame(); },
     setColor(hex) {
@@ -239,5 +286,5 @@ export function startStudio(canvas, initialLayers, callbacks) {
       selectedLayer = selected;
       requestFrame();
     },
-    dispose() { disposed = true; events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { disposed = true; clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

@@ -1,4 +1,4 @@
-// Store the slope of the paper once. The same grain can then be lit from any angle.
+// Red and green store slope for lighting. Blue stores tooth height and alpha stores fine surface grain for dry media.
 const paperShader = `
 fn grainHash(cell: vec2u) -> f32 {
   var h = cell.x * 1597334677u + cell.y * 3812015801u + 13579u;
@@ -23,20 +23,21 @@ fn tooth(pixel: vec2f) -> f32 {
   return 2.0 * grain(uv, vec2u(34,31)) + 1.3 * grain(diagonal, vec2u(49,53))
        + 0.48 * grain(uv, vec2u(137,131));
 }
-@fragment fn makePaper(@builtin(position) pos: vec4f) -> @location(0) vec2f {
+@fragment fn makePaper(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let p = pos.xy;
   let slope = 0.5 * vec2f(tooth(p - vec2f(1,0)) - tooth(p + vec2f(1,0)),
                           tooth(p - vec2f(0,1)) - tooth(p + vec2f(0,1)));
-  return clamp(vec2f(0.5) + 0.5 * slope, vec2f(0), vec2f(1));
+  let encodedSlope = clamp(vec2f(0.5) + 0.5 * slope, vec2f(0), vec2f(1));
+  return vec4f(encodedSlope, tooth(p) / 3.78, grainHash(vec2u(p)));
 }`;
 
 export async function createPaperGrain(device, fullScreen) {
   const pipeline = await device.createRenderPipelineAsync({
     layout: 'auto', vertex: fullScreen,
     fragment: {module: device.createShaderModule({code: paperShader}),
-      entryPoint: 'makePaper', targets: [{format: 'rg8unorm'}]}
+      entryPoint: 'makePaper', targets: [{format: 'rgba8unorm'}]}
   });
-  const texture = device.createTexture({size: [512, 512], format: 'rg8unorm',
+  const texture = device.createTexture({size: [512, 512], format: 'rgba8unorm',
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
   const view = texture.createView();
   const encoder = device.createCommandEncoder();

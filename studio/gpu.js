@@ -1,5 +1,5 @@
 import {createKnife} from './knife.js?v=5.1';
-import {createPaperGrain} from './paper.js?v=5';
+import {createPaperGrain} from './paper.js?v=7';
 
 // Each paint layer retains premultiplied color and coverage. Only the final composite goes to the canvas.
 const shader = `
@@ -7,19 +7,23 @@ struct Vertex {
   @builtin(position) position: vec4f,
   @location(0) local: vec2f,
   @location(1) deposit: f32,
+  @location(2) pressure: f32,
 };
 @group(0) @binding(0) var<uniform> page: vec2f;
 struct BrushPaint {
   rgb: vec3f,
   thickness: f32,
   tufts: f32,
+  airbrush: f32,
+  graphite: f32,
 };
 @group(0) @binding(1) var<uniform> ink: BrushPaint;
+@group(0) @binding(2) var paperSurface: texture_2d<f32>;
 
 @vertex fn vertexMain(
   @builtin(vertex_index) index: u32,
   @location(0) center: vec2f, @location(1) radius: vec2f, @location(2) axis: vec2f,
-  @location(3) deposit: f32
+  @location(3) deposit: f32, @location(4) pressure: f32
 ) -> Vertex {
   let corners = array<vec2f, 6>(vec2f(-1,-1), vec2f(1,-1), vec2f(-1,1),
     vec2f(-1,1), vec2f(1,-1), vec2f(1,1));
@@ -27,13 +31,36 @@ struct BrushPaint {
   let offset = local * radius;
   let pixel = center + axis * offset.x + vec2f(-axis.y, axis.x) * offset.y;
   let clip = pixel / page * vec2f(2,-2) + vec2f(-1,1);
-  return Vertex(vec4f(clip, 0, 1), local, deposit);
+  return Vertex(vec4f(clip, 0, 1), local, deposit, pressure);
 }
 struct PaintDab {
   @location(0) color: vec4f,
   @location(1) height: f32,
 };
 @fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
+  if (ink.graphite > 0.0) {
+    let softness = (ink.graphite - 1.0) / 3.0;
+    let xy = vec2i(vertex.position.xy) % vec2i(textureDimensions(paperSurface));
+    let grain = textureLoad(paperSurface, xy, 0);
+    // High spots take the first pass. Valleys gain coverage more slowly.
+    let surface = 0.72 * grain.b + 0.28 * grain.a;
+    let reach = 0.57 - 0.14 * softness - 0.10 * vertex.pressure;
+    let contact = mix(0.045, 1.0, smoothstep(reach - 0.13, reach + 0.19, surface));
+    let radius = length(vertex.local);
+    let aa = clamp(fwidth(radius) * 0.55, 0.04, 0.28);
+    let shoulder = mix(0.90, 0.63, softness);
+    let tip = 1.0 - smoothstep(shoulder - aa, 1.0 + aa, radius);
+    let dose = vertex.deposit * (0.22 + 1.55 * vertex.pressure) * mix(0.64, 1.56, softness);
+    let coverage = 1.0 - exp(-dose * contact * tip);
+    let gray = mix(0.48, 0.11, softness);
+    return PaintDab(vec4f(vec3f(gray), coverage), 0.0);
+  }
+  if (ink.airbrush > 0.5) {
+    let radial = max(0.0, 1.0 - dot(vertex.local, vertex.local));
+    let dose = vertex.deposit * radial * radial;
+    let coverage = 1.0 - exp(-dose);
+    return PaintDab(vec4f(ink.rgb, coverage), ink.thickness * dose * 0.24);
+  }
   var dist = length(vertex.local);
   var contact = 1.0;
   var relief = 1.0;
@@ -109,11 +136,12 @@ export async function createRenderer(canvas, onLoss) {
     const pipeline = await device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: {module, entryPoint: 'vertexMain', buffers: [{
-        arrayStride: 28, stepMode: 'instance', attributes: [
+        arrayStride: 32, stepMode: 'instance', attributes: [
           {shaderLocation: 0, offset: 0, format: 'float32x2'},
           {shaderLocation: 1, offset: 8, format: 'float32x2'},
           {shaderLocation: 2, offset: 16, format: 'float32x2'},
-          {shaderLocation: 3, offset: 24, format: 'float32'}
+          {shaderLocation: 3, offset: 24, format: 'float32'},
+          {shaderLocation: 4, offset: 28, format: 'float32'}
         ]
       }]},
       fragment: {module, entryPoint: 'fragmentMain', targets: [{format: 'rgba8unorm', blend: {
@@ -150,15 +178,15 @@ export async function createRenderer(canvas, onLoss) {
     const page = uniform(8), ink = uniform(32), settings = uniform(16), light = uniform(8);
     device.queue.writeBuffer(page, 0, new Float32Array(size));
     const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
-      {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}
+      {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}, {binding: 2, resource: paper}
     ]});
     const compositeGroup = device.createBindGroup({layout: compositePipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: views[0]}, {binding: 1, resource: views[1]}, {binding: 2, resource: {buffer: settings}},
       {binding: 3, resource: heights[0]}, {binding: 4, resource: heights[1]}, {binding: 5, resource: {buffer: light}},
       {binding: 6, resource: paper}
     ]});
-    const batchSize = 4096;
-    const instances = device.createBuffer({size: batchSize * 28,
+    const batchSize = 4096, floatsPerDab = 8;
+    const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {
@@ -176,9 +204,11 @@ export async function createRenderer(canvas, onLoss) {
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tufts;
+        paint[5] = Number(stroke.tool === 'airbrush');
+        paint[6] = stroke.grade ?? 0;
         device.queue.writeBuffer(ink, 0, paint);
-        for (let offset = start; offset < stroke.marks.length; offset += batchSize * 7) {
-          const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * 7));
+        for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
+          const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));
           device.queue.writeBuffer(instances, 0, data);
           const encoder = device.createCommandEncoder();
           const pass = encoder.beginRenderPass({colorAttachments: [
@@ -188,7 +218,7 @@ export async function createRenderer(canvas, onLoss) {
           pass.setPipeline(pipeline);
           pass.setBindGroup(0, group);
           pass.setVertexBuffer(0, instances);
-          pass.draw(6, data.length / 7);
+          pass.draw(6, data.length / floatsPerDab);
           pass.end();
           device.queue.submit([encoder.finish()]);
         }
