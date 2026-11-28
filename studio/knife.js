@@ -66,13 +66,18 @@ export async function createKnife(device, size, colors, heights) {
   const params = device.createBuffer({size: batchSize * wordsPerStep * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const sampler = device.createSampler({minFilter: 'linear', magFilter: 'linear'});
-  const groups = colors.map((texture, index) => device.createBindGroup({
+  const groups = new WeakMap();
+  function groupFor(index) {
+    const texture = colors[index];
+    if (!groups.has(texture)) groups.set(texture, device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: texture.createView()},
       {binding: 1, resource: heights[index].createView()},
       {binding: 2, resource: {buffer: params}},
       {binding: 3, resource: sampler}
     ]}));
+    return groups.get(texture);
+  }
   let patchSize = 0, patches = [], attachments = [];
   function fitPatches(length) {
     if (length <= patchSize) return;
@@ -107,7 +112,7 @@ export async function createKnife(device, size, colors, heights) {
       for (const [i, region] of regions.entries()) {
         const pass = encoder.beginRenderPass({colorAttachments: attachments});
         pass.setPipeline(pipeline);
-        pass.setBindGroup(0, groups[index]);
+        pass.setBindGroup(0, groupFor(index));
         pass.setViewport(0, 0, region.size[0], region.size[1], 0, 1);
         pass.draw(3, 1, 0, i);
         pass.end();

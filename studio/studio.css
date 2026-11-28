@@ -65,3 +65,15 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
   .layers:has(#view-panel) { position: static; }
   #view-panel { right: max(8px, env(safe-area-inset-right)); }
 }
+
+.file-panel { width: min(320px,calc(100vw - 24px)); padding: 16px; color: inherit; background: #f8f9f4; border: 1px solid #b8c3b8; border-radius: 9px; box-shadow: 0 8px 32px #25392f38; }
+.file-panel::backdrop { background: #17251d35; }
+.file-heading, .file-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.file-panel label { display: grid; gap: 4px; margin-top: 12px; }
+.file-panel input[type=text] { min-width: 0; padding: 7px 9px; border: 1px solid #c6cec3; border-radius: 6px; color: inherit; }
+.file-actions { margin-top: 16px; }
+.file-actions > :is(button, a) { flex: 1; text-align: center; }
+.export-file { display: grid; place-items: center; min-height: 36px; padding: 4px 10px; border-radius: 6px; background: #304c3a; color: #fff; text-decoration: none; }
+.file-panel p { margin: 9px 0 0; }
+#layers-panel { max-height: 70dvh; overflow-y: auto; }
+@media(pointer: coarse) { .export-file { min-height: 42px; } }

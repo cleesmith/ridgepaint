@@ -1,4 +1,4 @@
-import {createKnife} from './knife.js?v=5.1';
+import {createKnife} from './knife.js?v=11';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=9';
 
@@ -122,10 +122,18 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, multiply: f32) -> vec3f {
   let contribution = mix(paint.rgb, paint.rgb * back, multiply);
   return back * (1.0 - paint.a * opacity) + contribution * opacity;
 }
+struct Stack { @location(0) pigment: vec4f, @location(1) height: f32 };
+fn layerColor(xy: vec2i) -> vec3f {
+  let lower = paintOver(ground.rgb, textureLoad(base, xy, 0), settings.x, settings.y);
+  return paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
+}
+@fragment fn stackLayers(@builtin(position) pos: vec4f) -> Stack {
+  let xy = vec2i(pos.xy);
+  return Stack(vec4f(layerColor(xy), 1), elevation(xy));
+}
 @fragment fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let xy = vec2i(pos.xy);
-  let lower = paintOver(ground.rgb, textureLoad(base, xy, 0), settings.x, settings.y);
-  let pigment = paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
+  let pigment = layerColor(xy);
   let height = elevation(xy);
   let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), 0).rg * 2.0 - vec2f(1.0);
   let tooth = ground.a * (0.13 * dot(slope, light) - 0.012) / (1.0 + 2.0 * height);
@@ -181,14 +189,18 @@ export async function createRenderer(canvas, onLoss) {
     });
     const context = canvas.getContext('webgpu');
     if (!context) throw new Error('This browser could not open a WebGPU canvas.');
-    context.configure({device, format, alphaMode: 'opaque'});
+    context.configure({device, format, alphaMode: 'opaque',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
     const size = [canvas.width, canvas.height];
-    const layerTextures = format => Array.from({length: 2}, () => device.createTexture({
+    const texture = format => device.createTexture({
       size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
-    }));
-    const colors = layerTextures('rgba8unorm'), relief = layerTextures('r16float');
-    const views = colors.map(texture => texture.createView());
-    const heights = relief.map(texture => texture.createView());
+    });
+    const colors = [], relief = [], views = [], heights = [];
+    function addLayer() {
+      const color = texture('rgba8unorm'), height = texture('r16float');
+      colors.push(color); relief.push(height); views.push(color.createView()); heights.push(height.createView());
+    }
+    addLayer(); addLayer();
     const [paper, pushPaint] = await Promise.all([
       createPaperGrain(device, fullScreen), createKnife(device, size, colors, relief)
     ]);
@@ -200,16 +212,68 @@ export async function createRenderer(canvas, onLoss) {
     const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0), entries: [
       {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}, {binding: 2, resource: paper.view}
     ]});
-    const compositeGroup = device.createBindGroup({layout: compositePipeline.getBindGroupLayout(0), entries: [
-      {binding: 0, resource: views[0]}, {binding: 1, resource: views[1]}, {binding: 2, resource: {buffer: settings}},
-      {binding: 3, resource: heights[0]}, {binding: 4, resource: heights[1]}, {binding: 5, resource: {buffer: light}},
-      {binding: 6, resource: paper.view}, {binding: 7, resource: {buffer: ground}}
-    ]});
+    let stackPipeline = null;
+    const scratch = [];
+    const passes = new Map();
+
+    function blendPass(upper, final) {
+      const key = upper * 2 + Number(final);
+      if (passes.has(key)) return passes.get(key);
+      const lower = upper === 1 ? {color:views[0],height:heights[0]} : scratch[(upper-2) % 2];
+      const pipeline = final ? compositePipeline : stackPipeline;
+      const params = upper === 1 ? settings : uniform(16);
+      const entries = [
+        {binding:0,resource:lower.color}, {binding:1,resource:views[upper]}, {binding:2,resource:{buffer:params}},
+        {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}}
+      ];
+      if (final) entries.push({binding:5,resource:{buffer:light}},{binding:6,resource:paper.view});
+      const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
+      const pass = {pipeline,params,group};
+      passes.set(key,pass);
+      return pass;
+    }
+    function trimLayers(count) {
+      const keep = Math.max(2,count);
+      for (const [key,pass] of passes) {
+        if ((key >> 1) >= keep || (key >> 1) >= keep-1 && !(key & 1)) {
+          if (pass.params !== settings) pass.params.destroy();
+          passes.delete(key);
+        }
+      }
+      while (colors.length > keep) {
+        colors.pop().destroy(); relief.pop().destroy(); views.pop(); heights.pop();
+      }
+      while (scratch.length > Math.min(2,keep-2)) {
+        for (const t of scratch.pop().textures) t.destroy();
+      }
+    }
+    async function prepareLayers(count) {
+      if (count <= colors.length) return;
+      if (!stackPipeline) stackPipeline = await device.createRenderPipelineAsync({
+        layout:'auto',vertex:fullScreen,fragment:{module:mixModule,entryPoint:'stackLayers',
+          targets:[{format:'rgba8unorm'},{format:'r16float'}]}});
+      const previous = colors.length;
+      try {
+        while (colors.length < count) {
+          device.pushErrorScope('out-of-memory');
+          try {
+            addLayer();
+            if (scratch.length < 2) {
+              const textures = [texture('rgba8unorm'),texture('r16float')];
+              scratch.push({textures,color:textures[0].createView(),height:textures[1].createView()});
+            }
+          } finally {
+            const error = await device.popErrorScope();
+            if (error) throw new Error('This device has too little memory for another full-size layer.');
+          }
+        }
+      } catch (error) { trimLayers(previous); throw error; }
+    }
     const batchSize = 4096, floatsPerDab = 8;
     const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
     device.lost.then(() => { if (!disposed) onLoss(); });
-    return {
+    return {prepareLayers, trimLayers,
       setSheet(sheet) {
         if (sheet === shownSheet) return;
         if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
@@ -227,6 +291,13 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start) {
+        if (stroke.tool === 'image') {
+          const bitmap = stroke.image.bitmap;
+          const origin = [Math.floor((size[0]-bitmap.width)/2),Math.floor((size[1]-bitmap.height)/2)];
+          device.queue.copyExternalImageToTexture({source:bitmap},
+            {texture:colors[stroke.layer],origin,premultipliedAlpha:true},[bitmap.width,bitmap.height]);
+          return;
+        }
         if (stroke.tool === 'knife') { pushPaint(stroke, start); return; }
         const paint = new Float32Array(8);
         paint.set(stroke.color);
@@ -255,19 +326,27 @@ export async function createRenderer(canvas, onLoss) {
       present(layers, lightDegrees) {
         const angle = lightDegrees * Math.PI / 180;
         device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle)]));
-        const values = new Float32Array(4);
-        layers.forEach((layer, index) => {
-          values[index * 2] = layer.visible ? layer.opacity / 100 : 0;
-          values[index * 2 + 1] = Number(layer.mode === 'multiply');
-        });
-        device.queue.writeBuffer(settings, 0, values);
         const encoder = device.createCommandEncoder();
-        const pass = encoder.beginRenderPass({colorAttachments: [{view: context.getCurrentTexture().createView(),
-          loadOp: 'clear', storeOp: 'store', clearValue: {r: 1, g: 1, b: 1, a: 1}}]});
-        pass.setPipeline(compositePipeline);
-        pass.setBindGroup(0, compositeGroup);
-        pass.draw(3);
-        pass.end();
+        const top = Math.max(1,layers.length-1);
+        for (let i=1; i<=top; i++) {
+          const final = i === top, blend = blendPass(i,final);
+          const lower = layers[0], upper = layers[i];
+          const values = new Float32Array([
+            i === 1 ? (lower.visible ? lower.opacity / 100 : 0) : 1,
+            Number(i === 1 && lower.mode === 'multiply'),
+            upper?.visible ? upper.opacity / 100 : 0, Number(upper?.mode === 'multiply')
+          ]);
+          device.queue.writeBuffer(blend.params,0,values);
+          const target = final ? [context.getCurrentTexture().createView()] :
+            [scratch[(i-1)%2].color,scratch[(i-1)%2].height];
+          const pass = encoder.beginRenderPass({colorAttachments: target.map(view => ({
+            view,loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}
+          }))});
+          pass.setPipeline(blend.pipeline);
+          pass.setBindGroup(0,blend.group);
+          pass.draw(3);
+          pass.end();
+        }
         device.queue.submit([encoder.finish()]);
       },
       dispose() { disposed = true; device.destroy(); }

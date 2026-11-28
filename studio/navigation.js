@@ -170,7 +170,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
   listen(window, 'blur', interrupt);
   listen(document, 'visibilitychange', () => { if (document.hidden) interrupt(); });
   signal.addEventListener('abort', clearPending, {once: true});
-  return {description,
+  return {description, interrupt,
     setMoveMode(enabled) {
       moveMode = enabled;
       surface.classList.toggle('move-mode', enabled);

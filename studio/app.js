@@ -1,5 +1,6 @@
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=10';
+import {startStudio} from './brush.js?v=11';
+import {FilePanel} from './file-panel.js?v=11';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -12,7 +13,8 @@ function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
   const [layers, setLayers] = useState(() => [newLayer()]);
   const [selected, setSelected] = useState(0);
-  const [open, setOpen] = useState(null);
+  const [open, setOpen] = useState(null), [paintingName,setPaintingName] = useState('Painting');
+  const fileButton = useRef(null);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
@@ -34,6 +36,9 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
+      document: (restored,index,light,depth) => {
+        setLayers(restored); setSelected(index); setLightAngle(light); setThickness(depth);
+      },
       sheet: next => {
         setSheet(next);
         setFillColor(sheetColor(next));
@@ -125,6 +130,9 @@ function App() {
         style: {'--ratio': letter.width / letter.height}, 'aria-label': 'Painting canvas'}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     h('div', {className: 'controls', role: 'group', 'aria-label': 'Painting controls'},
+      h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
+      open === 'file' && engine.current && h(FilePanel,{studio:engine.current,name:paintingName,setName:setPaintingName,
+        close:()=>{setOpen(null);fileButton.current?.focus();}}),
       !isDry && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
         h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
           setColor(e.target.value); engine.current?.setColor(e.target.value); }})),
