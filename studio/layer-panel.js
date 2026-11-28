@@ -1,3 +1,4 @@
+import {blendModes} from './blend-modes.js?v=15';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
 import {layerName} from './layer-stack.js?v=13.2';
@@ -175,7 +176,7 @@ export function LayerPanel({layers, order, selected, studio, ready, anchor, upda
             'aria-valuetext':active.opacity+'%',onChange:e=>patch(selected,{opacity:Number(e.target.value)})})),
         h('label',{className:'layer-blend'},'Blend',
           h('select',{value:active.mode,onChange:e=>patch(selected,{mode:e.target.value})},
-            h('option',{value:'normal'},'Normal'),h('option',{value:'multiply'},'Multiply'))),
+            ...blendModes.map(({key,label}) => h('option',{key,value:key},label)))),
         h('label',{className:'layer-alpha-lock'},'Alpha Lock',
           h('input',{type:'checkbox',checked:active.alphaLocked === true,
             onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}))),

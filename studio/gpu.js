@@ -1,3 +1,4 @@
+import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=14';
 import {createPaperGrain} from './paper.js?v=9';
@@ -119,7 +120,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
 const compositeShader = `
 @group(0) @binding(0) var base: texture_2d<f32>;
 @group(0) @binding(1) var upper: texture_2d<f32>;
-// Each pair is effective opacity followed by the Multiply flag.
+// Each pair is effective opacity followed by the blend mode index.
 @group(0) @binding(2) var<uniform> settings: vec4f;
 @group(0) @binding(3) var baseHeight: texture_2d<f32>;
 @group(0) @binding(4) var upperHeight: texture_2d<f32>;
@@ -135,9 +136,17 @@ fn elevation(xy: vec2i) -> f32 {
   let corners = array<vec2f,3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
   return vec4f(corners[i], 0, 1);
 }
-fn paintOver(back: vec3f, paint: vec4f, opacity: f32, multiply: f32) -> vec3f {
-  let contribution = mix(paint.rgb, paint.rgb * back, multiply);
-  return back * (1.0 - paint.a * opacity) + contribution * opacity;
+${blendShader}
+fn paintOver(back: vec3f, paint: vec4f, opacity: f32, mode: f32) -> vec3f {
+  let coverage = paint.a * opacity;
+  if (coverage == 0.0) { return back; }
+  // Normal and Multiply can operate directly on premultiplied paint.
+  if (mode <= 1.0) {
+    let contribution = mix(paint.rgb, paint.rgb * back, mode);
+    return back * (1.0 - coverage) + contribution * opacity;
+  }
+  let source = clamp(paint.rgb / paint.a, black, white);
+  return mix(back, blendColor(back, source, u32(mode)), coverage);
 }
 struct Stack { @location(0) pigment: vec4f, @location(1) height: f32 };
 fn layerColor(xy: vec2i) -> vec3f {
@@ -383,8 +392,9 @@ export async function createRenderer(canvas, onLoss) {
           const lower = layers[0], upper = layers[i];
           const values = new Float32Array([
             i === 1 ? (lower.visible ? lower.opacity / 100 : 0) : 1,
-            Number(i === 1 && lower.mode === 'multiply'),
-            upper?.visible ? upper.opacity / 100 : 0, Number(upper?.mode === 'multiply')
+            i === 1 ? modeIndex.get(lower.mode) : 0,
+            upper?.visible ? upper.opacity / 100 : 0,
+            upper ? modeIndex.get(upper.mode) : 0
           ]);
           device.queue.writeBuffer(blend.params,0,values);
           const target = final ? [context.getCurrentTexture().createView()] :

@@ -1,3 +1,4 @@
+import {modeIndex} from './blend-modes.js?v=15';
 import {minScale, maxScale} from './layer-placement.js?v=12';
 import {letter, papers} from './sheet.js?v=9';
 import {openImage} from './image-files.js?v=11';
@@ -103,7 +104,7 @@ export async function unpackPainting(blob) {
   const p = JSON.parse(await blob.slice(12,offset).text());
   expect(p && p.size && Object.keys(size).every(k => p.size[k] === size[k]));
   expect(Array.isArray(p.layers) && p.layers.length > 0 && p.layers.every(l => l &&
-    typeof l.visible === 'boolean' && within(l.opacity,0,100) && ['normal','multiply'].includes(l.mode)));
+    typeof l.visible === 'boolean' && within(l.opacity,0,100) && modeIndex.has(l.mode)));
   expect(integer(p.selectedLayer,0,p.layers.length-1) && validSheet(p.sheet) &&
     within(p.lightDegrees,0,360) && within(p.thickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));

@@ -1,9 +1,9 @@
-import {LayerPanel} from './layer-panel.js?v=14';
+import {LayerPanel} from './layer-panel.js?v=15';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=13.2';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=14';
-import {FilePanel} from './file-panel.js?v=14';
+import {startStudio} from './brush.js?v=15';
+import {FilePanel} from './file-panel.js?v=15';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
