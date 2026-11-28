@@ -1,8 +1,10 @@
+import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
+import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=12';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=11';
+import {createRenderer} from './gpu.js?v=12';
 
-import {createNavigation} from './navigation.js?v=11.2';
-import {packPainting, closeImages} from './painting-file.js?v=11.2';
+import {createNavigation} from './navigation.js?v=12';
+import {packPainting, closeImages} from './painting-file.js?v=13.2';
 import {printResolution} from './image-files.js?v=11';
 import {initialSheet, papers, letter} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -49,7 +51,8 @@ function knifeSteps(anchor, point, marks, flush) {
 export function startStudio(canvas, initialLayers, callbacks) {
   const events = new AbortController();
   let history = [], future = [];
-  let fileOpen = false;
+  let fileOpen = false, placement = null;
+  const repaintLayers = new Set();
   let active = null, last = null, stroke = null, knifeAnchor = null;
   let penSample = null;
   let spray = null, sprayTimer = null;
@@ -57,16 +60,49 @@ export function startStudio(canvas, initialLayers, callbacks) {
   const dirty = new Set();
   let sheet = initialSheet;
   let layers = initialLayers, selectedLayer = 0;
+  let order = initialLayers.map((_,id) => id);
+  let indexedArt = null, allocating = false;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, lightDegrees = 0;
   let brushKind = 'round', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null;
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
-  const historyState = () => callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
+  function historyState() {
+    indexedArt = null;
+    callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
+  }
   function requestFrame() {
     if (frame || disposed || !renderer) return;
     frame = requestAnimationFrame(render);
+  }
+  function layerArt(id) {
+    indexedArt ??= indexLayerArt(history);
+    return indexedArt.get(id) || [];
+  }
+  function imageOnLayer(id) {
+    return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
+  }
+  // GPU slots follow the current order. Undo history always addresses stable layer IDs.
+  function replayLayer(id, slot) {
+    const art = layerArt(id);
+    const target = placement?.layer === id ? placement.pose : art.findLast(edit => edit.tool === 'transform')?.pose;
+    let authored;
+    for (const edit of art) {
+      if (edit.tool === 'transform') {
+        authored = edit.pose;
+        continue;
+      }
+      let transform;
+      if (edit.tool === 'image') {
+        authored = initialPlacement(edit.image.bitmap);
+        transform = target && !samePlacement(authored, target) ? target : null;
+      } else {
+        transform = changeOfPlacement(authored, target);
+      }
+      renderer.draw({...edit, layer:slot}, 0, transform);
+      edit.drawn = edit.marks.length;
+    }
   }
   function render() {
     frame = 0;
@@ -74,24 +110,32 @@ export function startStudio(canvas, initialLayers, callbacks) {
     renderer.setSheet(sheet);
     if (reset) {
       renderer.clear();
-      for (const item of history) {
-        if (item.tool === 'sheet') continue;
-        renderer.draw(item, 0);
-        item.drawn = item.marks.length;
-      }
+      order.forEach(replayLayer);
     } else {
+      for (const layer of repaintLayers) {
+        const slot = order.indexOf(layer);
+        if (slot < 0) continue;
+        renderer.clear(slot);
+        replayLayer(layer, slot);
+      }
       for (const item of dirty) {
-        renderer.draw(item, item.drawn);
+        if (repaintLayers.has(item.layer)) continue;
+        renderer.draw({...item, layer:order.indexOf(item.layer)}, item.drawn);
         item.drawn = item.marks.length;
       }
     }
     dirty.clear();
-    renderer.present(layers, lightDegrees);
+    repaintLayers.clear();
+    renderer.present(order.map(id => layers[id]), lightDegrees);
     if (readout !== shown) { callbacks.input(readout); shown = readout; }
     reset = false;
   }
+  function releaseImages(edits) {
+    for (const edit of edits) if (edit.tool === 'image') renderer?.forgetImage?.(edit.image.bitmap);
+    closeImages(edits);
+  }
   function discardFuture() {
-    closeImages(future);
+    releaseImages(future);
     future.length = 0;
   }
   function finish(time = performance.now()) {
@@ -216,7 +260,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     requestFrame();
   }
   function begin(event, map) {
-    if (fileOpen || !renderer || active !== null || !layers[selectedLayer].visible) return;
+    if (fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
     const {x, y} = map.toPaper(event.clientX, event.clientY);
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     inputType = event.pointerType;
@@ -274,19 +318,71 @@ export function startStudio(canvas, initialLayers, callbacks) {
     historyState();
     requestFrame();
   }
+  function showOrder(next, selected) {
+    if (next.length < order.length) renderer?.trimLayers(next.length);
+    order = next;
+    selectedLayer = selected;
+    reset = true;
+    dirty.clear();
+    repaintLayers.clear();
+    callbacks.document(layers, selectedLayer, lightDegrees, thickness, order);
+  }
+  // Allocate before committing to history. A failed allocation leaves Undo available.
+  async function withRoom(count, commit) {
+    if (count <= order.length) { commit(); return; }
+    allocating = true;
+    callbacks.layerBusy?.(true);
+    try {
+      await provision(count);
+      commit();
+    } finally {
+      allocating = false;
+      if (!disposed) callbacks.layerBusy?.(false);
+    }
+  }
+  function reportLayerError(error) {
+    if (!disposed) callbacks.layerError?.(error.message || 'The layer could not be changed.');
+  }
+  function changeStack(action, image) {
+    if (allocating || placement) return;
+    const layout = planLayerChange(action,order,selectedLayer,layers.length);
+    if (!layout) return;
+    view.interrupt();
+    const edit = image ? {tool:'image', layer:layout.next, image, marks:[], drawn:0, layout}
+      : {tool:'stack', layout};
+    if (action === 'duplicate') edit.copyFrom = selectedLayer;
+    return withRoom(layout.after.length, () => {
+      if (layout.next === layers.length) {
+        const layer = edit.copyFrom === undefined ? blankLayer() : {...layers[edit.copyFrom]};
+        if (layer.name) layer.name += ' copy';
+        layers = [...layers, layer];
+      }
+      discardFuture();
+      history.push(edit);
+      showOrder(layout.after, layout.next);
+      historyState();
+      requestFrame();
+    });
+  }
   function moveEdit(from, to, direction) {
-    if (active !== null || from.length === 0) return;
-    const edit = from.pop();
-    to.push(edit);
-    if (edit.tool === 'sheet') showSheet(edit[direction]);
-    else reset = true;
-    historyState();
-    requestFrame();
+    if (placement || allocating || active !== null || !from.length) return;
+    const edit = from.at(-1), layout = edit.layout;
+    const target = layout?.[direction];
+    return withRoom(target?.length ?? order.length, () => {
+      from.pop();
+      to.push(edit);
+      if (layout) showOrder(target, direction === 'before' ? layout.previous : layout.next);
+      else if (edit.tool === 'sheet') showSheet(edit[direction]);
+      else if (edit.tool === 'transform') repaintLayers.add(edit.layer);
+      else reset = true;
+      historyState();
+      requestFrame();
+    }).catch(reportLayerError);
   }
   const undo = () => moveEdit(history, future, 'before');
   const redo = () => moveEdit(future, history, 'after');
   listen(window, 'keydown', event => {
-    if (fileOpen) return;
+    if (fileOpen || placement) return;
     if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
     event.preventDefault();
     if (event.shiftKey) redo(); else undo();
@@ -301,7 +397,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         connect();
       });
       if (disposed) { next.dispose(); return; }
-      try { await next.prepareLayers(layers.length); }
+      try { await next.prepareLayers(order.length); }
       catch (error) { next.dispose(); throw error; }
       if (disposed) { next.dispose(); return; }
       renderer = next;
@@ -317,18 +413,49 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const current = renderer;
     if (!current) throw new Error('The paint surface is still unavailable.');
     await current.prepareLayers(count);
-    if (renderer !== current || disposed) throw new Error('The paint surface changed. Try Import again.');
+    if (renderer !== current || disposed) throw new Error('The paint surface changed. Please try again.');
+  }
+  function startTransform() {
+    const layer = selectedLayer, image = imageOnLayer(layer);
+    if (!image || !layers[layer].visible || !renderer || placement || allocating) return null;
+    view.interrupt();
+    const initial = layerArt(layer).findLast(edit => edit.tool === 'transform')?.pose
+      ?? initialPlacement(image.bitmap);
+    const session = {layer, bitmap: image.bitmap, pose: initial, mapping: view.mapping,
+      preview(pose) {
+        if (placement !== session) return;
+        session.pose = pose;
+        repaintLayers.add(layer);
+        requestFrame();
+      },
+      end(apply) {
+        if (placement !== session) return;
+        placement = null;
+        if (!samePlacement(initial, session.pose)) {
+          if (apply) {
+            discardFuture();
+            history.push({tool:'transform', layer, pose:session.pose});
+          }
+          repaintLayers.add(layer);
+          requestFrame();
+        }
+        historyState();
+      }};
+    placement = session;
+    return session;
   }
   connect();
-  return {undo, redo, view,
+  return {undo, redo, view, startTransform,
+    changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
+    hasImage(layer) { return Boolean(imageOnLayer(layer)); },
     setFileOpen(value) {
       if (value) view.interrupt();
       fileOpen = value;
     },
-    hasPainting() { return history.length > 0 || future.length > 0 || layers.length > 1; },
+    hasPainting() { return history.length > 0 || future.length > 0 || order.length > 1 || Boolean(layers[selectedLayer].name); },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({layers,selectedLayer,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
+        return packPainting({layers,order,selectedLayer,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
@@ -342,33 +469,25 @@ export function startStudio(canvas, initialLayers, callbacks) {
       return printResolution(blob,letter);
     },
     async replacePainting(project) {
-      await provision(project.layers.length);
+      const restoredOrder = project.order ?? project.layers.map((_,id) => id);
+      await provision(restoredOrder.length);
       view.interrupt();
-      closeImages(history); closeImages(future);
+      releaseImages(history); releaseImages(future);
       history = project.history; future = project.future;
-      layers = project.layers; selectedLayer = project.selectedLayer;
+      layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
-      renderer.trimLayers(layers.length);
+      renderer.trimLayers(order.length);
       dirty.clear(); reset = true;
       callbacks.sheet(sheet);
-      callbacks.document(layers,selectedLayer,lightDegrees,thickness);
+      callbacks.document(layers,selectedLayer,lightDegrees,thickness,order);
       if (project.view) view.restore(project.view);
       else view.fit();
       historyState();
       requestFrame();
     },
     async addImage(image) {
-      const index = layers.length;
-      await provision(index+1);
-      view.interrupt();
-      const edit = {tool:'image',layer:index,image,marks:[],drawn:0};
-      layers = [...layers,{visible:true,opacity:100,mode:'normal'}];
-      selectedLayer = index;
-      discardFuture();
-      history.push(edit); dirty.add(edit);
-      callbacks.document(layers,index,lightDegrees,thickness);
-      historyState();
-      requestFrame();
+      if (!renderer || allocating || placement) throw new Error('The layer is busy. Try Import again.');
+      await changeStack('import', image);
     },
     setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
@@ -383,10 +502,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       brushColor = new Float32Array([...channels.map(channel => parseInt(channel, 16) / 255), 1]);
     },
     setLayers(next, selected) {
+      if (allocating || !order.includes(selected) || next.length !== layers.length) return;
       if (selected !== selectedLayer || !next[selected].visible) finish();
       layers = next;
       selectedLayer = selected;
       requestFrame();
     },
-    dispose() { disposed = true; closeImages(history); closeImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { disposed = true; releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

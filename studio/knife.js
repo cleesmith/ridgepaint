@@ -88,13 +88,22 @@ export async function createKnife(device, size, colors, heights) {
     attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'clear', storeOp: 'store',
       clearValue: {r: 0, g: 0, b: 0, a: 0}}));
   }
-  return function push(stroke, start) {
+  return function push(stroke, start, transform) {
     for (let offset = start; offset < stroke.marks.length; offset += batchSize) {
       const moves = stroke.marks.slice(offset, offset + batchSize);
       const data = new Float32Array(moves.length * wordsPerStep);
       const regions = [];
       let largest = 0;
-      for (const {x, y, dx, dy, radius} of moves) {
+      for (const mark of moves) {
+        let {x, y, dx, dy, radius} = mark;
+        if (transform) {
+          const {a, b, tx, ty} = transform;
+          x = tx + a * mark.x - b * mark.y;
+          y = ty + b * mark.x + a * mark.y;
+          dx = a * mark.dx - b * mark.dy;
+          dy = b * mark.dx + a * mark.dy;
+          radius *= Math.hypot(a, b);
+        }
         const left = Math.max(0, Math.floor(x + Math.min(0, dx) - radius));
         const top = Math.max(0, Math.floor(y + Math.min(0, dy) - radius));
         const right = Math.min(size[0], Math.ceil(x + Math.max(0, dx) + radius) + 1);

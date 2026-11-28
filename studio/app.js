@@ -1,20 +1,24 @@
+import {LayerPanel} from './layer-panel.js?v=13.4';
+import {blankLayer, layerName} from './layer-stack.js?v=13.2';
+import {TransformControls} from './transform-controls.js?v=13.2';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=11.2';
-import {FilePanel} from './file-panel.js?v=11.2.1';
+import {startStudio} from './brush.js?v=13.2';
+import {FilePanel} from './file-panel.js?v=13.2';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
-
-const newLayer = () => ({visible: true, opacity: 100, mode: 'normal'});
 
 const sizeKey = tool => tool === 'pencil' || tool === 'charcoal' ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
-  const [layers, setLayers] = useState(() => [newLayer()]);
+  const [layers, setLayers] = useState(() => [blankLayer()]);
+  const [order, setOrder] = useState([0]);
+  const [layerBusy, setLayerBusy] = useState(false), [layerError, setLayerError] = useState('');
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(null), [paintingName,setPaintingName] = useState('Painting');
   const fileButton = useRef(null);
+  const [transform, setTransform] = useState(null);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
@@ -36,7 +40,10 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      document: (restored,index,light,depth) => {
+      layerBusy: setLayerBusy, layerError: setLayerError,
+      document: (restored,index,light,depth,stackOrder) => {
+        setOrder(stackOrder);
+        setLayerError('');
         setLayers(restored); setSelected(index); setLightAngle(light); setThickness(depth);
       },
       sheet: next => {
@@ -74,18 +81,6 @@ function App() {
     setSelected(index);
     engine.current?.setLayers(next, index);
   }
-  function changeLayer(index, patch) {
-    updateLayers(layers.map((layer, i) => i === index ? {...layer, ...patch} : layer), selected);
-  }
-  const active = layers[selected];
-  const layerRows = layers.map((layer, index) => {
-    const label = 'Layer ' + (index + 1);
-    return h('div', {className: 'layer-row', key: index},
-      h('button', {type: 'button', className: 'select-layer', 'aria-pressed': selected === index,
-        onClick: () => updateLayers(layers, index)}, label),
-      h('label', {className: 'visibility'}, h('input', {type: 'checkbox', checked: layer.visible,
-        'aria-label': 'Show ' + label, onChange: e => changeLayer(index, {visible: e.target.checked})}), 'Visible'));
-  }).reverse();
   const surfacePanel = open === 'surface' && h('section', {id: 'surface-panel', className: 'panel',
     'aria-label': 'Paint surface',
     onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); surfaceButton.current?.focus(); } }},
@@ -113,23 +108,24 @@ function App() {
         setLightAngle(value);
         engine.current?.setLightAngle(value);
       }}), h('output', null, lightAngle + '°')));
-  const panel = open === 'layers' && h('section', {id: 'layers-panel', className: 'panel', 'aria-label': 'Layers',
-    onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); layersButton.current?.focus(); } }},
-    layers.length === 1 && h('button', {type: 'button', className: 'add',
-      onClick: () => updateLayers([...layers, newLayer()], 1)}, '+ Add layer'),
-    h('div', {className: 'rows'}, ...layerRows),
-    h('label', {className: 'property'}, 'Blend mode', h('select', {value: active.mode,
-      onChange: e => changeLayer(selected, {mode: e.target.value})},
-      h('option', {value: 'normal'}, 'Normal'), h('option', {value: 'multiply'}, 'Multiply'))),
-    h('label', {className: 'property'}, 'Opacity', h('input', {type: 'range', min: 0, max: 100,
-      'aria-label': 'Layer opacity', value: active.opacity, onChange: e => changeLayer(selected, {opacity: +e.target.value})}),
-      h('output', null, active.opacity + '%')));
+  const panel = open === 'layers' && h(LayerPanel,{
+    layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
+    anchor:layersButton, updateLayers,
+    onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
+    onTransform:()=>{
+      const session = engine.current.startTransform();
+      if (session) { setTransform(session); setOpen(null); }
+    }
+  });
   return h('main', {className: 'studio'},
     h('div', {className: 'surface'},
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
         style: {'--ratio': letter.width / letter.height}, 'aria-label': 'Painting canvas'}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
-    h('div', {className: 'controls', role: 'group', 'aria-label': 'Painting controls'},
+    transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
+      transform.end(apply); setTransform(null);
+      requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
+    }}) : h('div', {className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       open === 'file' && engine.current && h(FilePanel,{studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
@@ -158,9 +154,9 @@ function App() {
           setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),
         h('output', null, size + ' px')),
-      h('div', {className: 'layers'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
-        'aria-label': 'Layers, painting on Layer ' + (selected + 1), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
-        onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (selected + 1)), panel),
+      h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
+        'aria-label': 'Layers, painting on ' + layerName(layers[selected],selected), title:layerName(layers[selected],selected), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
+        onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (layers[selected].name || (selected + 1))), panel),
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: surfaceButton, className: 'layers-button',
         'aria-expanded': open === 'surface', 'aria-controls': 'surface-panel',
         onClick: () => setOpen(open === 'surface' ? null : 'surface')}, 'Surface'), surfacePanel),
@@ -171,6 +167,7 @@ function App() {
         type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo' : 'Redo',
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
+        layerError && h('span',{role:'alert'}, layerError),
         h('span', {ref: input, className: 'input-status'}))));
 }
 createRoot(document.getElementById('studio')).render(h(App));

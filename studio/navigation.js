@@ -14,7 +14,11 @@ export function createNavigation(canvas, paint, onChange, signal) {
     const scale = Math.max(1e-9, fit * zoom);
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const originX = centerX + panX, originY = centerY + panY;
-    return {angle, centerX, centerY, fit,
+    return {angle, centerX, centerY, fit, scale,
+      toScreen(x, y) {
+        const dx = x - canvas.width / 2, dy = y - canvas.height / 2;
+        return {x: originX + scale * (cos*dx - sin*dy), y: originY + scale * (sin*dx + cos*dy)};
+      },
       toPaper(x, y) {
         const dx = x - originX, dy = y - originY;
         return {x: canvas.width / 2 + (cos * dx + sin * dy) / scale,
@@ -170,7 +174,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
   listen(window, 'blur', interrupt);
   listen(document, 'visibilitychange', () => { if (document.hidden) interrupt(); });
   signal.addEventListener('abort', clearPending, {once: true});
-  return {description, interrupt,
+  return {description, interrupt, mapping,
     snapshot() {
       const map = mapping();
       const center = map.toPaper(map.centerX, map.centerY);

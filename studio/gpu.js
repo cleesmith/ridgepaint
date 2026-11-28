@@ -1,4 +1,5 @@
-import {createKnife} from './knife.js?v=11';
+import {createImageRenderer} from './image-renderer.js?v=12';
+import {createKnife} from './knife.js?v=12';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=9';
 
@@ -9,6 +10,7 @@ struct Vertex {
   @location(0) local: vec2f,
   @location(1) deposit: f32,
   @location(2) pressure: f32,
+  @location(3) paperPoint: vec2f,
 };
 @group(0) @binding(0) var<uniform> page: vec2f;
 struct BrushPaint {
@@ -18,6 +20,7 @@ struct BrushPaint {
   airbrush: f32,
   graphite: f32,
   charcoal: f32,
+  placement: vec4f,
 };
 @group(0) @binding(1) var<uniform> ink: BrushPaint;
 @group(0) @binding(2) var paperSurface: texture_2d<f32>;
@@ -32,8 +35,10 @@ struct BrushPaint {
   let local = corners[index] * 1.18;
   let offset = local * radius;
   let pixel = center + axis * offset.x + vec2f(-axis.y, axis.x) * offset.y;
-  let clip = pixel / page * vec2f(2,-2) + vec2f(-1,1);
-  return Vertex(vec4f(clip, 0, 1), local, deposit, pressure);
+  let t = ink.placement;
+  let placed = vec2f(t.x * pixel.x - t.y * pixel.y, t.y * pixel.x + t.x * pixel.y) + t.zw;
+  let clip = placed / page * vec2f(2,-2) + vec2f(-1,1);
+  return Vertex(vec4f(clip, 0, 1), local, deposit, pressure, pixel);
 }
 struct PaintDab {
   @location(0) color: vec4f,
@@ -41,7 +46,7 @@ struct PaintDab {
 };
 @fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
   if (ink.charcoal > 0.5) {
-    let xy = vec2i(vertex.position.xy) % vec2i(textureDimensions(paperSurface));
+    let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
     let grain = textureLoad(paperSurface, xy, 0);
     // Rounded flats and two chipped corners leave a broken edge on the paper.
     let square = vertex.local * vertex.local;
@@ -58,7 +63,7 @@ struct PaintDab {
   }
   if (ink.graphite > 0.0) {
     let softness = (ink.graphite - 1.0) / 3.0;
-    let xy = vec2i(vertex.position.xy) % vec2i(textureDimensions(paperSurface));
+    let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
     let grain = textureLoad(paperSurface, xy, 0);
     // High spots take the first pass. Valleys gain coverage more slowly.
     let surface = 0.72 * grain.b + 0.28 * grain.a;
@@ -201,11 +206,11 @@ export async function createRenderer(canvas, onLoss) {
       colors.push(color); relief.push(height); views.push(color.createView()); heights.push(height.createView());
     }
     addLayer(); addLayer();
-    const [paper, pushPaint] = await Promise.all([
-      createPaperGrain(device, fullScreen), createKnife(device, size, colors, relief)
+    const [paper, pushPaint, images] = await Promise.all([
+      createPaperGrain(device, fullScreen), createKnife(device, size, colors, relief), createImageRenderer(device, size)
     ]);
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(32), settings = uniform(16), light = uniform(8);
+    const page = uniform(8), ink = uniform(48), settings = uniform(16), light = uniform(8);
     const ground = uniform(16);
     let shownSheet = null;
     device.queue.writeBuffer(page, 0, new Float32Array(size));
@@ -273,7 +278,7 @@ export async function createRenderer(canvas, onLoss) {
     const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
     device.lost.then(() => { if (!disposed) onLoss(); });
-    return {prepareLayers, trimLayers,
+    return {prepareLayers, trimLayers, forgetImage: images.forget,
       setSheet(sheet) {
         if (sheet === shownSheet) return;
         if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
@@ -282,30 +287,35 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.writeBuffer(ground, 0, new Float32Array([...channels, Number(sheet.paper !== 'plain')]));
         shownSheet = sheet;
       },
-      clear() {
+      clear(layer) {
         const encoder = device.createCommandEncoder();
-        for (const view of [...views, ...heights]) {
+        for (const view of layer === undefined ? [...views, ...heights] : [views[layer], heights[layer]]) {
           encoder.beginRenderPass({colorAttachments: [{view, loadOp: 'clear', storeOp: 'store',
             clearValue: {r: 0, g: 0, b: 0, a: 0}}]}).end();
         }
         device.queue.submit([encoder.finish()]);
       },
-      draw(stroke, start) {
+      draw(stroke, start, transform = null) {
         if (stroke.tool === 'image') {
           const bitmap = stroke.image.bitmap;
+          if (transform) {
+            images.draw(bitmap, transform, views[stroke.layer]);
+            return;
+          }
           const origin = [Math.floor((size[0]-bitmap.width)/2),Math.floor((size[1]-bitmap.height)/2)];
           device.queue.copyExternalImageToTexture({source:bitmap},
             {texture:colors[stroke.layer],origin,premultipliedAlpha:true},[bitmap.width,bitmap.height]);
           return;
         }
-        if (stroke.tool === 'knife') { pushPaint(stroke, start); return; }
-        const paint = new Float32Array(8);
+        if (stroke.tool === 'knife') { pushPaint(stroke, start, transform); return; }
+        const paint = new Float32Array(12);
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tufts;
         paint[5] = Number(stroke.tool === 'airbrush');
         paint[6] = stroke.grade ?? 0;
         paint[7] = Number(stroke.tool === 'charcoal');
+        paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
         device.queue.writeBuffer(ink, 0, paint);
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));

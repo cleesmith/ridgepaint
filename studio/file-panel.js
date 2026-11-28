@@ -1,5 +1,5 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=11.2';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=13.2';
 import {letter} from './sheet.js?v=9';
 import {openImage} from './image-files.js?v=11';
 

@@ -1,0 +1,181 @@
+import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
+
+import {layerName} from './layer-stack.js?v=13.2';
+
+const paths = {
+  rename: 'm4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4',
+  up: 'M12 20V4m-7 7 7-7 7 7',
+  down: 'M12 4v16m-7-7 7 7 7-7',
+  duplicate: 'M8 8h12v12H8zM16 5V3H3v13h2',
+  delete: 'M4 6h16m-12 0V3h8v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  transform: 'M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4zM8 6h8M6 8v8m12-8v8M8 18h8',
+  visible: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  hidden: 'm3 3 18 18M4 8a18 18 0 0 0-2 4s4 7 10 7c2 0 3.5-.6 5-1.4M9 5.4c1-.3 2-.4 3-.4 6 0 10 7 10 7s-.9 1.5-2.5 3.1',
+  more: 'M5 12h.1m6.9 0h.1m6.9 0h.1'
+};
+function icon(name) {
+  return h('svg', {viewBox:'0 0 24 24', width:18, height:18, fill:'none', stroke:'currentColor',
+    strokeWidth:name === 'more' ? 3.5 : 1.7, strokeLinecap:'round', strokeLinejoin:'round',
+    'aria-hidden':true, focusable:'false'}, h('path',{d:paths[name]}));
+}
+
+function selectName(input) {
+  if (input) {
+    input.focus({preventScroll:true});
+    input.select();
+  }
+}
+
+export function LayerPanel({layers, order, selected, studio, ready, anchor, updateLayers, onTransform, onClose}) {
+  const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
+  const [actionsFor, setActionsFor] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const expanded = actionsFor === selected;
+  const active = layers[selected];
+
+  // Keep the popover above the toolbar even when its controls wrap on a narrow device.
+  useEffect(() => {
+    const host = panel.current, bar = host.offsetParent, trigger = anchor.current;
+    function positionPanel() {
+      const bounds = bar.getBoundingClientRect(), button = trigger.getBoundingClientRect();
+      const left = Math.max(6, Math.min(button.left - bounds.left, bar.clientWidth - host.offsetWidth - 6));
+      host.style.left = left + 'px';
+      host.style.setProperty('--room-above', Math.max(0, bounds.top - 12) + 'px');
+    }
+    positionPanel();
+    const observer = new ResizeObserver(positionPanel);
+    observer.observe(bar);
+    observer.observe(trigger);
+    window.addEventListener('resize',positionPanel);
+    return () => { observer.disconnect(); window.removeEventListener('resize',positionPanel); };
+  },[anchor]);
+
+  useEffect(() => {
+    const row = selectedRow.current.getBoundingClientRect(), box = list.current.getBoundingClientRect();
+    if (row.top < box.top) list.current.scrollTop += row.top - box.top;
+    else if (row.bottom > box.bottom) list.current.scrollTop += row.bottom - box.bottom;
+  },[order,selected]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const host = panel.current, scroll = list.current, menu = tray.current;
+    function positionTray() {
+      const row = selectedRow.current.getBoundingClientRect(), stack = host.getBoundingClientRect();
+      const box = scroll.getBoundingClientRect(), width = menu.offsetWidth, height = menu.offsetHeight;
+      if (row.bottom <= box.top || row.top >= box.bottom) { setActionsFor(null); return; }
+      const gap = 6, edge = 6;
+      const left = stack.left - gap - width, right = stack.right + gap;
+      // On very narrow screens the tray folds over the list from its right edge.
+      const besideLeft = left >= edge;
+      const x = besideLeft ? left : right + width <= window.innerWidth - edge ? right : stack.right - width;
+      const bottom = Math.min(window.innerHeight - edge, host.offsetParent.getBoundingClientRect().top - gap);
+      menu.dataset.side = besideLeft ? 'left' : 'right';
+      menu.style.left = Math.max(edge, Math.min(x,window.innerWidth - width - edge)) + 'px';
+      menu.style.top = Math.max(edge, Math.min(row.top,bottom - height)) + 'px';
+    }
+    function outside(e) { if (!host.contains(e.target)) setActionsFor(null); }
+    positionTray();
+    const observer = new ResizeObserver(positionTray);
+    observer.observe(host);
+    observer.observe(menu);
+    scroll.addEventListener('scroll',positionTray,{passive:true});
+    window.addEventListener('resize',positionTray);
+    document.addEventListener('pointerdown',outside,true);
+    return () => {
+      observer.disconnect();
+      scroll.removeEventListener('scroll',positionTray);
+      window.removeEventListener('resize',positionTray);
+      document.removeEventListener('pointerdown',outside,true);
+    };
+  },[expanded,selected,order]);
+
+  // A tap on the canvas may not move focus. Commit before its pointer handler runs.
+  useEffect(() => {
+    if (editing === null) return;
+    const input = panel.current.querySelector('.layer-name-input');
+    if (!input) return;
+    function finishOutside(event) {
+      if (event.target !== input) input.blur();
+    }
+    document.addEventListener('pointerdown',finishOutside,true);
+    return () => document.removeEventListener('pointerdown',finishOutside,true);
+  },[editing]);
+
+  function beginRename(id) {
+    if (id !== selected) updateLayers(layers,id);
+    setActionsFor(null);
+    setEditing(id);
+  }
+  function nameKey(event, original) {
+    // The text field handles its own editing shortcuts, including Undo.
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+    event.preventDefault();
+    if (event.key === 'Escape') event.currentTarget.value = original;
+    selectedRow.current.querySelector('.layer-more').focus({preventScroll:true});
+  }
+  function toggle(id) {
+    if (id !== selected) updateLayers(layers,id);
+    setActionsFor(expanded && id === selected ? null : id);
+  }
+  function patch(id, changes) {
+    updateLayers(layers.map((layer,i)=>i === id ? {...layer,...changes} : layer),selected);
+  }
+  function action(name) {
+    if (name !== 'up' && name !== 'down') setActionsFor(null);
+    if (name === 'rename') beginRename(selected);
+    else if (name === 'transform') onTransform();
+    else studio.changeLayer(name);
+  }
+  function close(e) {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    if (expanded) {
+      setActionsFor(null);
+      selectedRow.current.querySelector('.layer-more').focus({preventScroll:true});
+    } else onClose();
+  }
+
+  const rows = order.map(id => {
+    const layer = layers[id], label = layerName(layer, id), current = id === selected;
+    const name = label + (studio?.hasImage(id) ? ' · Image' : '');
+    return h('div',{key:id,ref:current ? selectedRow : null,className:'layer-row','data-current':current},
+      editing === id && current
+        ? h('input',{type:'text',className:'layer-name-input',ref:selectName,defaultValue:label,
+            'aria-label':'Layer name',enterKeyHint:'done',autoComplete:'off',spellCheck:false,
+            onKeyDown:e=>nameKey(e,label),
+            onBlur:e=>{
+              const value = e.currentTarget.value.trim();
+              if (value !== label) patch(id,{name:value || undefined});
+              setEditing(null);
+            }})
+        : h('button',{type:'button',className:'layer-name-button','aria-label':'Rename '+name,
+            title:name,onClick:()=>beginRename(id)},h('span',null,name)),
+      h('button',{type:'button',className:'layer-more','aria-label':name+' actions','aria-pressed':current,
+        'aria-expanded':current && expanded,'aria-controls':current && expanded ? 'layer-action-tray' : undefined,
+        title:name+' actions',onClick:()=>toggle(id)},icon('more')),
+      h('button',{type:'button',className:'layer-eye','aria-label':label+' visibility','aria-pressed':layer.visible,
+        title:(layer.visible ? 'Hide ' : 'Show ')+label,onClick:()=>patch(id,{visible:!layer.visible})},
+        icon(layer.visible ? 'visible' : 'hidden')));
+  }).reverse();
+  const actions = [
+    ['rename','Rename',false],
+    ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
+    ['duplicate','Duplicate',false],
+    ...(studio?.hasImage(selected) ? [['transform','Transform',!active.visible]] : []),
+    ['delete','Delete',false]
+  ];
+  return h('section',{ref:panel,id:'layers-panel',className:'panel','aria-label':'Layers',onKeyDown:close},
+    h('div',{ref:list,className:'layer-list',role:'group','aria-label':'Layer list, '+order.length+' layers'},...rows),
+    h('button',{type:'button',className:'add-layer',disabled:!ready,onClick:()=>action('add')},'Add Layer'),
+    expanded && h('div',{ref:tray,id:'layer-action-tray',role:'group','aria-label':'Actions for '+layerName(active, selected)},
+      h('div',{className:'layer-properties'},
+        h('label',{className:'layer-opacity'},'Opacity',h('output',null,active.opacity+'%'),
+          h('input',{type:'range',min:0,max:100,value:active.opacity,'aria-label':'Layer opacity',
+            'aria-valuetext':active.opacity+'%',onChange:e=>patch(selected,{opacity:Number(e.target.value)})})),
+        h('label',{className:'layer-blend'},'Blend',
+          h('select',{value:active.mode,onChange:e=>patch(selected,{mode:e.target.value})},
+            h('option',{value:'normal'},'Normal'),h('option',{value:'multiply'},'Multiply')))),
+      ...actions.map(([id,label,disabled])=>h('button',{key:id,type:'button',disabled:!ready || disabled,
+        onClick:()=>action(id)},icon(id),label))));
+}

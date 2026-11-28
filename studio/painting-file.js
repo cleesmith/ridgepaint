@@ -1,7 +1,8 @@
+import {minScale, maxScale} from './layer-placement.js?v=12';
 import {letter, papers} from './sheet.js?v=9';
 import {openImage} from './image-files.js?v=11';
 
-const signature = 'RIDGEPT1';
+const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2';
 const text = new TextEncoder();
 const size = {width:letter.width, height:letter.height, dpi:letter.dpi};
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -21,7 +22,8 @@ function readView(view) {
 }
 
 export async function isPainting(blob) {
-  return new TextDecoder().decode(await blob.slice(0,8).arrayBuffer()) === signature;
+  const header = new TextDecoder().decode(await blob.slice(0,8).arrayBuffer());
+  return header === originalSignature || header === stackSignature;
 }
 
 // The versioned index precedes the binary stroke data and the original image files.
@@ -30,10 +32,12 @@ export function packPainting(project) {
   const {history, future, ...settings} = project;
   const pieces = [];
   const edits = [...history, ...future.toReversed()].map(edit => {
+    if (edit.tool === 'stack') return {tool:'stack', layout:edit.layout, copyFrom:edit.copyFrom};
     if (edit.tool === 'sheet') return {tool:'sheet',before:edit.before,after:edit.after};
+    if (edit.tool === 'transform') return {tool:'transform',layer:edit.layer,pose:edit.pose};
     if (edit.tool === 'image') {
       pieces.push(edit.image.blob);
-      return {tool:'image',layer:edit.layer,bytes:edit.image.blob.size};
+      return {tool:'image',layer:edit.layer,bytes:edit.image.blob.size,layout:edit.layout};
     }
     let data;
     if (edit.tool === 'knife') {
@@ -46,7 +50,7 @@ export function packPainting(project) {
   });
   const index = text.encode(JSON.stringify({...settings,size,edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  header.set(text.encode(signature));
+  header.set(text.encode(project.order ? stackSignature : originalSignature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
 }
@@ -55,8 +59,39 @@ export function closeImages(edits) {
   for (const e of edits) if (e.tool === 'image') e.image.bitmap.close();
 }
 
+function validateStack(project) {
+  const {layers, edits, order, cursor, selectedLayer} = project;
+  const idValid = id => integer(id,0,layers.length-1);
+  const orderValid = ids => Array.isArray(ids) && ids.length > 0 && ids.every(idValid) && new Set(ids).size === ids.length;
+  const sameOrder = (a,b) => a.length === b.length && a.every((id,i) => id === b[i]);
+  expect(orderValid(order) && order.includes(selectedLayer));
+  let current = edits.find(e => e?.layout)?.layout.before ?? order;
+  expect(orderValid(current));
+  const used = new Set(current);
+  // The cursor splits applied and redoable edits. Both sides must replay on the right layers.
+  for (let i=0; i<=edits.length; i++) {
+    if (i === cursor) expect(sameOrder(current,order));
+    if (i === edits.length) break;
+    const edit = edits[i];
+    expect(edit && (edit.tool !== 'stack' || edit.layout));
+    if (edit.layout) {
+      const {before, after, previous, next} = edit.layout;
+      expect((edit.tool === 'stack' || edit.tool === 'image') && orderValid(before) && orderValid(after));
+      expect(sameOrder(before,current) && before.includes(previous) && after.includes(next));
+      const added = after.filter(id => !before.includes(id));
+      expect(added.length <= 1 && added.every(id => !used.has(id) && id === next));
+      if (edit.copyFrom !== undefined) expect(edit.tool === 'stack' && added.length === 1 && before.includes(edit.copyFrom));
+      if (edit.tool === 'image') expect(added.length === 1 && next === edit.layer);
+      for (const id of added) used.add(id);
+      current = after;
+    }
+    if (edit.layer !== undefined) expect(current.includes(edit.layer));
+  }
+}
 export async function unpackPainting(blob) {
-  expect(blob.size >= 12 && await isPainting(blob));
+  expect(blob.size >= 12);
+  const header = new TextDecoder().decode(await blob.slice(0,8).arrayBuffer());
+  expect(header === originalSignature || header === stackSignature);
   const length = new DataView(await blob.slice(8,12).arrayBuffer()).getUint32(0,true);
   let offset = 12 + length;
   expect(offset <= blob.size);
@@ -67,19 +102,42 @@ export async function unpackPainting(blob) {
   expect(integer(p.selectedLayer,0,p.layers.length-1) && validSheet(p.sheet) &&
     within(p.lightDegrees,0,360) && within(p.thickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
+  if (header === stackSignature) validateStack(p);
+  else expect(p.order === undefined && p.edits.every(e => e && !e.layout && e.tool !== 'stack'));
+  // Names are optional metadata. Older files use their original numbered labels.
+  for (const layer of p.layers) {
+    if (typeof layer.name === 'string' && layer.name.trim()) layer.name = layer.name.trim();
+    else delete layer.name;
+  }
   const edits = [];
+  const imageLayers = new Set();
   try {
     for (const e of p.edits) {
       expect(e);
+      if (e.tool === 'stack') {
+        if (imageLayers.has(e.copyFrom)) imageLayers.add(e.layout.next);
+        edits.push({tool:'stack', layout:e.layout, copyFrom:e.copyFrom});
+        continue;
+      }
       if (e.tool === 'sheet') {
         expect(validSheet(e.before) && validSheet(e.after));
         edits.push({tool:'sheet',before:e.before,after:e.after}); continue;
       }
-      expect(integer(e.layer,0,p.layers.length-1) && integer(e.bytes,0,blob.size-offset));
+      expect(integer(e.layer,0,p.layers.length-1));
+      if (e.tool === 'transform') {
+        const t = e.pose;
+        expect(imageLayers.has(e.layer) && t && within(t.x,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) &&
+          within(t.y,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) && within(t.scale,minScale,maxScale) &&
+          within(t.angle,-Math.PI,Math.PI));
+        edits.push({tool:'transform',layer:e.layer,pose:{x:t.x,y:t.y,scale:t.scale,angle:t.angle}});
+        continue;
+      }
+      expect(integer(e.bytes,0,blob.size-offset));
       const part = blob.slice(offset,offset+e.bytes);
       offset += e.bytes;
       if (e.tool === 'image') {
-        edits.push({tool:'image',layer:e.layer,image:await openImage(part),marks:[],drawn:0});
+        imageLayers.add(e.layer);
+        edits.push({tool:'image',layer:e.layer,image:await openImage(part),marks:[],drawn:0,layout:e.layout});
         continue;
       }
       expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
@@ -103,7 +161,7 @@ export async function unpackPainting(blob) {
         color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);
-    return {layers:p.layers,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
+    return {layers:p.layers,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
       thickness:p.thickness,view:readView(p.view),history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
   } catch (error) { closeImages(edits); throw error; }
 }
