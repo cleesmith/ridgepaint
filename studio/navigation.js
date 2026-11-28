@@ -171,6 +171,17 @@ export function createNavigation(canvas, paint, onChange, signal) {
   listen(document, 'visibilitychange', () => { if (document.hidden) interrupt(); });
   signal.addEventListener('abort', clearPending, {once: true});
   return {description, interrupt,
+    snapshot() {
+      const map = mapping();
+      const center = map.toPaper(map.centerX, map.centerY);
+      return {zoom, angle, centerX: center.x, centerY: center.y};
+    },
+    restore(saved) {
+      const map = mapping();
+      place({x: saved.centerX, y: saved.centerY}, map.centerX, map.centerY,
+        saved.zoom, saved.angle, performance.now());
+      rebaseGesture();
+    },
     setMoveMode(enabled) {
       moveMode = enabled;
       surface.classList.toggle('move-mode', enabled);

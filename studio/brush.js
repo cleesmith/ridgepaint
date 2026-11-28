@@ -1,8 +1,8 @@
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
 import {createRenderer} from './gpu.js?v=11';
 
-import {createNavigation} from './navigation.js?v=11';
-import {packPainting, closeImages} from './painting-file.js?v=11';
+import {createNavigation} from './navigation.js?v=11.2';
+import {packPainting, closeImages} from './painting-file.js?v=11.2';
 import {printResolution} from './image-files.js?v=11';
 import {initialSheet, papers, letter} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -328,7 +328,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     hasPainting() { return history.length > 0 || future.length > 0 || layers.length > 1; },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({layers,selectedLayer,sheet,lightDegrees,thickness,history,future});
+        return packPainting({layers,selectedLayer,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
@@ -352,7 +352,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
       dirty.clear(); reset = true;
       callbacks.sheet(sheet);
       callbacks.document(layers,selectedLayer,lightDegrees,thickness);
-      view.fit();
+      if (project.view) view.restore(project.view);
+      else view.fit();
       historyState();
       requestFrame();
     },

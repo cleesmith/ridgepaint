@@ -12,6 +12,14 @@ function expect(condition) { if (!condition) throw new Error('This RidgePaint fi
 const validSheet = sheet => sheet && Object.hasOwn(papers,sheet.paper) &&
   (sheet.fill === null || (typeof sheet.fill === 'string' && /^#[0-9a-f]{6}$/i.test(sheet.fill)));
 
+// A missing or unreadable view should still let the artist open the artwork.
+function readView(view) {
+  if (!view || !within(view.zoom, 0.25, 16) || !within(view.angle, -Math.PI, Math.PI) ||
+      !within(view.centerX, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER) ||
+      !within(view.centerY, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)) return undefined;
+  return {zoom: view.zoom, angle: view.angle, centerX: view.centerX, centerY: view.centerY};
+}
+
 export async function isPainting(blob) {
   return new TextDecoder().decode(await blob.slice(0,8).arrayBuffer()) === signature;
 }
@@ -96,6 +104,6 @@ export async function unpackPainting(blob) {
     }
     expect(offset === blob.size);
     return {layers:p.layers,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
-      thickness:p.thickness,history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
+      thickness:p.thickness,view:readView(p.view),history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
   } catch (error) { closeImages(edits); throw error; }
 }
