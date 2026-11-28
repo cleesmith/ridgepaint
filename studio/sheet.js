@@ -5,6 +5,21 @@ export const letter = {
   width: widthInches * dpi, height: heightInches * dpi
 };
 
+// JPEG's JFIF density is an unsigned 16-bit integer.
+export const maxDpi = 65535;
+export function validSize(size) {
+  return size && Number.isSafeInteger(size.width) && size.width > 0 &&
+    Number.isSafeInteger(size.height) && size.height > 0 &&
+    Number.isInteger(size.dpi) && size.dpi >= letter.dpi && size.dpi <= maxDpi;
+}
+export function printSize(size) {
+  const inches = pixels => {
+    const value = pixels / size.dpi;
+    return Number(value < 0.001 ? value.toPrecision(2) : value.toFixed(3));
+  };
+  return inches(size.width) + ' × ' + inches(size.height) + ' in';
+}
+
 export const papers = {
   cold: {name: 'Cold press', code: 0, color: '#fbfaf5'},
   hot: {name: 'Hot press', code: 1, color: '#fcfbf7'},

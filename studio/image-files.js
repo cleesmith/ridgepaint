@@ -1,4 +1,4 @@
-import {letter} from './sheet.js?v=9';
+import {letter} from './sheet.js?v=18';
 
 const ascii = bytes => String.fromCharCode(...bytes);
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -10,11 +10,11 @@ export async function imageType(blob) {
   throw new Error('Choose a RidgePaint, PNG, or JPEG file.');
 }
 
-export async function openImage(blob) {
+export async function openImage(blob, size = letter) {
   const type = await imageType(blob);
   const source = blob.slice(0, blob.size, type);
   let bitmap = await createImageBitmap(source);
-  const scale = Math.min(1, letter.width / bitmap.width, letter.height / bitmap.height);
+  const scale = Math.min(1, size.width / bitmap.width, size.height / bitmap.height);
   if (scale < 1) {
     const original = bitmap;
     try {
@@ -22,7 +22,7 @@ export async function openImage(blob) {
         resizeHeight: Math.max(1, Math.round(original.height * scale)), resizeQuality: 'high'});
     } finally { original.close(); }
   }
-  if (bitmap.width > letter.width || bitmap.height > letter.height) {
+  if (bitmap.width > size.width || bitmap.height > size.height) {
     bitmap.close();
     throw new Error('The browser could not fit this image to the sheet.');
   }

@@ -1,14 +1,15 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=17.1';
-import {letter} from './sheet.js?v=9';
-import {openImage} from './image-files.js?v=11';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=18';
+import {NewCanvas} from './new-canvas.js?v=18';
+import {openImage} from './image-files.js?v=18';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
-export function FilePanel({studio, name, setName, close}) {
+export function FilePanel({studio, name, setName, close, startNew}) {
   const dialog = useRef(null), picker = useRef(null);
   const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState('');
+  const [creating,setCreating] = useState(Boolean(startNew));
   const [sharing,setSharing] = useState(false);
   const locked = busy || sharing;
   const canOfferShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
@@ -19,7 +20,7 @@ export function FilePanel({studio, name, setName, close}) {
     return () => studio.setFileOpen(false);
   },[studio]);
   useEffect(() => {
-    if (busy) return;
+    if (busy || creating) return;
     let current = true, url = '';
     setReady(null);
     studio.exportFile(format).then(blob => {
@@ -31,7 +32,7 @@ export function FilePanel({studio, name, setName, close}) {
       current = false;
       if (url) setTimeout(() => URL.revokeObjectURL(url),30000);
     };
-  },[format,busy,studio]);
+  },[format,busy,creating,studio]);
 
   async function shareFile() {
     if (locked || ready?.format !== format) return;
@@ -53,6 +54,18 @@ export function FilePanel({studio, name, setName, close}) {
     }
   }
 
+  async function createCanvas(size) {
+    if (locked) return;
+    if (studio.hasPainting() && !window.confirm('Start a new canvas? Export first to keep the current painting.')) return;
+    setBusy(true); setError('');
+    try {
+      await studio.newCanvas(size);
+      setName('Painting'); close();
+    } catch (err) {
+      setError(err.message || 'This canvas could not be created.');
+    } finally { setBusy(false); }
+  }
+
   async function importFile(event) {
     const file = event.target.files[0];
     event.target.value = '';
@@ -61,13 +74,13 @@ export function FilePanel({studio, name, setName, close}) {
     let project, image;
     try {
       if (await isPainting(file)) {
-        project = await unpackPainting(file);
+        project = await unpackPainting(file,studio.maxDimension);
         if (studio.hasPainting() && !window.confirm('Replace the current painting with “' + file.name + '”?')) return;
         await studio.replacePainting(project);
         project = null;
         setName(file.name.replace(/\.ridgepaint$/i,''));
       } else {
-        image = await openImage(file);
+        image = await openImage(file,studio.size);
         await studio.addImage(image);
         image = null;
       }
@@ -81,17 +94,20 @@ export function FilePanel({studio, name, setName, close}) {
       setBusy(false);
     }
   }
+  const size = studio.size;
   return h('dialog',{ref:dialog,className:'file-panel','aria-labelledby':'file-title',
     onCancel:e=>{e.preventDefault();if (!locked) close();}},
-    h('div',{className:'file-heading'},h('strong',{id:'file-title'},'File'),
+    h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New canvas' : 'File'),
       h('button',{type:'button',disabled:locked,onClick:close},'Done')),
+    creating ? h(NewCanvas,{studio,busy:locked,create:createCanvas,cancel:()=>{setError('');setCreating(false);}}) : h('div',null,
+    h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
     h('label',null,'Export format',h('select',{value:format,disabled:locked,onChange:e=>{
       setError('');setFormat(e.target.value);
     }},...Object.entries(formats).map(([key,label])=>h('option',{key,value:key},label)))),
     format !== 'ridgepaint' && h('p',{className:'paper-dimensions'},
-      letter.width+' × '+letter.height+' px · '+letter.dpi+' DPI'),
+      size.width+' × '+size.height+' px · '+size.dpi+' DPI'),
     h('div',{className:'file-actions'},
       ready?.format === format && !locked
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
@@ -99,6 +115,6 @@ export function FilePanel({studio, name, setName, close}) {
       canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…'),
       h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import…'),
       // Let Files offer custom extensions on iPad. Import identifies the format from its bytes.
-      h('input',{ref:picker,hidden:true,type:'file',onChange:importFile})),
-    error ? h('p',{role:'alert'},error) : (busy || !ready) && h('p',{role:'status'},busy ? 'Importing…' : 'Preparing export…'));
+      h('input',{ref:picker,hidden:true,type:'file',onChange:importFile}))),
+    error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));
 }

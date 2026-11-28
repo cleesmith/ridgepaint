@@ -1,5 +1,5 @@
 import {h, useEffect, useRef} from './vendor/react-ui.js';
-import {resizeFromCorner} from './layer-placement.js?v=12';
+import {resizeFromCorner} from './layer-placement.js?v=18';
 
 const corners = [[-1,-1],[1,-1],[-1,1],[1,1]];
 

@@ -1,13 +1,13 @@
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
-import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=12';
+import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=17.1';
+import {createRenderer} from './gpu.js?v=18';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=17.1';
-import {printResolution} from './image-files.js?v=11';
-import {initialSheet, papers, letter} from './sheet.js?v=9';
+import {packPainting, closeImages} from './painting-file.js?v=18';
+import {printResolution} from './image-files.js?v=18';
+import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
@@ -39,7 +39,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
-  let sheet = initialSheet;
+  let sheet = initialSheet, docSize = {width:canvas.width,height:canvas.height,dpi:letter.dpi};
   let layers = initialLayers, selectedLayer = 0;
   let order = initialLayers.map((_,id) => id);
   let indexedArt = null, allocating = false;
@@ -76,7 +76,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       }
       let transform;
       if (edit.tool === 'image') {
-        authored = initialPlacement(edit.image.bitmap);
+        authored = initialPlacement(edit.image.bitmap, docSize);
         transform = target && !samePlacement(authored, target) ? target : null;
       } else {
         transform = changeOfPlacement(authored, target);
@@ -406,10 +406,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
       callbacks.status('error', error.message || 'WebGPU could not start.');
     }
   }
-  async function provision(count) {
+  async function provision(count, dimensions) {
     const current = renderer;
     if (!current) throw new Error('The paint surface is still unavailable.');
-    await current.prepareLayers(count);
+    await current.prepareLayers(count, dimensions);
     if (renderer !== current || disposed) throw new Error('The paint surface changed. Please try again.');
   }
   function startTransform() {
@@ -417,7 +417,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (!image || !layers[layer].visible || !renderer || placement || allocating) return null;
     view.interrupt();
     const initial = layerArt(layer).findLast(edit => edit.tool === 'transform')?.pose
-      ?? initialPlacement(image.bitmap);
+      ?? initialPlacement(image.bitmap, docSize);
     const session = {layer, bitmap: image.bitmap, pose: initial, mapping: view.mapping,
       preview(pose) {
         if (placement !== session) return;
@@ -447,8 +447,41 @@ export function startStudio(canvas, initialLayers, callbacks) {
     brushHex = hex;
     callbacks.color?.(hex);
   }
+  async function replacePainting(project) {
+    if (allocating || placement) throw new Error('The canvas is busy. Try again.');
+    const nextSize = project.size ?? letter;
+    if (!validSize(nextSize)) throw new Error('Enter whole pixel dimensions and a resolution of at least 300 DPI.');
+    const restoredOrder = project.order ?? project.layers.map((_,id) => id);
+    allocating = true;
+    try {
+      await provision(restoredOrder.length, nextSize);
+      view.interrupt();
+      releaseImages(history); releaseImages(future);
+      docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
+      history = project.history; future = project.future; palette = project.palette ?? [];
+      palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
+      if (project.mixer) setColor(project.mixer.brush);
+      layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
+      sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
+      renderer.trimLayers(order.length);
+      dirty.clear(); repaintLayers.clear(); reset = true;
+      callbacks.size?.(docSize);
+      callbacks.sheet(sheet);
+      callbacks.document(layers,selectedLayer,lightDegrees,thickness,order);
+      if (project.view) view.restore(project.view);
+      else view.fit();
+      historyState();
+      requestFrame();
+    } finally { allocating = false; }
+  }
   connect();
   return {undo, redo, view, startTransform,
+    get size() { return docSize; },
+    get maxDimension() { return renderer?.maxDimension; },
+    newCanvas(size) {
+      return replacePainting({size,layers:[blankLayer()],order:[0],selectedLayer:0,history:[],future:[],
+        sheet,lightDegrees,thickness,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+    },
     mixerSettings() { return palettePrefs ??= {mode:'dab',paint:brushHex}; },
     openMixer(canvas) {
       if (!renderer) throw new Error('The mixer is still starting.');
@@ -460,12 +493,17 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (value) view.interrupt();
       fileOpen = value;
     },
-    hasPainting() { return palette.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 || Boolean(layers[selectedLayer].name || layers[selectedLayer].alphaLocked); },
+    hasPainting() {
+      const layer = layers[selectedLayer];
+      return palette.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
+        Boolean(layer.name || layer.alphaLocked || !layer.visible || layer.opacity !== 100 || layer.mode !== 'normal');
+    },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
+        return packPainting({size:docSize,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
+      const exportSize = docSize;
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
       // Capture in the same task as present, before WebGPU releases its current texture.
       cancelAnimationFrame(frame);
@@ -474,27 +512,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
         if (result?.type === mime) resolve(result);
         else reject(new Error('The browser could not export this image.'));
       },mime,0.95));
-      return printResolution(blob,letter);
+      return printResolution(blob,exportSize);
     },
-    async replacePainting(project) {
-      const restoredOrder = project.order ?? project.layers.map((_,id) => id);
-      await provision(restoredOrder.length);
-      view.interrupt();
-      releaseImages(history); releaseImages(future);
-      history = project.history; future = project.future; palette = project.palette ?? [];
-      palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
-      if (project.mixer) setColor(project.mixer.brush);
-      layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
-      sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
-      renderer.trimLayers(order.length);
-      dirty.clear(); reset = true;
-      callbacks.sheet(sheet);
-      callbacks.document(layers,selectedLayer,lightDegrees,thickness,order);
-      if (project.view) view.restore(project.view);
-      else view.fit();
-      historyState();
-      requestFrame();
-    },
+    replacePainting,
     async addImage(image) {
       if (!renderer || allocating || placement) throw new Error('The layer is busy. Try Import again.');
       await changeStack('import', image);

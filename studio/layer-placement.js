@@ -1,10 +1,10 @@
-import {letter} from './sheet.js?v=9';
+import {letter} from './sheet.js?v=18';
 
 export const minScale = 1 / 64, maxScale = 16;
-export function initialPlacement(bitmap) {
+export function initialPlacement(bitmap, size = letter) {
   return {
-    x: Math.floor((letter.width - bitmap.width) / 2) + bitmap.width / 2,
-    y: Math.floor((letter.height - bitmap.height) / 2) + bitmap.height / 2,
+    x: Math.floor((size.width - bitmap.width) / 2) + bitmap.width / 2,
+    y: Math.floor((size.height - bitmap.height) / 2) + bitmap.height / 2,
     scale: 1, angle: 0
   };
 }

@@ -1,12 +1,12 @@
 import {MixerPanel} from './mixer-panel.js?v=17.1';
 import {LayerPanel} from './layer-panel.js?v=15';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
-import {TransformControls} from './transform-controls.js?v=13.2';
+import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=17.1';
-import {FilePanel} from './file-panel.js?v=17.1';
+import {startStudio} from './brush.js?v=18';
+import {FilePanel} from './file-panel.js?v=18';
 
-import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
+import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const sizeKey = tool => tool === 'pencil' || tool === 'charcoal' ? tool : 'paint';
@@ -21,6 +21,7 @@ function App() {
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
+  const [dimensions,setDimensions] = useState(letter);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
   const [thickness, setThickness] = useState(0);
@@ -43,7 +44,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
+      size: setDimensions, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -96,9 +97,11 @@ function App() {
     'aria-label': 'Paint surface',
     onKeyDown: e => { if (e.key === 'Escape') { setOpen(null); surfaceButton.current?.focus(); } }},
     h('div', {className: 'paper-settings'},
-      h('strong', {className: 'paper-format'}, 'US Letter · ' + letter.dpi + ' DPI'),
+      h('strong', {className: 'paper-format'}, dimensions.width === letter.width && dimensions.height === letter.height && dimensions.dpi === letter.dpi
+        ? 'US Letter · 300 DPI' : 'Canvas · ' + dimensions.dpi + ' DPI'),
       h('div', {className: 'paper-dimensions'},
-        letter.widthInches + ' × ' + letter.heightInches + ' in · ' + letter.width + ' × ' + letter.height + ' px'),
+        dimensions.width + ' × ' + dimensions.height + ' px · ' + printSize(dimensions)),
+      h('button',{type:'button',className:'new-canvas-link',onClick:()=>setOpen('new-canvas')},'New canvas…'),
       h('label', {className: 'property'}, 'Paper', h('select', {value: sheet.paper,
         onChange: e => engine.current?.setPaper(e.target.value)},
         ...Object.entries(papers).map(([id, paper]) => h('option', {key: id, value: id}, paper.name)))),
@@ -130,15 +133,16 @@ function App() {
   });
   return h('main', {className: 'studio'},
     h('div', {className: 'surface'},
+      // WebGPU owns the backing size after the first render. React sizes the displayed sheet.
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
-        style: {'--ratio': letter.width / letter.height}, 'aria-label': 'Painting canvas'}),
+        style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       transform.end(apply); setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
-      open === 'file' && engine.current && h(FilePanel,{studio:engine.current,name:paintingName,setName:setPaintingName,
+      (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
       action === 'paint' && !isDry && !isKnife && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
         h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {

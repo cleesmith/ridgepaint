@@ -1,8 +1,8 @@
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
 import {modeIndex} from './blend-modes.js?v=15';
-import {minScale, maxScale} from './layer-placement.js?v=12';
-import {letter, papers} from './sheet.js?v=9';
-import {openImage} from './image-files.js?v=11';
+import {minScale, maxScale} from './layer-placement.js?v=18';
+import {letter, papers, validSize} from './sheet.js?v=18';
+import {openImage} from './image-files.js?v=18';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
 const actionSignature = 'RIDGEPT4';
@@ -11,7 +11,7 @@ const wetSignature = 'RIDGEPT5';
 const paletteSignature = 'RIDGEPT6';
 const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature];
 const text = new TextEncoder();
-const size = {width:letter.width, height:letter.height, dpi:letter.dpi};
+
 const knifeKeys = ['x','y','dx','dy','radius'];
 const tools = ['round','flat','airbrush','knife','pencil','charcoal'];
 const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max;
@@ -36,7 +36,9 @@ export async function isPainting(blob) {
 // The versioned index precedes the binary stroke data and the original image files.
 // Dabs go to WebGPU as float32. Knife geometry is evaluated in JS and retains float64.
 export function packPainting(project) {
-  const {history, future, ...settings} = project;
+  const {history, future, size = letter, ...settings} = project;
+  expect(validSize(size));
+  const {width,height,dpi} = size;
   const pieces = [];
   const edits = [...history, ...future.toReversed()].map(edit => {
     if (edit.tool === 'stack') return {tool:'stack', layout:edit.layout, copyFrom:edit.copyFrom};
@@ -61,7 +63,7 @@ export function packPainting(project) {
   const hasPalette = settings.mixer !== undefined || settings.palette !== undefined;
   const usesWet = edits.some(e => e.wet);
   if ((hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
-  const index = text.encode(JSON.stringify({...settings,size,edits,cursor:history.length}));
+  const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
   const signature = hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
@@ -102,7 +104,7 @@ function validateStack(project) {
     if (edit.layer !== undefined) expect(current.includes(edit.layer));
   }
 }
-export async function unpackPainting(blob) {
+export async function unpackPainting(blob, maxDimension) {
   expect(blob.size >= 12);
   const header = new TextDecoder().decode(await blob.slice(0,8).arrayBuffer());
   expect(signatures.includes(header));
@@ -110,7 +112,10 @@ export async function unpackPainting(blob) {
   let offset = 12 + length;
   expect(offset <= blob.size);
   const p = JSON.parse(await blob.slice(12,offset).text());
-  expect(p && p.size && Object.keys(size).every(k => p.size[k] === size[k]));
+  expect(p && validSize(p.size));
+  if (maxDimension && Math.max(p.size.width,p.size.height) > maxDimension) {
+    throw new Error('This device supports up to '+maxDimension+' pixels on either side.');
+  }
   expect(Array.isArray(p.layers) && p.layers.length > 0 && p.layers.every(l => l &&
     typeof l.visible === 'boolean' && within(l.opacity,0,100) && modeIndex.has(l.mode)));
   expect(integer(p.selectedLayer,0,p.layers.length-1) && validSheet(p.sheet) &&
@@ -159,7 +164,7 @@ export async function unpackPainting(blob) {
       offset += e.bytes;
       if (e.tool === 'image') {
         imageLayers.add(e.layer);
-        edits.push({tool:'image',layer:e.layer,image:await openImage(part),marks:[],drawn:0,layout:e.layout});
+        edits.push({tool:'image',layer:e.layer,image:await openImage(part,p.size),marks:[],drawn:0,layout:e.layout});
         continue;
       }
       expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
@@ -186,7 +191,7 @@ export async function unpackPainting(blob) {
         alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);
-    return {layers:p.layers,palette:p.palette,mixer:p.mixer,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
+    return {size:p.size,layers:p.layers,palette:p.palette,mixer:p.mixer,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
       thickness:p.thickness,view:readView(p.view),history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
   } catch (error) { closeImages(edits); throw error; }
 }

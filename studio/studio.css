@@ -72,7 +72,10 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
 .file-panel::backdrop { background: #17251d35; }
 .file-heading, .file-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .file-panel label { display: grid; gap: 4px; margin-top: 12px; }
-.file-panel input[type=text] { min-width: 0; padding: 7px 9px; border: 1px solid #c6cec3; border-radius: 6px; color: inherit; }
+.file-panel input:is([type=text],[type=number]) { min-width: 0; padding: 7px 9px; border: 1px solid #c6cec3; border-radius: 6px; color: inherit; }
+.file-panel .pixel-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.new-canvas input { width: 100%; }
+.new-canvas-link { margin-top: 8px; }
 .file-actions { margin-top: 16px; }
 .file-actions > :is(button, a) { flex: 1; text-align: center; }
 .export-file { display: grid; place-items: center; min-height: 36px; padding: 4px 10px; border-radius: 6px; background: #304c3a; color: #fff; text-decoration: none; }

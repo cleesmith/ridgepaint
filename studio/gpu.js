@@ -4,7 +4,7 @@ import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=17';
 import {createPaperGrain} from './paper.js?v=9';
-import {papers, sheetColor} from './sheet.js?v=9';
+import {papers, sheetColor} from './sheet.js?v=18';
 
 // Each paint layer retains premultiplied color and coverage. Only the final composite goes to the canvas.
 const shader = `
@@ -108,7 +108,9 @@ export async function createRenderer(canvas, onLoss) {
   if (!isSecureContext) throw new Error('Open RidgePaint through HTTPS or localhost to use WebGPU.');
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw new Error('WebGPU is unavailable in this browser on this device.');
-  const device = await adapter.requestDevice();
+  const adapterLimit = adapter.limits?.maxTextureDimension2D;
+  const device = await adapter.requestDevice(adapterLimit ? {requiredLimits:{maxTextureDimension2D:adapterLimit}} : {});
+  const maxDimension = device.limits?.maxTextureDimension2D ?? 8192;
   let disposed = false;
   try {
     const format = navigator.gpu.getPreferredCanvasFormat();
@@ -160,15 +162,16 @@ export async function createRenderer(canvas, onLoss) {
     context.configure({device, format, alphaMode: 'opaque',
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
     const size = [canvas.width, canvas.height];
-    const texture = format => device.createTexture({
-      size, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
-    });
     const colors = [], relief = [], views = [], heights = [];
-    function addLayer() {
-      const color = texture('rgba8unorm'), height = texture('r16float');
-      colors.push(color); relief.push(height); views.push(color.createView()); heights.push(height.createView());
+    function allocatePair(dimensions, staged) {
+      const textures = [];
+      staged.push(textures); // Keep both handles reachable if the second allocation fails.
+      for (const format of ['rgba8unorm','r16float']) {
+        textures.push(device.createTexture({size:dimensions,format,
+          usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST}));
+      }
+      return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
-    addLayer(); addLayer();
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const page = uniform(8), ink = uniform(48), settings = uniform(16), light = uniform(8);
     const ground = uniform(16);
@@ -224,28 +227,50 @@ export async function createRenderer(canvas, onLoss) {
         for (const t of scratch.pop().textures) t.destroy();
       }
     }
-    async function prepareLayers(count) {
-      if (count <= colors.length) return;
-      if (!stackPipeline) stackPipeline = await device.createRenderPipelineAsync({
+    async function prepareLayers(count, requested) {
+      const dimensions = requested ? [requested.width, requested.height] : [...size];
+      if (dimensions.some(n => !Number.isSafeInteger(n) || n < 1 || n > maxDimension)) {
+        throw new Error('This device supports up to ' + maxDimension + ' pixels on either side.');
+      }
+      const resized = dimensions[0] !== size[0] || dimensions[1] !== size[1];
+      const needed = Math.max(2,count);
+      if (!resized && needed <= colors.length) return;
+      if (needed > 2 && !stackPipeline) stackPipeline = await device.createRenderPipelineAsync({
         layout:'auto',vertex:fullScreen,fragment:{module:mixModule,entryPoint:'stackLayers',
           targets:[{format:'rgba8unorm'},{format:'r16float'}]}});
-      const previous = colors.length;
+      const staged = [], layersToAdd = [], scratchToAdd = [];
       try {
-        while (colors.length < count) {
+        const existing = resized ? 0 : colors.length;
+        for (let i=existing; i<needed; i++) {
           device.pushErrorScope('out-of-memory');
           try {
-            addLayer();
-            if (scratch.length < 2) {
-              const textures = [texture('rgba8unorm'),texture('r16float')];
-              scratch.push({textures,color:textures[0].createView(),height:textures[1].createView()});
-            }
+            layersToAdd.push(allocatePair(dimensions, staged));
+            if (i === 2 || i === 3) scratchToAdd.push(allocatePair(dimensions, staged));
           } finally {
             const error = await device.popErrorScope();
-            if (error) throw new Error('This device has too little memory for another full-size layer.');
+            if (error) throw new Error('Too little graphics memory for this canvas and its layers.');
           }
         }
-      } catch (error) { trimLayers(previous); throw error; }
+      } catch (error) {
+        for (const pair of staged) for (const texture of pair) texture.destroy();
+        throw error;
+      }
+      if (resized) {
+        for (const pass of passes.values()) if (pass.params !== settings) pass.params.destroy();
+        passes.clear();
+        for (const texture of [...colors,...relief]) texture.destroy();
+        for (const item of scratch) for (const texture of item.textures) texture.destroy();
+        colors.length = relief.length = views.length = heights.length = scratch.length = 0;
+        // Knife and image transforms share this array.
+        size[0] = canvas.width = dimensions[0]; size[1] = canvas.height = dimensions[1];
+        device.queue.writeBuffer(page,0,new Float32Array(size));
+      }
+      for (const pair of layersToAdd) {
+        colors.push(pair.textures[0]); relief.push(pair.textures[1]); views.push(pair.color); heights.push(pair.height);
+      }
+      scratch.push(...scratchToAdd);
     }
+    await prepareLayers(1);
     const batchSize = 4096, floatsPerDab = 8;
     const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
@@ -258,7 +283,7 @@ export async function createRenderer(canvas, onLoss) {
       pass.end();
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
-    return {prepareLayers, trimLayers, forgetImage: images.forget,
+    return {prepareLayers, trimLayers, maxDimension, forgetImage: images.forget,
       openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;
