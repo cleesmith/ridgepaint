@@ -2,8 +2,8 @@ import {LayerPanel} from './layer-panel.js?v=15';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=13.2';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=15';
-import {FilePanel} from './file-panel.js?v=15';
+import {startStudio} from './brush.js?v=16';
+import {FilePanel} from './file-panel.js?v=16';
 
 import {letter, papers, initialSheet, sheetColor} from './sheet.js?v=9';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -27,11 +27,13 @@ function App() {
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState('round');
+  const [action, setAction] = useState('paint');
   const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isPencil = brush === 'pencil';
   const isCharcoal = brush === 'charcoal';
+  const isKnife = brush === 'knife';
   const isDry = isPencil || isCharcoal;
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
@@ -129,7 +131,7 @@ function App() {
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       open === 'file' && engine.current && h(FilePanel,{studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
-      !isDry && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
+      action === 'paint' && !isDry && !isKnife && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
         h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
           setColor(e.target.value); engine.current?.setColor(e.target.value); }})),
       h('select', {'aria-label': 'Painting tool', title: 'Painting tool', value: brush,
@@ -142,6 +144,10 @@ function App() {
         h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Flat bristle'),
         h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
         h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick')),
+      !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,
+        onChange: e => { setAction(e.target.value); engine.current?.setAction(e.target.value); }},
+        h('option', {value:'paint'}, 'Paint'), h('option', {value:'erase'}, 'Erase'),
+        h('option', {value:'smudge'}, 'Smudge')),
       isCharcoal && h('select', {'aria-label': 'Charcoal grip', title: 'Charcoal grip', value: grip,
         onChange: e => { setGrip(e.target.value); engine.current?.setCharcoalGrip(e.target.value); }},
         h('option', {value: 'auto'}, 'Auto (pen tilt)'), h('option', {value: 'edge'}, 'Edge'),
@@ -167,6 +173,7 @@ function App() {
         type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo' : 'Redo',
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
+        !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         layerError && h('span',{role:'alert'}, layerError),
         h('span', {ref: input, className: 'input-status'}))));
 }

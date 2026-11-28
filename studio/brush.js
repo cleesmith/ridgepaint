@@ -1,10 +1,10 @@
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=12';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=15';
+import {createRenderer} from './gpu.js?v=16';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=15';
+import {packPainting, closeImages} from './painting-file.js?v=16';
 import {printResolution} from './image-files.js?v=11';
 import {initialSheet, papers, letter} from './sheet.js?v=9';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -64,7 +64,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let indexedArt = null, allocating = false;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, lightDegrees = 0;
-  let brushKind = 'round', pencilGrade = defaultGrade, charcoalGrip = 'auto';
+  let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null;
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
@@ -167,6 +167,15 @@ export function startStudio(canvas, initialLayers, callbacks) {
       dirty.add(stroke);
       requestFrame();
     }
+    if (stroke === history.at(-1) && stroke.action === 'smudge') {
+      // A stationary tip has no paint to carry. Keep the previous redo history.
+      const m = stroke.marks;
+      let moved = false;
+      for (let i = 8; i < m.length && !moved; i += 8) {
+        moved = m[i] !== m[i-8] || m[i+1] !== m[i-7];
+      }
+      if (!moved) { history.pop(); dirty.delete(stroke); }
+    }
     if (stroke === history.at(-1)) discardFuture();
     penSample = null;
     active = null;
@@ -243,7 +252,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
         dab({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
-          minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t}, stroke.marks, distance / steps);
+          minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t,
+          pressure: stroke.action ? last.pressure + (point.pressure-last.pressure)*t : undefined}, stroke.marks, distance / steps);
       }
     }
     dirty.add(stroke);
@@ -261,13 +271,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function begin(event, map) {
     if (fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
-    if (layers[selectedLayer].alphaLocked && !layerArt(selectedLayer).length) return;
+    const action = brushKind === 'knife' ? 'paint' : brushAction;
+    if (action === 'erase' && layers[selectedLayer].alphaLocked) return;
+    if ((action !== 'paint' || layers[selectedLayer].alphaLocked) && !layerArt(selectedLayer).length) return;
     const {x, y} = map.toPaper(event.clientX, event.clientY);
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     inputType = event.pointerType;
     active = event.pointerId;
     const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
+    if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
     if (brushKind === 'pencil') {
       stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
@@ -495,6 +508,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
     setSize(value) { brushSize = value; },
     setBrush(kind) { if (active !== null) finish(); brushKind = kind; },
+    setAction(action) {
+      if (!['paint', 'erase', 'smudge'].includes(action)) return;
+      finish();
+      brushAction = action;
+    },
     setCharcoalGrip(grip) { charcoalGrip = grip; },
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
     setThickness(value) { thickness = value; },

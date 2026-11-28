@@ -4,7 +4,8 @@ import {letter, papers} from './sheet.js?v=9';
 import {openImage} from './image-files.js?v=11';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
-const signatures = [originalSignature, stackSignature, alphaSignature];
+const actionSignature = 'RIDGEPT4';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature];
 const text = new TextEncoder();
 const size = {width:letter.width, height:letter.height, dpi:letter.dpi};
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -48,14 +49,15 @@ export function packPainting(project) {
     } else data = new Float32Array(edit.marks);
     pieces.push(data);
     return {tool:edit.tool,layer:edit.layer,color:Array.from(edit.color),thickness:edit.thickness,
-      tufts:edit.tufts,grade:edit.grade,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
+      tufts:edit.tufts,grade:edit.grade,action:edit.action,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
   });
   // Older builds must not replay an alpha-locked stroke as unrestricted paint.
   const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
-  if (usesAlphaLock && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  const usesActions = edits.some(e => e.action);
+  if ((usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size,edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  const signature = usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -151,6 +153,7 @@ export async function unpackPainting(blob) {
       expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
       expect(within(e.thickness,0,100) && integer(e.tufts,0,8) &&
         (e.tool === 'pencil' ? integer(e.grade,1,4) : e.grade === undefined));
+      expect(e.action === undefined || (header === actionSignature && e.tool !== 'knife' && (e.action === 'erase' || e.action === 'smudge')));
       const knife = e.tool === 'knife';
       expect(e.bytes % (knife ? 40 : 32) === 0);
       const buffer = await part.arrayBuffer();
@@ -165,7 +168,7 @@ export async function unpackPainting(blob) {
           marks.push({x,y,dx,dy,radius});
         }
       }
-      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,grade:e.grade,
+      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,grade:e.grade,action:e.action,
         alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);

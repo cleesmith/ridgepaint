@@ -1,30 +1,39 @@
+import {brushTip} from './brush-tip.js?v=16';
+
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
 const knifeShader = `
+${brushTip}
+@group(0) @binding(4) var<uniform> ink: BrushPaint;
+@group(0) @binding(5) var paperSurface: texture_2d<f32>;
 struct Step {
   origin: vec2f,
   center: vec2f,
   delta: vec2f,
   radius: f32,
   alphaLocked: f32,
+  tip: vec4f, // radii and axis in sheet coordinates
+  deposit: f32,
+  pressure: f32,
+  padding: vec2f,
 };
 @group(0) @binding(0) var pigment: texture_2d<f32>;
 @group(0) @binding(1) var heightField: texture_2d<f32>;
 @group(0) @binding(2) var<storage, read> steps: array<Step>;
 @group(0) @binding(3) var paintSampler: sampler;
-struct Vertex {
+struct PatchVertex {
   @builtin(position) pos: vec4f,
   @location(0) @interpolate(flat) stepIndex: u32,
 };
-@vertex fn cover(@builtin(vertex_index) i: u32, @builtin(instance_index) index: u32) -> Vertex {
+@vertex fn cover(@builtin(vertex_index) i: u32, @builtin(instance_index) index: u32) -> PatchVertex {
   let corners = array<vec2f,3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
-  return Vertex(vec4f(corners[i],0,1), index);
+  return PatchVertex(vec4f(corners[i],0,1), index);
 }
 struct Transfer {
   @location(0) color: vec4f,
   @location(1) height: f32,
 };
-@fragment fn pushPaint(v: Vertex) -> Transfer {
+@fragment fn pushPaint(v: PatchVertex) -> Transfer {
   let step = steps[v.stepIndex];
   let pixel = vec2f(vec2i(v.pos.xy)) + step.origin;
   let travel = length(step.delta);
@@ -62,32 +71,68 @@ struct Transfer {
     return Transfer(vec4f(rgb, here.a), movedHeight);
   }
   return Transfer(color * coverage, height * heightScale);
+}
+@fragment fn smudgePaint(v: PatchVertex) -> Transfer {
+  let step = steps[v.stepIndex];
+  let pixel = v.pos.xy + step.origin;
+  let offset = pixel - step.center;
+  let axis = step.tip.zw;
+  let local = vec2f(dot(offset, axis), dot(offset, vec2f(-axis.y, axis.x))) / step.tip.xy;
+  // Use the original sheet coordinates for paper grain, just like the painting tip.
+  let placement = ink.placement;
+  let relative = pixel - placement.zw;
+  let paperPoint = vec2f(dot(relative, placement.xy),
+    dot(relative, vec2f(-placement.y, placement.x))) / dot(placement.xy, placement.xy);
+  let contact = brushDab(Vertex(v.pos, local, step.deposit, step.pressure, paperPoint)).color.a;
+  let edge = 1.0 - smoothstep(0.15, 1.18, max(abs(local.x), abs(local.y)));
+  let amount = (1.0 - exp(-5.0 * contact)) * edge;
+  let here = textureLoad(pigment, vec2i(pixel), 0);
+  let height = textureLoad(heightField, vec2i(pixel), 0).r;
+  if (amount <= 0.0) { return Transfer(here, height); }
+  let reach = min(1.6, 0.75 * max(step.tip.x, step.tip.y) / max(length(step.delta), 0.001));
+  let uv = (pixel - step.delta * reach) / vec2f(textureDimensions(pigment));
+  let carried = textureSampleLevel(pigment, paintSampler, uv, 0.0);
+  let carriedHeight = textureSampleLevel(heightField, paintSampler, uv, 0.0).r;
+  if (step.alphaLocked > 0.5) {
+    if (here.a == 0.0 || carried.a == 0.0) { return Transfer(here, height); }
+    let rgb = mix(here.rgb, carried.rgb * (here.a / carried.a), amount * carried.a);
+    return Transfer(vec4f(rgb, here.a), mix(height, carriedHeight, amount * min(here.a, carried.a)));
+  }
+  return Transfer(mix(here, carried, amount), mix(height, carriedHeight, amount));
 }`;
 
 const batchSize = 128;
-const wordsPerStep = 8;
+const wordsPerStep = 16;
 
-export async function createKnife(device, size, colors, heights) {
+function smudgeStep(marks, at) {
+  const x = marks[at], y = marks[at+1];
+  return {x, y, dx:x-marks[at-8], dy:y-marks[at-7], radius:marks[at+2],
+    minor:marks[at+3], axisX:marks[at+4], axisY:marks[at+5], deposit:marks[at+6], pressure:marks[at+7]};
+}
+
+export async function createKnife(device, size, colors, heights, ink, paper) {
   const module = device.createShaderModule({code: knifeShader});
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto', vertex: {module, entryPoint: 'cover'},
-    fragment: {module, entryPoint: 'pushPaint', targets: [{format: 'rgba8unorm'}, {format: 'r16float'}]}
-  });
   const params = device.createBuffer({size: batchSize * wordsPerStep * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const sampler = device.createSampler({minFilter: 'linear', magFilter: 'linear'});
-  const groups = new WeakMap();
-  function groupFor(index) {
-    const texture = colors[index];
-    if (!groups.has(texture)) groups.set(texture, device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(0), entries: [
-      {binding: 0, resource: texture.createView()},
-      {binding: 1, resource: heights[index].createView()},
-      {binding: 2, resource: {buffer: params}},
-      {binding: 3, resource: sampler}
-    ]}));
-    return groups.get(texture);
+  async function makeProgram(entryPoint, extra) {
+    const pipeline = await device.createRenderPipelineAsync({
+      layout:'auto', vertex:{module,entryPoint:'cover'},
+      fragment:{module,entryPoint,targets:[{format:'rgba8unorm'},{format:'r16float'}]}
+    });
+    const groups = new WeakMap();
+    return {pipeline, groupFor(index) {
+      const texture = colors[index];
+      if (!groups.has(texture)) groups.set(texture, device.createBindGroup({
+        layout:pipeline.getBindGroupLayout(0), entries:[
+          {binding:0, resource:texture.createView()}, {binding:1, resource:heights[index].createView()},
+          {binding:2, resource:{buffer:params}}, {binding:3, resource:sampler}, ...extra
+        ]}));
+      return groups.get(texture);
+    }};
   }
+  const [knife, smudge] = await Promise.all([makeProgram('pushPaint', []),
+    makeProgram('smudgePaint', [{binding:4, resource:{buffer:ink}}, {binding:5, resource:paper}])]);
   let patchSize = 0, patches = [], attachments = [];
   function fitPatches(length) {
     if (length <= patchSize) return;
@@ -99,27 +144,46 @@ export async function createKnife(device, size, colors, heights) {
       clearValue: {r: 0, g: 0, b: 0, a: 0}}));
   }
   return function push(stroke, start, transform) {
-    for (let offset = start; offset < stroke.marks.length; offset += batchSize) {
-      const moves = stroke.marks.slice(offset, offset + batchSize);
-      const data = new Float32Array(moves.length * wordsPerStep);
+    const dragging = stroke.action === 'smudge';
+    const program = dragging ? smudge : knife;
+    const stride = dragging ? 8 : 1;
+    const marks = stroke.marks;
+    const first = dragging ? Math.max(8, start) : start;
+    for (let offset = first; offset < marks.length; offset += batchSize * stride) {
+      const count = Math.min(batchSize, (marks.length - offset) / stride);
+      const data = new Float32Array(count * wordsPerStep);
       const regions = [];
       let largest = 0;
-      for (const mark of moves) {
-        let {x, y, dx, dy, radius} = mark;
+      for (let i = 0; i < count; i++) {
+        const at = offset + i * stride;
+        const mark = dragging ? smudgeStep(marks, at) : marks[at];
+        let {x, y, dx, dy, radius, minor, axisX, axisY} = mark;
+        if (dx === 0 && dy === 0) continue;
         if (transform) {
           const {a, b, tx, ty} = transform;
+          const scale = Math.hypot(a, b);
           x = tx + a * mark.x - b * mark.y;
           y = ty + b * mark.x + a * mark.y;
           dx = a * mark.dx - b * mark.dy;
           dy = b * mark.dx + a * mark.dy;
-          radius *= Math.hypot(a, b);
+          radius *= scale;
+          if (dragging) {
+            minor *= scale;
+            axisX = (a * mark.axisX - b * mark.axisY) / scale;
+            axisY = (b * mark.axisX + a * mark.axisY) / scale;
+          }
         }
-        const left = Math.max(0, Math.floor(x + Math.min(0, dx) - radius));
-        const top = Math.max(0, Math.floor(y + Math.min(0, dy) - radius));
-        const right = Math.min(size[0], Math.ceil(x + Math.max(0, dx) + radius) + 1);
-        const bottom = Math.min(size[1], Math.ceil(y + Math.max(0, dy) + radius) + 1);
+        const spanX = dragging ? 1.18 * (Math.abs(axisX)*radius + Math.abs(axisY)*minor) : radius;
+        const spanY = dragging ? 1.18 * (Math.abs(axisY)*radius + Math.abs(axisX)*minor) : radius;
+        const sweepX = dragging ? 0 : dx, sweepY = dragging ? 0 : dy;
+        const left = Math.max(0, Math.floor(x + Math.min(0, sweepX) - spanX));
+        const top = Math.max(0, Math.floor(y + Math.min(0, sweepY) - spanY));
+        const right = Math.min(size[0], Math.ceil(x + Math.max(0, sweepX) + spanX) + 1);
+        const bottom = Math.min(size[1], Math.ceil(y + Math.max(0, sweepY) + spanY) + 1);
         if (right <= left || bottom <= top) continue;
-        data.set([left, top, x, y, dx, dy, radius, stroke.alphaLocked ? 1 : 0], regions.length * wordsPerStep);
+        const base = regions.length * wordsPerStep;
+        data.set([left,top,x,y,dx,dy,radius,Number(Boolean(stroke.alphaLocked))], base);
+        if (dragging) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});
         largest = Math.max(largest, right-left, bottom-top);
       }
@@ -130,8 +194,8 @@ export async function createKnife(device, size, colors, heights) {
       const index = stroke.layer;
       for (const [i, region] of regions.entries()) {
         const pass = encoder.beginRenderPass({colorAttachments: attachments});
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, groupFor(index));
+        pass.setPipeline(program.pipeline);
+        pass.setBindGroup(0, program.groupFor(index));
         pass.setViewport(0, 0, region.size[0], region.size[1], 0, 1);
         pass.draw(3, 1, 0, i);
         pass.end();
