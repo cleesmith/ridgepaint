@@ -5,8 +5,8 @@ import {LayerPanel} from './layer-panel.js?v=21';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=22';
-import {FilePanel} from './file-panel.js?v=22';
+import {startStudio} from './brush.js?v=22.1';
+import {FilePanel} from './file-panel.js?v=22.1';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -20,6 +20,8 @@ function App() {
   const [layerBusy, setLayerBusy] = useState(false), [layerError, setLayerError] = useState('');
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(null), [paintingName,setPaintingName] = useState('Painting');
+  const openPanel = useRef(null);
+  openPanel.current = open;
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
@@ -58,6 +60,12 @@ function App() {
       sheet: next => {
         setSheet(next);
         setFillColor(sheetColor(next));
+      },
+      dismissPanel: () => {
+        if (!openPanel.current) return false;
+        openPanel.current = null;
+        setOpen(null);
+        return true;
       },
       status: (kind, text) => setStatus({kind, text}),
       history: (undo, redo) => setButtons([undo, redo]),
@@ -112,13 +120,13 @@ function App() {
   const viewPanel = open === 'view' && h('section', {id: 'view-panel', className: 'panel', 'aria-label': 'Canvas view',
     onKeyDown: e => { if (e.key === 'Escape') closeView(); }},
     h('div', {className: 'view-status'},
-      h('span', null, 'Drag to move paper'),
+      h('span', null, 'Drag to move canvas'),
       h('output', {ref: viewReadout}, engine.current?.view.description())),
     h('div', {className: 'view-row'}, h('span', null, 'Zoom'),
       viewAction('−', 'zoomOut', 'Zoom out'), viewAction('+', 'zoomIn', 'Zoom in')),
     h('div', {className: 'view-row'}, h('span', null, 'Rotate'),
       viewAction('Left', 'turnLeft', 'Rotate left 15°'), viewAction('Right', 'turnRight', 'Rotate right 15°')),
-    h('div', {className: 'view-actions'}, viewAction('Fit sheet', 'fit', 'Fit sheet'),
+    h('div', {className: 'view-actions'}, viewAction('Fit canvas', 'fit', 'Fit canvas'),
       h('button', {type: 'button', onClick: closeView}, 'Done')));
 
   function updateLayers(next, index) {
@@ -171,19 +179,24 @@ function App() {
       if (session) { setTransform(session); setOpen(null); }
     }
   });
-  return h('main', {className: 'studio'},
+  const interrupted = status.kind === 'paused' || status.kind === 'recovering';
+  const fileDialog = (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{
+    startNew:open==='new-canvas',exportOnly:interrupted,studio:engine.current,name:paintingName,setName:setPaintingName,
+    close:()=>{setOpen(null);fileButton.current?.focus();}});
+  return h('main', {className: 'studio'}, fileDialog,
     h('div', {className: 'surface'},
       // WebGPU owns the backing size after the first render. React sizes the displayed sheet.
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
-      status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
-    transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
+      (interrupted || status.kind === 'error') && h('div',{className:'notice',role:'status'},
+        h('p',null,status.text),
+        status.kind !== 'recovering' && h('button',{type:'button',onClick:()=>engine.current.retryCanvas()},'Try again'),
+        interrupted && h('button',{type:'button',onClick:()=>setOpen('file')},'Export painting…'))),
+    transform && !interrupted ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       transform.end(apply); setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
+    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || interrupted, 'aria-busy':layerBusy || interrupted, 'aria-label': 'Painting controls'},
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
-      (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
-        close:()=>{setOpen(null);fileButton.current?.focus();}}),
       action === 'paint' && !isDry && !isKnife && h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),

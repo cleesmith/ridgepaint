@@ -24,7 +24,7 @@ export async function openImage(blob, size = letter) {
   }
   if (bitmap.width > size.width || bitmap.height > size.height) {
     bitmap.close();
-    throw new Error('The browser could not fit this image to the sheet.');
+    throw new Error('The browser could not fit this image to the canvas.');
   }
   return {blob: source, bitmap};
 }

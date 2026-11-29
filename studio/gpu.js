@@ -2,7 +2,7 @@ import {createMixBoard} from './mixer-gpu.js?v=17.1';
 import {brushTip} from './brush-tip.js?v=22';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=22';
+import {createKnife} from './knife.js?v=22.1';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -231,8 +231,8 @@ export async function createRenderer(canvas, onLoss) {
       const pipeline = final ? compositePipeline : stackPipeline;
       const params = upper === 1 ? settings : uniform(16);
       const entries = [
-        {binding:0,resource:lower.color}, {binding:1,resource:views[upper]}, {binding:2,resource:{buffer:params}},
-        {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}}
+        {binding:0,resource:lower.color}, {binding:1,resource:views[upper] ?? views[0]}, {binding:2,resource:{buffer:params}},
+        {binding:3,resource:lower.height}, {binding:4,resource:heights[upper] ?? heights[0]}, {binding:7,resource:{buffer:ground}}
       ];
       if (final) entries.push({binding:5,resource:{buffer:light}},{binding:6,resource:paper.view});
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
@@ -241,7 +241,7 @@ export async function createRenderer(canvas, onLoss) {
       return pass;
     }
     function trimLayers(count) {
-      const keep = Math.max(2,count);
+      const keep = Math.max(1,count);
       for (const [key,pass] of passes) {
         if ((key >> 1) >= keep || (key >> 1) >= keep-1 && !(key & 1)) {
           if (pass.params !== settings) pass.params.destroy();
@@ -251,7 +251,7 @@ export async function createRenderer(canvas, onLoss) {
       while (colors.length > keep) {
         colors.pop().destroy(); relief.pop().destroy(); views.pop(); heights.pop();
       }
-      while (scratch.length > Math.min(2,keep-2)) {
+      while (scratch.length > Math.max(0,Math.min(2,keep-2))) {
         for (const t of scratch.pop().textures) t.destroy();
       }
     }
@@ -261,7 +261,7 @@ export async function createRenderer(canvas, onLoss) {
         throw new Error('This device supports up to ' + maxDimension + ' pixels on either side.');
       }
       const resized = dimensions[0] !== size[0] || dimensions[1] !== size[1];
-      const needed = Math.max(2,count);
+      const needed = Math.max(1,count);
       if (!resized && needed <= colors.length) return;
       if (needed > 2 && !stackPipeline) stackPipeline = await device.createRenderPipelineAsync({
         layout:'auto',vertex:fullScreen,fragment:{module:mixModule,entryPoint:'stackLayers',
@@ -293,6 +293,9 @@ export async function createRenderer(canvas, onLoss) {
         size[0] = canvas.width = dimensions[0]; size[1] = canvas.height = dimensions[1];
         device.queue.writeBuffer(page,0,new Float32Array(size));
       }
+      // A single-layer composite samples its base twice with zero upper opacity.
+      // Replace that cached binding when the first real upper layer arrives.
+      if (colors.length === 1 && layersToAdd.length) passes.delete(3);
       for (const pair of layersToAdd) {
         colors.push(pair.textures[0]); relief.push(pair.textures[1]); views.push(pair.color); heights.push(pair.height);
       }
@@ -310,8 +313,8 @@ export async function createRenderer(canvas, onLoss) {
       pass.draw(6, count);
       pass.end();
     }
-    device.lost.then(() => { if (!disposed) onLoss(); });
-    return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
+    device.lost.then(info => { if (!disposed) onLoss(info); });
+    return {prepareLayers, trimLayers, maxDimension, whenIdle: () => device.queue.onSubmittedWorkDone(), setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;
@@ -329,7 +332,23 @@ export async function createRenderer(canvas, onLoss) {
         }
         device.queue.submit([encoder.finish()]);
       },
-      draw(stroke, start, transform = null) {
+      *drawBatches(stroke, start, transform) {
+        const end = stroke.marks.length;
+        if (stroke.tool === 'flow') {
+          yield* dragPaint.flowBatches(stroke,start,transform,end);
+          return;
+        }
+        if (stroke.tool === 'image') { this.draw(stroke,start,transform); yield 1; return; }
+        const knife = stroke.tool === 'knife';
+        const wet = knife || stroke.load !== undefined || stroke.action === 'smudge';
+        const batch = wet ? 32 * (knife ? 1 : floatsPerDab) : batchSize * floatsPerDab;
+        for (let i=start; i<end; i+=batch) {
+          this.draw(stroke,i,transform,Math.min(i+batch,end));
+          // A wet dab needs a render pass and two copies. Dry dabs share a pass.
+          yield wet ? 1 : 1/24;
+        }
+      },
+      draw(stroke, start, transform = null, end = stroke.marks.length) {
         if (stroke.tool === 'flow') { dragPaint.flow(stroke,start,transform); return; }
         if (stroke.tool === 'image') {
           const bitmap = stroke.image.bitmap;
@@ -342,7 +361,7 @@ export async function createRenderer(canvas, onLoss) {
             {texture:colors[stroke.layer],origin,premultipliedAlpha:true},[bitmap.width,bitmap.height]);
           return;
         }
-        if (stroke.tool === 'knife') { dragPaint(stroke, start, transform); return; }
+        if (stroke.tool === 'knife') { dragPaint(stroke, start, transform, undefined, end); return; }
         if (stroke.action === 'erase' && stroke.alphaLocked) return;
         const paint = new Float32Array(20);
         paint.set(stroke.color);
@@ -361,10 +380,10 @@ export async function createRenderer(canvas, onLoss) {
         paint[18]=(stroke.pigment?.drift ?? 0)*Math.PI/180;
         paint[19]=lampAngle;
         device.queue.writeBuffer(ink, 0, paint);
-        if (stroke.load !== undefined) { dragPaint(stroke,start,transform); return; }
-        if (stroke.action === 'smudge') { dragPaint(stroke, start, transform); return; }
-        for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
-          const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));
+        if (stroke.load !== undefined) { dragPaint(stroke,start,transform,undefined,end); return; }
+        if (stroke.action === 'smudge') { dragPaint(stroke, start, transform, undefined, end); return; }
+        for (let offset = start; offset < end; offset += batchSize * floatsPerDab) {
+          const data = new Float32Array(stroke.marks.slice(offset, Math.min(end,offset + batchSize * floatsPerDab)));
           device.queue.writeBuffer(instances, 0, data);
           const encoder = device.createCommandEncoder();
           const color = {view:views[stroke.layer], loadOp:'load', storeOp:'store'};

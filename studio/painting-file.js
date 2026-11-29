@@ -3,7 +3,7 @@ import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?
 import {modeIndex} from './blend-modes.js?v=15';
 import {minScale, maxScale} from './layer-placement.js?v=18';
 import {letter, papers, validSize} from './sheet.js?v=18';
-import {openImage} from './image-files.js?v=18';
+import {openImage} from './image-files.js?v=22.1';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
 const actionSignature = 'RIDGEPT4';

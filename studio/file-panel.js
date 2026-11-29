@@ -1,11 +1,11 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=22';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=22.1';
 import {NewCanvas} from './new-canvas.js?v=18';
-import {openImage} from './image-files.js?v=18';
+import {openImage} from './image-files.js?v=22.1';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
-export function FilePanel({studio, name, setName, close, startNew}) {
+export function FilePanel({studio, name, setName, close, startNew, exportOnly}) {
   const dialog = useRef(null), picker = useRef(null);
   const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState('');
@@ -14,6 +14,11 @@ export function FilePanel({studio, name, setName, close, startNew}) {
   const locked = busy || sharing;
   const canOfferShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
   const filename = (name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-') || 'Painting') + '.' + format;
+  useEffect(() => {
+    if (exportOnly) {
+      setCreating(false); setFormat('ridgepaint'); setError('');
+    }
+  },[exportOnly]);
   useEffect(() => {
     studio.setFileOpen(true);
     dialog.current.showModal();
@@ -96,14 +101,19 @@ export function FilePanel({studio, name, setName, close, startNew}) {
   }
   const size = studio.size;
   return h('dialog',{ref:dialog,className:'file-panel','aria-labelledby':'file-title',
+    onClick:e=>{
+      if (locked || e.target !== dialog.current) return;
+      const r = dialog.current.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
+    },
     onCancel:e=>{e.preventDefault();if (!locked) close();}},
     h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New canvas' : 'File'),
       h('button',{type:'button',disabled:locked,onClick:close},'Done')),
     creating ? h(NewCanvas,{studio,busy:locked,create:createCanvas,cancel:()=>{setError('');setCreating(false);}}) : h('div',null,
-    h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
+    !exportOnly && h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
-    h('label',null,'Export format',h('select',{value:format,disabled:locked,onChange:e=>{
+    h('label',null,'Export format',h('select',{value:format,disabled:locked || exportOnly,onChange:e=>{
       setError('');setFormat(e.target.value);
     }},...Object.entries(formats).map(([key,label])=>h('option',{key,value:key},label)))),
     format !== 'ridgepaint' && h('p',{className:'paper-dimensions'},
@@ -113,7 +123,7 @@ export function FilePanel({studio, name, setName, close, startNew}) {
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
         : h('button',{type:'button',disabled:true},'Export'),
       canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…'),
-      h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import…'),
+      !exportOnly && h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import…'),
       // Let Files offer custom extensions on iPad. Import identifies the format from its bytes.
       h('input',{ref:picker,hidden:true,type:'file',onChange:importFile}))),
     error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));

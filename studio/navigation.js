@@ -4,7 +4,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
   let zoom = 1, angle = 0, panX = 0, panY = 0;
   let moveMode = false, drag = null, gesture = null, penId = null;
   let pendingTouch = null, timer, suppressTouch = false;
-  const touches = new Map();
+  const touches = new Map(), dismissed = new Set();
   const listen = (element, name, fn) => element.addEventListener(name, fn, {signal});
 
   function mapping() {
@@ -79,7 +79,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
     if (down) paint.begin(down, mapping());
   }
   function startDrag(e) {
-    drag = {id: e.pointerId, anchor: mapping().toPaper(e.clientX, e.clientY)};
+    drag = {id:e.pointerId, x:e.clientX, y:e.clientY, moved:false, anchor: mapping().toPaper(e.clientX, e.clientY)};
     surface.classList.add('dragging');
   }
   function endDrag() {
@@ -88,9 +88,13 @@ export function createNavigation(canvas, paint, onChange, signal) {
   }
 
   listen(surface, 'pointerdown', e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.target !== canvas && e.target !== surface)) return;
     e.preventDefault();
     surface.setPointerCapture(e.pointerId);
+    if (dismissed.size || (!moveMode && paint.dismissPanel?.())) {
+      dismissed.add(e.pointerId);
+      return;
+    }
     if (e.pointerType === 'touch') {
       touches.set(e.pointerId, e);
       if (touches.size === 2) {
@@ -109,18 +113,17 @@ export function createNavigation(canvas, paint, onChange, signal) {
       }
       return;
     }
+    if (moveMode) { startDrag(e); return; }
     if (e.pointerType === 'pen') {
       clearPending();
       paint.cancelFinger();
       if (touches.size) suppressTouch = true;
       penId = e.pointerId;
-    } else if (moveMode) {
-      startDrag(e);
-      return;
     }
     paint.begin(e, mapping());
   });
   listen(surface, 'pointermove', e => {
+    if (dismissed.has(e.pointerId)) return;
     if (touches.has(e.pointerId)) {
       touches.set(e.pointerId, e);
       if (gesture) { moveGesture(e.timeStamp); return; }
@@ -130,13 +133,15 @@ export function createNavigation(canvas, paint, onChange, signal) {
       }
     }
     if (drag?.id === e.pointerId) {
-      place(drag.anchor, e.clientX, e.clientY, zoom, angle, e.timeStamp);
+      drag.moved ||= Math.hypot(e.clientX-drag.x,e.clientY-drag.y) > 3;
+      if (drag.moved) place(drag.anchor, e.clientX, e.clientY, zoom, angle, e.timeStamp);
     } else if (e.pointerType !== 'touch' || !suppressTouch) {
       paint.move(e, mapping);
     }
   });
   function release(e) {
     if (e.type === 'lostpointercapture' && e.target !== surface) return;
+    if (dismissed.delete(e.pointerId)) return;
     const up = e.type === 'pointerup';
     // lostpointercapture after a normal pointerup is also delivered here.
     if (touches.has(e.pointerId)) {
@@ -155,7 +160,8 @@ export function createNavigation(canvas, paint, onChange, signal) {
       if (!touches.size) suppressTouch = false;
     }
     if (drag?.id === e.pointerId) {
-      if (up) place(drag.anchor, e.clientX, e.clientY, zoom, angle, e.timeStamp);
+      if (up && !drag.moved && Math.hypot(e.clientX-drag.x,e.clientY-drag.y) <= 3) paint.dismissPanel?.();
+      else if (up) place(drag.anchor, e.clientX, e.clientY, zoom, angle, e.timeStamp);
       endDrag();
     }
     if (penId === e.pointerId) penId = null;
@@ -165,6 +171,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
   function interrupt() {
     clearPending();
     touches.clear();
+    dismissed.clear();
     gesture = null;
     endDrag();
     penId = null;
