@@ -5,7 +5,7 @@ import {LayerPanel} from './layer-panel.js?v=21';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=22.2';
+import {startStudio} from './brush.js?v=22.3';
 import {FilePanel} from './file-panel.js?v=22.2';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';

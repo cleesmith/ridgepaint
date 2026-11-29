@@ -58,7 +58,9 @@ const compositeShader = `
 fn elevation(xy: vec2i) -> f32 {
   let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
   let p = clamp(xy, vec2i(0), end);
-  return textureLoad(baseHeight, p, 0).r * settings.x + textureLoad(upperHeight, p, 0).r * settings.z;
+  let lower = textureLoad(baseHeight, p, 0).r * settings.x;
+  if (settings.z == 0.0) { return lower; }
+  return lower + textureLoad(upperHeight, p, 0).r * settings.z;
 }
 @vertex fn fullScreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   let corners = array<vec2f,3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
@@ -79,6 +81,7 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, mode: f32) -> vec3f {
 struct Stack { @location(0) pigment: vec4f, @location(1) height: f32 };
 fn layerColor(xy: vec2i) -> vec3f {
   let lower = paintOver(ground.rgb, textureLoad(base, xy, 0), settings.x, settings.y);
+  if (settings.z == 0.0) { return lower; }
   return paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
 }
 @fragment fn stackLayers(@builtin(position) pos: vec4f) -> Stack {
@@ -312,6 +315,7 @@ export async function createRenderer(canvas, onLoss) {
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
+      whenIdle() { return device.queue.onSubmittedWorkDone(); },
       openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;

@@ -4,7 +4,7 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=22';
+import {createRenderer} from './gpu.js?v=22.3';
 
 import {createNavigation} from './navigation.js?v=22.1';
 import {packPainting, closeImages} from './painting-file.js?v=22.1';
@@ -51,6 +51,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let indexedArt = null, allocating = false;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, rakeThickness = defaultRakeThickness, lightDegrees = 0;
+  let surfaceLight = 0, pigmentLight = 0, settleTimer = null, lightInFlight = null;
+  let redrawRequested = true, connectionAttempt = 0, reconnectTimer = null;
   let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null, wetSurface=false;
   let piledLayers = new Set();
@@ -71,9 +73,40 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
   }
-  function requestFrame() {
+  function scheduleFrame() {
     if (frame || disposed || !renderer) return;
     frame = requestAnimationFrame(render);
+  }
+  function requestFrame() {
+    redrawRequested = true;
+    scheduleFrame();
+  }
+  function requestLightFrame() {
+    if (!lightInFlight && (surfaceLight !== lightDegrees || (settleTimer === null && pigmentLight !== lightDegrees))) {
+      scheduleFrame();
+    }
+  }
+  function resetLighting() {
+    clearTimeout(settleTimer);
+    settleTimer = null;
+    lightInFlight = null;
+    surfaceLight = pigmentLight = lightDegrees;
+  }
+  function updateLighting() {
+    let changed = surfaceLight !== lightDegrees;
+    surfaceLight = lightDegrees;
+    // Relief can be lit directly from its height. Metallic reflections are
+    // baked into the layer and only need to be rebuilt at the settled angle.
+    if (settleTimer === null && pigmentLight !== lightDegrees) {
+      pigmentLight = lightDegrees;
+      for (const id of order) {
+        if (layerArt(id).some(edit => edit.pigment?.finish === 'Metallic')) {
+          repaintLayers.add(id);
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
   function layerArt(id) {
     indexedArt ??= indexLayerArt(history);
@@ -106,7 +139,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function render() {
     frame = 0;
     if (!renderer) return;
-    renderer.setLamp?.(lightDegrees);
+    const lightingChanged = !lightInFlight && updateLighting();
+    if (!redrawRequested && !lightingChanged) return;
+    redrawRequested = false;
+    renderer.setLamp?.(pigmentLight);
     renderer.setSheet(sheet);
     if (reset) {
       renderer.clear();
@@ -127,7 +163,19 @@ export function startStudio(canvas, initialLayers, callbacks) {
     dirty.clear();
     repaintLayers.clear();
     const piledRake = order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
-    renderer.present(order.map(id => layers[id]), lightDegrees, wetSurface, piledRake);
+    renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface, piledRake);
+    if (lightingChanged) {
+      const submitted = renderer.whenIdle();
+      lightInFlight = submitted;
+      submitted.then(() => {
+        if (lightInFlight !== submitted) return;
+        lightInFlight = null;
+        requestLightFrame();
+      }, () => {
+        // Device loss has its own reconnect path.
+        if (lightInFlight === submitted) lightInFlight = null;
+      });
+    }
     if (readout !== shown) { callbacks.input(readout); shown = readout; }
     reset = false;
   }
@@ -517,27 +565,42 @@ export function startStudio(canvas, initialLayers, callbacks) {
     event.preventDefault();
     if (event.shiftKey) redo(); else undo();
   });
-  async function connect() {
+  function retryConnection(retries) {
+    if (retries === 0) {
+      callbacks.status('error', 'The graphics connection was lost and the canvas could not be restored.');
+      return;
+    }
+    reconnectTimer = setTimeout(() => connect(true, retries - 1), (3 - retries) * 500);
+  }
+  async function connect(restoring = false, retries = 2) {
+    const attempt = ++connectionAttempt;
     try {
       const next = await createRenderer(canvas, () => {
-        if (disposed) return;
+        if (disposed || attempt !== connectionAttempt) return;
+        const wasReady = Boolean(renderer);
+        connectionAttempt++;
         finish();
         stopFlow();
+        resetLighting();
+        renderer?.dispose();
         renderer = null;
-        callbacks.status('starting', 'Preparing canvas…');
-        connect();
+        callbacks.status('starting', 'Restoring canvas…');
+        if (wasReady || !restoring) connect(true);
+        else retryConnection(retries);
       });
-      if (disposed) { next.dispose(); return; }
+      if (disposed || attempt !== connectionAttempt) { next.dispose(); return; }
       try { await next.prepareLayers(order.length); }
       catch (error) { next.dispose(); throw error; }
-      if (disposed) { next.dispose(); return; }
+      if (disposed || attempt !== connectionAttempt) { next.dispose(); return; }
       renderer = next;
+      resetLighting();
       reset = true;
       requestFrame();
       callbacks.status('ready', '');
     } catch (error) {
-      if (disposed) return;
-      callbacks.status('error', error.message || 'WebGPU could not start.');
+      if (disposed || attempt !== connectionAttempt) return;
+      if (restoring) retryConnection(retries);
+      else callbacks.status('error', error.message || 'WebGPU could not start.');
     }
   }
   async function provision(count, dimensions) {
@@ -607,6 +670,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       callbacks.restoreTilt?.(paint.tilt);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
+      resetLighting();
       rakeThickness = project.rakeThickness ?? defaultRakeThickness;
       renderer.trimLayers(order.length);
       dirty.clear(); repaintLayers.clear(); reset = true;
@@ -653,10 +717,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
           rakeThickness:rakeThickness === defaultRakeThickness ? undefined : rakeThickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
+      const current = renderer;
+      if (lightInFlight) await lightInFlight;
+      if (renderer !== current || disposed) throw new Error('The canvas is reconnecting. Try Export again.');
+      clearTimeout(settleTimer);
+      settleTimer = null;
       const exportSize = docSize;
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
       // Capture in the same task as present, before WebGPU releases its current texture.
       cancelAnimationFrame(frame);
+      redrawRequested = true;
       render();
       const blob = await new Promise((resolve,reject) => canvas.toBlob(result => {
         if (result?.type === mime) resolve(result);
@@ -690,9 +760,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
       else thickness = value;
     },
     setLightAngle(value) {
-      lightDegrees=value;
-      if(history.some(e=>e.pigment?.finish==='Metallic')) reset=true;
-      requestFrame();
+      if (lightDegrees === value) return;
+      lightDegrees = value;
+      clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        requestLightFrame();
+      }, 160);
+      requestLightFrame();
     },
     setColor,
     setLayers(next, selected) {
@@ -704,5 +779,5 @@ export function startStudio(canvas, initialLayers, callbacks) {
       selectedLayer = selected;
       requestFrame();
     },
-    dispose() { stopFlow(); disposed = true; releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }
