@@ -11,8 +11,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, .swatch:focus-w
 .surface { min-width: 0; min-height: 0; position: relative; display: grid; place-items: center; container-type: size; overflow: hidden; touch-action: none; overscroll-behavior: contain; }
 canvas { display: block; width: min(100cqw, calc(100cqh * var(--ratio, 1))); height: auto; aspect-ratio: var(--ratio, 1); background: #fbfaf5; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
 .notice { position: absolute; max-width: min(90%, 430px); text-align: center; padding: 12px; background: #fbfaf5; }
-.notice p { margin: 0; }
-.notice button { margin: 8px 4px 0; }
 .controls { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 48px; padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left)); color: #202220; background: #aaa; border-bottom: 1px solid #777; }
 .controls > button, .controls > select, .controls > .layers > button, .history button { background: #d6d6d6; border-color: #898989; }
 .controls > .layers > button[aria-expanded=true] { background: #304c3a; }

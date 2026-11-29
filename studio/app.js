@@ -5,8 +5,8 @@ import {LayerPanel} from './layer-panel.js?v=21';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=22.1';
-import {FilePanel} from './file-panel.js?v=22.1';
+import {startStudio} from './brush.js?v=22.2';
+import {FilePanel} from './file-panel.js?v=22.2';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -179,24 +179,19 @@ function App() {
       if (session) { setTransform(session); setOpen(null); }
     }
   });
-  const interrupted = status.kind === 'paused' || status.kind === 'recovering';
-  const fileDialog = (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{
-    startNew:open==='new-canvas',exportOnly:interrupted,studio:engine.current,name:paintingName,setName:setPaintingName,
-    close:()=>{setOpen(null);fileButton.current?.focus();}});
-  return h('main', {className: 'studio'}, fileDialog,
+  return h('main', {className: 'studio'},
     h('div', {className: 'surface'},
       // WebGPU owns the backing size after the first render. React sizes the displayed sheet.
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
-      (interrupted || status.kind === 'error') && h('div',{className:'notice',role:'status'},
-        h('p',null,status.text),
-        status.kind !== 'recovering' && h('button',{type:'button',onClick:()=>engine.current.retryCanvas()},'Try again'),
-        interrupted && h('button',{type:'button',onClick:()=>setOpen('file')},'Export painting…'))),
-    transform && !interrupted ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
+      status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
+    transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       transform.end(apply); setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || interrupted, 'aria-busy':layerBusy || interrupted, 'aria-label': 'Painting controls'},
+    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
+      (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
+        close:()=>{setOpen(null);fileButton.current?.focus();}}),
       action === 'paint' && !isDry && !isKnife && h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),

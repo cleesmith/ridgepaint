@@ -161,7 +161,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'load', storeOp: 'store'}));
   }
   const artwork = {size, colors, heights};
-  function push(stroke, start, transform, target = artwork, end = stroke.marks.length) {
+  function push(stroke, start, transform, target = artwork) {
     const {size, colors, heights} = target;
     const dragging = stroke.action === 'smudge';
     const brush = dragging || stroke.load !== undefined;
@@ -169,8 +169,8 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     const stride = brush ? 8 : 1;
     const marks = stroke.marks;
     const first = dragging ? Math.max(8, start) : start;
-    for (let offset = first; offset < end; offset += batchSize * stride) {
-      const count = Math.min(batchSize, (end - offset) / stride);
+    for (let offset = first; offset < marks.length; offset += batchSize * stride) {
+      const count = Math.min(batchSize, (marks.length - offset) / stride);
       const data = new Float32Array(count * wordsPerStep);
       const regions = [];
       let largest = 0;
@@ -229,10 +229,10 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     }
     device.queue.submit([encoder.finish()]);
   }
-  push.flowBatches=function*(stroke,start,transform,end) {
+  push.flow=function(stroke,start,transform) {
     const box=mapBounds(stroke.box,transform,size);
     if(box[0]>=box[2] || box[1]>=box[3]) return;
-    for(let at=start;at<end;at+=2) {
+    for(let at=start;at<stroke.marks.length;at+=2) {
       let gx=stroke.marks[at], gy=stroke.marks[at+1];
       if(transform) {
         const {a,b}=transform, scale=Math.hypot(a,b);
@@ -241,8 +241,8 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
       // Four disjoint pair sweeps per tick. Alternate their order to avoid directional bias.
       for(let i=0;i<4;i++) {
         const phase=(i+(at/2)%4)%4, tiles=flowTiles(box,phase);
-        for(let j=0;j<tiles.length;j+=4) {
-          const regions=tiles.slice(j,j+4);
+        for(let j=0;j<tiles.length;j+=batchSize) {
+          const regions=tiles.slice(j,j+batchSize);
           const data=new Float32Array(regions.length*wordsPerStep);
           let largest=0;
           regions.forEach((r,k)=>{
@@ -250,13 +250,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
             largest=Math.max(largest,...r.size);
           });
           submit(tilt,stroke.layer,colors,heights,regions,data,largest);
-          yield regions.length / 4;
         }
       }
     }
-  };
-  push.flow = (stroke,start,transform) => {
-    for (const _ of push.flowBatches(stroke,start,transform,stroke.marks.length)) { /* synchronous draw */ }
   };
   return push;
 }

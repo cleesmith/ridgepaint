@@ -4,7 +4,7 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=22.1';
+import {createRenderer} from './gpu.js?v=22';
 
 import {createNavigation} from './navigation.js?v=22.1';
 import {packPainting, closeImages} from './painting-file.js?v=22.1';
@@ -44,9 +44,6 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let penSample = null;
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
-  let work = null, waiting = null, watchdog = null, presentRequested = false;
-  let recovering = false, connecting = false, retryTimer = null, retries = 0;
-  const retryDelays = [500, 1500, 3500];
   const dirty = new Set();
   let sheet = initialSheet, docSize = {width:canvas.width,height:canvas.height,dpi:letter.dpi};
   let layers = initialLayers, selectedLayer = 0;
@@ -75,8 +72,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
   }
   function requestFrame() {
-    presentRequested = true;
-    if (frame || waiting || disposed || !renderer) return;
+    if (frame || disposed || !renderer) return;
     frame = requestAnimationFrame(render);
   }
   function layerArt(id) {
@@ -87,12 +83,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
   }
   // GPU slots follow the current order. Undo history always addresses stable layer IDs.
-  function* drawEdit(edit, slot, start, transform) {
-    const end = edit.marks.length;
-    yield* renderer.drawBatches({...edit, layer:slot}, start, transform);
-    edit.drawn = end;
-  }
-  function* replayLayer(id, slot) {
+  function replayLayer(id, slot) {
     const art = layerArt(id);
     const target = placement?.layer === id ? placement.pose : art.findLast(edit => edit.tool === 'transform')?.pose;
     let authored;
@@ -108,73 +99,37 @@ export function startStudio(canvas, initialLayers, callbacks) {
       } else {
         transform = changeOfPlacement(authored, target);
       }
-      yield* drawEdit(edit,slot,0,transform);
+      renderer.draw({...edit, layer:slot}, 0, transform);
+      edit.drawn = edit.marks.length;
     }
-  }
-  function* renderEdits() {
-    const full = reset;
-    reset = false;
-    const repaints = new Set(repaintLayers), edits = [...dirty];
-    repaintLayers.clear();
-    dirty.clear();
-    if (full) {
-      renderer.clear();
-      for (const [slot,id] of order.entries()) yield* replayLayer(id,slot);
-      return;
-    }
-    for (const id of repaints) {
-      const slot = order.indexOf(id);
-      if (slot < 0) continue;
-      renderer.clear(slot);
-      yield* replayLayer(id,slot);
-    }
-    for (const edit of edits) {
-      if (!repaints.has(edit.layer)) yield* drawEdit(edit,order.indexOf(edit.layer),edit.drawn);
-    }
-  }
-  function present() {
-    const piledRake = order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
-    renderer.present(order.map(id => layers[id]), lightDegrees, wetSurface, piledRake);
-    if (readout !== shown) { callbacks.input(readout); shown = readout; }
   }
   function render() {
     frame = 0;
-    if (!renderer || waiting) return;
-    const current = renderer;
-    try {
-      // A structural edit supersedes both a partial replay and any pending dabs.
-      if (work && (reset || repaintLayers.size)) { work = null; reset = true; }
-      current.setLamp?.(lightDegrees);
-      current.setSheet(sheet);
-      work ??= renderEdits();
-      let cost = 0;
-      while (cost < 1) {
-        const step = work.next();
-        if (step.done) { work = null; break; }
-        cost += step.value;
+    if (!renderer) return;
+    renderer.setLamp?.(lightDegrees);
+    renderer.setSheet(sheet);
+    if (reset) {
+      renderer.clear();
+      order.forEach(replayLayer);
+    } else {
+      for (const layer of repaintLayers) {
+        const slot = order.indexOf(layer);
+        if (slot < 0) continue;
+        renderer.clear(slot);
+        replayLayer(layer, slot);
       }
-      present();
-      if (cost || recovering) {
-        const fence = current.whenIdle();
-        waiting = fence;
-        watchdog = setTimeout(() => {
-          if (renderer === current && waiting === fence && !document.hidden) lostSurface(current);
-        }, 12000);
-        fence.then(() => {
-          if (disposed || renderer !== current || waiting !== fence) return;
-          clearTimeout(watchdog);
-          waiting = null;
-          if (work || reset || dirty.size || repaintLayers.size) requestFrame();
-          else if (recovering) {
-            recovering = false; retries = 0; callbacks.status('ready','');
-          } else if (presentRequested) requestFrame();
-        }, () => lostSurface(current));
+      for (const item of dirty) {
+        if (repaintLayers.has(item.layer)) continue;
+        renderer.draw({...item, layer:order.indexOf(item.layer)}, item.drawn);
+        item.drawn = item.marks.length;
       }
-      presentRequested = false;
-    } catch (error) {
-      console.warn('RidgePaint canvas interrupted',error);
-      lostSurface(current);
     }
+    dirty.clear();
+    repaintLayers.clear();
+    const piledRake = order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
+    renderer.present(order.map(id => layers[id]), lightDegrees, wetSurface, piledRake);
+    if (readout !== shown) { callbacks.input(readout); shown = readout; }
+    reset = false;
   }
   function releaseImages(edits) {
     for (const edit of edits) if (edit.tool === 'image') renderer?.forgetImage?.(edit.image.bitmap);
@@ -244,7 +199,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function flow() {
     stopFlow();
-    if(recovering || active!==null || fileOpen || allocating || placement || !renderer || !layers[selectedLayer].visible ||
+    if(active!==null || fileOpen || allocating || placement || !renderer || !layers[selectedLayer].visible ||
         Math.hypot(...gravity)<0.09) return;
     const box=wetBounds();
     if(!box) return;
@@ -253,8 +208,6 @@ export function startStudio(canvas, initialLayers, callbacks) {
       flowTimer=null;
       if(document.hidden || disposed || !renderer || active!==null || fileOpen || allocating || placement ||
          selectedLayer!==edit.layer || !layers[selectedLayer].visible || Math.hypot(...gravity)<0.09) return;
-      // Advance simulated time only as fast as the graphics queue can paint it.
-      if (waiting || work) { flowTimer=setTimeout(tick,50); return; }
       if(!edit.marks.length) { discardFuture(); history.push(edit); historyState(); }
       if(history.at(-1)!==edit) return;
       const a=view.mapping().angle, c=Math.cos(a),s=Math.sin(a),[x,y]=gravity;
@@ -416,7 +369,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     requestFrame();
   }
   function begin(event, map) {
-    if (recovering || fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
+    if (fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
     const action = brushKind === 'knife' ? 'paint' : brushAction;
     if (action === 'erase' && layers[selectedLayer].alphaLocked) return;
     if ((action !== 'paint' || layers[selectedLayer].alphaLocked) && !layerArt(selectedLayer).length) return;
@@ -519,7 +472,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (!disposed) callbacks.layerError?.(error.message || 'The layer could not be changed.');
   }
   function changeStack(action, image) {
-    if (recovering || allocating || placement) return;
+    if (allocating || placement) return;
     stopFlow();
     const layout = planLayerChange(action,order,selectedLayer,layers.length);
     if (!layout) return;
@@ -541,7 +494,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     });
   }
   function moveEdit(from, to, direction) {
-    if (recovering || placement || allocating || active !== null || !from.length) return;
+    if (placement || allocating || active !== null || !from.length) return;
     stopFlow();
     const edit = from.at(-1), layout = edit.layout;
     const target = layout?.[direction];
@@ -564,74 +517,29 @@ export function startStudio(canvas, initialLayers, callbacks) {
     event.preventDefault();
     if (event.shiftKey) redo(); else undo();
   });
-  function scheduleRetry() {
-    clearTimeout(retryTimer);
-    retryTimer = null;
-    if (retries >= retryDelays.length) {
-      callbacks.status('paused','Drawing is paused. You can still export your editable painting.');
-      return;
-    }
-    callbacks.status('recovering','Restoring your painting…');
-    if (!document.hidden) retryTimer = setTimeout(() => {
-      retryTimer = null;
-      if (document.hidden || disposed) return;
-      retries++;
-      connect();
-    }, retryDelays[retries]);
-  }
-  function lostSurface(current) {
-    if (disposed || !current || renderer !== current) return;
-    renderer = null;
-    recovering = true;
-    cancelAnimationFrame(frame);
-    clearTimeout(watchdog);
-    frame = 0; waiting = null; work = null; reset = true;
-    view.interrupt();
-    stopFlow();
-    current.dispose();
-    scheduleRetry();
-  }
   async function connect() {
-    if (disposed || connecting || renderer) return;
-    connecting = true;
-    let next, lost = false;
     try {
-      next = await createRenderer(canvas, () => {
-        lost = true;
-        lostSurface(next);
+      const next = await createRenderer(canvas, () => {
+        if (disposed) return;
+        finish();
+        stopFlow();
+        renderer = null;
+        callbacks.status('starting', 'Preparing canvas…');
+        connect();
       });
-      await next.prepareLayers(order.length,docSize);
-      if (disposed || lost) throw new Error('Canvas connection interrupted.');
+      if (disposed) { next.dispose(); return; }
+      try { await next.prepareLayers(order.length); }
+      catch (error) { next.dispose(); throw error; }
+      if (disposed) { next.dispose(); return; }
       renderer = next;
       reset = true;
       requestFrame();
-      if (!recovering) callbacks.status('ready','');
+      callbacks.status('ready', '');
     } catch (error) {
-      next?.dispose();
-      if (!disposed) {
-        if (recovering) scheduleRetry();
-        else callbacks.status('error', error.message || 'WebGPU could not start.');
-      }
-    } finally { connecting = false; }
-  }
-  function retryCanvas() {
-    if (renderer || connecting || disposed) return;
-    clearTimeout(retryTimer); retryTimer = null; retries = 0;
-    callbacks.status(recovering ? 'recovering' : 'starting',recovering ? 'Restoring your painting…' : 'Preparing canvas…');
-    connect();
-  }
-  listen(document,'visibilitychange',() => {
-    if (document.hidden) { clearTimeout(retryTimer); retryTimer = null; }
-    else if (recovering && !renderer && !connecting && retries < retryDelays.length) scheduleRetry();
-    else if (waiting) {
-      // Re-arm a watchdog which may have expired while the tab was suspended.
-      const current = renderer, fence = waiting;
-      clearTimeout(watchdog);
-      watchdog = setTimeout(() => {
-        if (renderer === current && waiting === fence && !document.hidden) lostSurface(current);
-      },12000);
+      if (disposed) return;
+      callbacks.status('error', error.message || 'WebGPU could not start.');
     }
-  });
+  }
   async function provision(count, dimensions) {
     const current = renderer;
     if (!current) throw new Error('The paint surface is still unavailable.');
@@ -712,7 +620,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     } finally { allocating = false; }
   }
   connect();
-  return {undo, redo, view, startTransform, retryCanvas,
+  return {undo, redo, view, startTransform,
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas(size) {
@@ -744,17 +652,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
         return packPainting({size:docSize,paint,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
           rakeThickness:rakeThickness === defaultRakeThickness ? undefined : rakeThickness,view:view.snapshot(),history,future});
       }
-      if (!renderer || recovering) throw new Error('The paint surface is still unavailable.');
-      const current = renderer;
+      if (!renderer) throw new Error('The paint surface is still unavailable.');
       const exportSize = docSize;
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
       // Capture in the same task as present, before WebGPU releases its current texture.
-      while (frame || waiting || work || dirty.size || reset || repaintLayers.size) {
-        if (waiting) await waiting;
-        else { cancelAnimationFrame(frame); render(); }
-        if (renderer !== current || disposed) throw new Error('Could not finish the image export.');
-      }
-      present();
+      cancelAnimationFrame(frame);
+      render();
       const blob = await new Promise((resolve,reject) => canvas.toBlob(result => {
         if (result?.type === mime) resolve(result);
         else reject(new Error('The browser could not export this image.'));
@@ -801,5 +704,5 @@ export function startStudio(canvas, initialLayers, callbacks) {
       selectedLayer = selected;
       requestFrame();
     },
-    dispose() { stopFlow(); disposed = true; clearTimeout(retryTimer); clearTimeout(watchdog); work = null; releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { stopFlow(); disposed = true; releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

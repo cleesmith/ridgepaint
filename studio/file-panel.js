@@ -5,7 +5,7 @@ import {openImage} from './image-files.js?v=22.1';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
-export function FilePanel({studio, name, setName, close, startNew, exportOnly}) {
+export function FilePanel({studio, name, setName, close, startNew}) {
   const dialog = useRef(null), picker = useRef(null);
   const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState('');
@@ -14,11 +14,6 @@ export function FilePanel({studio, name, setName, close, startNew, exportOnly}) 
   const locked = busy || sharing;
   const canOfferShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
   const filename = (name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-') || 'Painting') + '.' + format;
-  useEffect(() => {
-    if (exportOnly) {
-      setCreating(false); setFormat('ridgepaint'); setError('');
-    }
-  },[exportOnly]);
   useEffect(() => {
     studio.setFileOpen(true);
     dialog.current.showModal();
@@ -110,10 +105,10 @@ export function FilePanel({studio, name, setName, close, startNew, exportOnly}) 
     h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New canvas' : 'File'),
       h('button',{type:'button',disabled:locked,onClick:close},'Done')),
     creating ? h(NewCanvas,{studio,busy:locked,create:createCanvas,cancel:()=>{setError('');setCreating(false);}}) : h('div',null,
-    !exportOnly && h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
+    h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
-    h('label',null,'Export format',h('select',{value:format,disabled:locked || exportOnly,onChange:e=>{
+    h('label',null,'Export format',h('select',{value:format,disabled:locked,onChange:e=>{
       setError('');setFormat(e.target.value);
     }},...Object.entries(formats).map(([key,label])=>h('option',{key,value:key},label)))),
     format !== 'ridgepaint' && h('p',{className:'paper-dimensions'},
@@ -123,7 +118,7 @@ export function FilePanel({studio, name, setName, close, startNew, exportOnly}) 
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
         : h('button',{type:'button',disabled:true},'Export'),
       canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…'),
-      !exportOnly && h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import…'),
+      h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import…'),
       // Let Files offer custom extensions on iPad. Import identifies the format from its bytes.
       h('input',{ref:picker,hidden:true,type:'file',onChange:importFile}))),
     error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));
