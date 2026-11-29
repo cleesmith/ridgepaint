@@ -1,6 +1,7 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
 import {brushTip} from './brush-tip.js?v=23';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=23';
+import {createSelectionRenderer} from './selection-gpu.js?v=24';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=23';
@@ -315,10 +316,33 @@ export async function createRenderer(canvas, onLoss) {
       pass.end();
     }
     let drawMask = null;
+    const selection = createSelectionRenderer(device,size,colors,relief);
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       whenIdle() { return device.queue.onSubmittedWorkDone(); },
       readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
+      async contentBounds(slot) {
+        device.pushErrorScope('validation');
+        const result = selection.bounds(slot);
+        const [rect,error] = await Promise.all([result,device.popErrorScope()]);
+        if (error) throw new Error('The graphics device could not read this selection.');
+        return rect;
+      },
+      async captureContents(slot,rect) {
+        device.pushErrorScope('out-of-memory');
+        device.pushErrorScope('validation');
+        let copy;
+        try { copy = selection.capture(slot,rect); }
+        finally {
+          const [invalid,memory] = await Promise.all([device.popErrorScope(),device.popErrorScope()]);
+          if (invalid || memory) {
+            copy?.dispose();
+            throw new Error(memory ? 'Too little graphics memory to select this layer.' :
+              'The graphics device could not prepare this selection.');
+          }
+        }
+        return copy;
+      },
       openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;
@@ -337,6 +361,11 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start, transform = null) {
+        if (stroke.tool === 'contents') {
+          const copy=selection.capture(stroke.layer,stroke.rect);
+          try {copy.draw(stroke.pose);} finally {copy.dispose();}
+          return;
+        }
         if (stroke.tool === 'background') {
           drawMask ??= createMaskRenderer(device);
           drawMask(stroke.mask,size,transform,views[stroke.layer],heights[stroke.layer]);

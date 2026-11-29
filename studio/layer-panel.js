@@ -9,6 +9,7 @@ const paths = {
   down: 'M12 4v16m-7-7 7 7 7-7',
   duplicate: 'M8 8h12v12H8zM16 5V3H3v13h2',
   delete: 'M4 6h16m-12 0V3h8v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  contents:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   transform: 'M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4zM8 6h8M6 8v8m12-8v8M8 18h8',
   visible: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   hidden: 'm3 3 18 18M4 8a18 18 0 0 0-2 4s4 7 10 7c2 0 3.5-.6 5-1.4M9 5.4c1-.3 2-.4 3-.4 6 0 10 7 10 7s-.9 1.5-2.5 3.1',
@@ -28,7 +29,7 @@ function selectName(input) {
   }
 }
 
-export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onBackground, onClose}) {
+export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onSelectContents, onBackground, onClose}) {
   const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -110,6 +111,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
   function action(name) {
     if (name !== 'up' && name !== 'down') setActionsFor(null);
     if (name === 'rename') beginRename(selected);
+    else if (name === 'contents') onSelectContents();
     else if (name === 'transform') onTransform();
     else if (name === 'background') onBackground();
     else studio.changeLayer(name);
@@ -149,7 +151,8 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['rename','Rename',false],
     ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
     ['duplicate','Duplicate',false],
-    ...(studio?.hasImage(selected) ? [['transform','Transform',!active.visible]] : []),
+    ['contents','Select Layer Contents',!active.visible || !active.opacity],
+    ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
     ['background','Remove Background…',!active.visible || active.alphaLocked],
     ['delete','Delete',false]
   ];

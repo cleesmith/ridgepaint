@@ -1,17 +1,18 @@
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
 import {freshPaint} from './pigments.js?v=20';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=23';
+import {LayerPanel} from './layer-panel.js?v=24';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
-import {TransformControls} from './transform-controls.js?v=18';
+import {TransformControls} from './transform-controls.js?v=24';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=23';
-import {FilePanel} from './file-panel.js?v=23';
+import {startStudio} from './brush.js?v=24';
+import {FilePanel} from './file-panel.js?v=24';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
+const release = 'Stage 24';
 const sizeKey = tool => ['pencil', 'charcoal', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -55,7 +56,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      paint:setPaint,restoreTilt:mode=>tilt.current?.restore(mode),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
+      paint:setPaint,restoreTilt:mode=>tilt.current?.restore(mode),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -125,7 +126,7 @@ function App() {
     if (cursor.hidden) return;
     const bounds = e.currentTarget.getBoundingClientRect();
     Object.assign(cursor.style,{left:(p.x-bounds.left)+'px',top:(p.y-bounds.top)+'px',
-      width:p.side+'px',height:p.side+'px',transform:'translate(-50%,-50%) rotate('+p.angle+'rad)'});
+      width:p.side+'px',height:p.height+'px',transform:'translate(-50%,-50%) rotate('+p.angle+'rad)'});
   }
   function hidePixelCursor() { if (pixelCursor.current) pixelCursor.current.hidden=true; }
   function viewAction(label, action, title) {
@@ -190,6 +191,10 @@ function App() {
     updateLayers,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
+    onSelectContents:async()=>{
+      const session = await engine.current.startContents();
+      if (session) { setTransform(session); setOpen(null); }
+    },
     onTransform:()=>{
       const session = engine.current.startTransform();
       if (session) { setTransform(session); setOpen(null); }
@@ -207,7 +212,7 @@ function App() {
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     removing ? h(BackgroundControls,{studio:engine.current,name:layerName(layers[selected],selected),close:()=>{
       setRemoving(false);requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
+    }}) : transform ? h(TransformControls,{session:transform,release,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       transform.end(apply); setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
@@ -272,6 +277,6 @@ function App() {
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         layerError && h('span',{role:'alert'}, layerError),
-        h('span', {ref: input, className: 'input-status'}),h('span',null,'Stage 23'))));
+        h('span', {ref: input, className: 'input-status'}),h('span',null,release))));
 }
 createRoot(document.getElementById('studio')).render(h(App));

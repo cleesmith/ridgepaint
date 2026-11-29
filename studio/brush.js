@@ -2,14 +2,14 @@ import {freshPaint} from './pigments.js?v=20';
 import {mapBounds} from './impasto.js?v=22';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
-import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
+import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=23';
-import {pixelGrid} from './pixel.js?v=23';
+import {createRenderer} from './gpu.js?v=24';
+import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=23';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=23';
+import {packPainting, closeImages} from './painting-file.js?v=24';
 import {printResolution} from './image-files.js?v=22.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -119,6 +119,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
   }
   function gridForLayer() {
+    const placed = layerArt(selectedLayer).findLast(edit => edit.tool === 'contents');
+    if (placed) return pixelGrid(placed.rect,placed.pose,brushSize);
     const image = imageOnLayer(selectedLayer);
     const pose = image && (layerArt(selectedLayer).findLast(e => e.tool === 'transform')?.pose
       ?? initialPlacement(image.bitmap,docSize));
@@ -127,13 +129,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
   // GPU slots follow the current order. Undo history always addresses stable layer IDs.
   function replayLayer(id, slot) {
     const art = layerArt(id);
-    const target = placement?.layer === id ? placement.pose : art.findLast(edit => edit.tool === 'transform')?.pose;
+    const target = placement?.layer === id && !placement.contents ? placement.pose : art.findLast(edit => edit.tool === 'transform')?.pose;
     let authored;
     for (const edit of art) {
       if (edit.tool === 'transform') {
         authored = edit.pose;
         continue;
       }
+      if (edit.tool === 'contents') authored = undefined;
       let transform;
       if (edit.tool === 'image') {
         authored = initialPlacement(edit.image.bitmap, docSize);
@@ -171,6 +174,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
     dirty.clear();
     repaintLayers.clear();
+    placement?.drawPreview?.();
     const piledRake = order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
     renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface, piledRake);
     if (lightingChanged) {
@@ -218,6 +222,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     for(const e of art) {
       if(e.tool==='image') { authored=initialPlacement(e.image.bitmap,docSize); continue; }
       if(e.tool==='transform') { authored=e.pose; continue; }
+      if (e.tool === 'contents') {
+        total.splice(0,4,...boundsAfterPlacement(total,e.rect,e.pose,docSize));
+        authored=undefined;
+        continue;
+      }
       let box=e.box;
       if(!box) {
         if(e.tool==='knife') {
@@ -571,7 +580,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       to.push(edit);
       if (layout) showOrder(target, direction === 'before' ? layout.previous : layout.next);
       else if (edit.tool === 'sheet') showSheet(edit[direction]);
-      else if (edit.tool === 'transform') repaintLayers.add(edit.layer);
+      else if (edit.tool === 'transform' || edit.tool === 'contents') repaintLayers.add(edit.layer);
       else reset = true;
       historyState();
       requestFrame();
@@ -602,6 +611,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
         finish();
         stopFlow();
         resetLighting();
+        if (placement) {
+          placement.release?.();
+          placement = null;
+          callbacks.selectionClosed?.();
+        }
         renderer?.dispose();
         renderer = null;
         callbacks.status('starting', 'Restoring canvas…');
@@ -632,7 +646,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function startTransform() {
     stopFlow();
     const layer = selectedLayer, image = imageOnLayer(layer);
-    if (!image || !layers[layer].visible || !renderer || placement || allocating) return null;
+    if (!image || layerArt(layer).some(edit => edit.tool === 'contents') || !layers[layer].visible || !renderer || placement || allocating) return null;
     view.interrupt();
     const initial = layerArt(layer).findLast(edit => edit.tool === 'transform')?.pose
       ?? initialPlacement(image.bitmap, docSize);
@@ -658,6 +672,74 @@ export function startStudio(canvas, initialLayers, callbacks) {
       }};
     placement = session;
     return session;
+  }
+  async function startContents() {
+    const current = renderer, layer = selectedLayer, slot = order.indexOf(layer);
+    if (!current || allocating || placement || !layers[layer].visible || !layers[layer].opacity) return null;
+    view.interrupt();
+    stopFlow();
+    allocating = true;
+    callbacks.layerBusy?.(true);
+    callbacks.layerError?.('');
+    let patch;
+    function checkConnection() {
+      if (disposed || renderer !== current) throw new Error('The canvas reconnected. Try selecting again.');
+    }
+    try {
+      if (lightInFlight) await lightInFlight;
+      checkConnection();
+      clearTimeout(settleTimer);
+      settleTimer = null;
+      cancelAnimationFrame(frame);
+      render();
+      const rect = await current.contentBounds(slot);
+      checkConnection();
+      if (!rect) throw new Error('This layer has no visible pixels to select.');
+      patch = await current.captureContents(slot,rect);
+      checkConnection();
+      const initial = {x:rect.x+rect.width/2, y:rect.y+rect.height/2, scale:1, scaleY:1, angle:0};
+      let shown = initial, waiting = false;
+      const session = {contents:true, layer, bitmap:rect, pose:initial, mapping:view.mapping,
+        preview(pose) {
+          if (placement !== session) return;
+          session.pose = pose;
+          if (!waiting) requestFrame();
+        },
+        drawPreview() {
+          if (waiting || shown === session.pose) return;
+          patch.draw(session.pose);
+          shown = session.pose;
+          waiting = true;
+          current.whenIdle().then(() => {
+            waiting = false;
+            if (placement === session && shown !== session.pose) requestFrame();
+          }, () => {});
+        },
+        release() { patch.dispose(); },
+        end(apply) {
+          if (placement !== session) return;
+          placement = null;
+          const pose = apply ? session.pose : initial;
+          try {
+            if (shown !== pose) patch.draw(pose);
+            if (apply && !samePlacement(initial,pose)) {
+              discardFuture();
+              history.push({tool:'contents',layer,rect,pose,marks:[],drawn:0});
+              historyState();
+            }
+            requestFrame();
+          } finally { session.release(); }
+        }};
+      placement = session;
+      return session;
+    } catch (error) {
+      patch?.dispose();
+      if (!disposed) reportLayerError(error);
+      return null;
+    } finally {
+      allocating = false;
+      if (!disposed) callbacks.layerBusy?.(false);
+    }
   }
   function setColor(hex) {
     const channels = hex.slice(1).match(/../g);
@@ -734,12 +816,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
     } finally { allocating = false; }
   }
   connect();
-  return {undo, redo, view, startTransform, removeBackground,
+  return {undo, redo, view, startTransform, startContents, removeBackground,
     pixelFootprint(x,y) {
       const map = view.mapping(), point = map.toPaper(x,y);
       if (point.x<0 || point.y<0 || point.x>=docSize.width || point.y>=docSize.height) return null;
       const square = (pixelTip ?? gridForLayer()).footprint(point);
-      return {...map.toScreen(square.x,square.y), side:square.size*map.scale,angle:square.angle+map.angle};
+      return {...map.toScreen(square.x,square.y), side:square.size*map.scale,height:(square.height ?? square.size)*map.scale,angle:square.angle+map.angle};
     },
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },
@@ -758,6 +840,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
     hasImage(layer) { return Boolean(imageOnLayer(layer)); },
+    canTransformImage(layer) { return Boolean(imageOnLayer(layer)) && !layerArt(layer).some(e => e.tool === 'contents'); },
     setFileOpen(value) {
       if (value) { view.interrupt();stopFlow(); }
       fileOpen = value;
@@ -835,5 +918,5 @@ export function startStudio(canvas, initialLayers, callbacks) {
       selectedLayer = selected;
       requestFrame();
     },
-    dispose() { stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }
