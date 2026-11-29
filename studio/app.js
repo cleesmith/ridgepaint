@@ -1,10 +1,12 @@
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
+import {freshPaint} from './pigments.js?v=20';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=15';
+import {LayerPanel} from './layer-panel.js?v=21';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=19';
-import {FilePanel} from './file-panel.js?v=19';
+import {startStudio} from './brush.js?v=21';
+import {FilePanel} from './file-panel.js?v=21';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -21,6 +23,9 @@ function App() {
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
+  const [paint,setPaint]=useState(freshPaint), [tiltNotice,setTiltNotice]=useState('');
+  const toolbar=useRef(null);
+  const tilt=useRef(null), pigmentButton=useRef(null);
   const [dimensions,setDimensions] = useState(letter);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
@@ -44,7 +49,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
+      paint:setPaint,restoreTilt:mode=>tilt.current?.restore(mode),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -58,11 +63,39 @@ function App() {
       history: (undo, redo) => setButtons([undo, redo]),
       input: text => { if (input.current) input.current.textContent = text; }
     });
-    return () => engine.current.dispose();
+    tilt.current=tiltControl(engine.current,setTiltNotice);
+    return () => { tilt.current.dispose();engine.current.dispose(); };
   }, []);
 
   useEffect(() => { engine.current?.view.setMoveMode(open === 'view'); }, [open]);
 
+  // All popovers start below the last toolbar row, even when the tools wrap.
+  useEffect(() => {
+    const bar = toolbar.current;
+    const panel = bar?.querySelector('.layers > .panel');
+    if (!panel) return;
+    const trigger = panel.parentElement.querySelector('button');
+    function positionPanel() {
+      const bounds = bar.getBoundingClientRect();
+      const button = trigger.getBoundingClientRect();
+      const edge = 6;
+      const left = Math.max(edge, Math.min(button.left - bounds.left, bar.clientWidth - panel.offsetWidth - edge));
+      panel.style.setProperty('--panel-left', left + 'px');
+      panel.style.setProperty('--panel-room', Math.max(0, window.innerHeight - bounds.bottom - 2 * edge) + 'px');
+    }
+    positionPanel();
+    const observer = new ResizeObserver(positionPanel);
+    observer.observe(bar);
+    observer.observe(trigger);
+    window.addEventListener('resize', positionPanel);
+    return () => { observer.disconnect(); window.removeEventListener('resize', positionPanel); };
+  }, [open, brush, action, layers, status.kind]);
+
+  function chooseTilt(mode) {
+    engine.current.setPaint({...paint,tilt:mode});
+    if(mode==='Device') tilt.current.enable();
+    else tilt.current.restore(mode);
+  }
   function loadMixedColor(hex) {
     const studio = engine.current;
     studio.setColor(hex);
@@ -110,12 +143,19 @@ function App() {
           h('input', {type: 'color', 'aria-label': 'Canvas fill color', value: fillColor,
             onChange: e => setFillColor(e.target.value)}))),
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
+    (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
+      h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
     !isDry && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
       'aria-label': 'Brush thickness', value: thickness, onChange: e => {
         const value = +e.target.value;
         setThickness(value);
         engine.current?.setThickness(value);
       }}), h('output', null, thickness + '%')),
+    h('label',{className:'property'},'Canvas tilt',h('select',{value:paint.tilt,onChange:e=>chooseTilt(e.target.value)},
+      ...['Level','Down','Left','Up','Right','Device'].map(v=>h('option',{key:v,value:v},v==='Device'?'Follow device':v)))),
+    paint.tilt==='Device' && tiltNotice && h('p',{role:'status'},tiltNotice),
+    paint.tilt==='Device' && tiltNotice && h('button',{onClick:()=>tilt.current.enable()},'Enable device tilt'),
+    paint.tilt!=='Level' && h('button',{onClick:()=>engine.current.flow()},'Flow again'),
     h('label', {className: 'property'}, 'Light angle', h('input', {type: 'range', min: 0, max: 360,
       'aria-label': 'Light angle', value: lightAngle, onChange: e => {
         const value = +e.target.value;
@@ -124,7 +164,7 @@ function App() {
       }}), h('output', null, lightAngle + '°')));
   const panel = open === 'layers' && h(LayerPanel,{
     layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
-    anchor:layersButton, updateLayers,
+    updateLayers,
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
     onTransform:()=>{
       const session = engine.current.startTransform();
@@ -140,13 +180,16 @@ function App() {
     transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       transform.end(apply); setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : h('div', {className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
+    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
-      action === 'paint' && !isDry && !isKnife && h('span', {className: 'swatch', title: 'Brush color', style: {'--ink': color}},
-        h('input', {type: 'color', value: color, 'aria-label': 'Brush color', onChange: e => {
-          engine.current?.setColor(e.target.value); }})),
+      action === 'paint' && !isDry && !isKnife && h('div',{className:'layers pigment-picker'},
+        h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
+          className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
+        open==='pigment' && h(PigmentPanel,{paint,update:value=>engine.current.setPaint(value),close:()=>{
+          setOpen(null);pigmentButton.current?.focus();
+        }})),
       h('div',{className:'layers mixer-picker'},
         h('button',{type:'button',ref:mixerButton,className:'layers-button',disabled:status.kind!=='ready',
           'aria-expanded':open==='mixer','aria-controls':'mixer-panel',
@@ -160,7 +203,7 @@ function App() {
           engine.current?.setSize(sizes[sizeKey(kind)]);
           setBrush(kind);
         }},
-        h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Flat bristle'),
+        h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Bristle Flat'),
         h('option', {value: 'rake'}, 'Bristle Rake'), h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
         h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick')),
       !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,

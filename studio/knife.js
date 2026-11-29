@@ -1,5 +1,6 @@
+import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=21';
 import {wetShader} from './wet-paint.js?v=17';
-import {brushTip} from './brush-tip.js?v=19';
+import {brushTip} from './brush-tip.js?v=21';
 
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
@@ -36,6 +37,7 @@ struct Transfer {
   @location(0) color: vec4f,
   @location(1) height: f32,
 };
+${impastoShader}
 @fragment fn pushPaint(v: PatchVertex) -> Transfer {
   let step = steps[v.stepIndex];
   let pixel = vec2f(vec2i(v.pos.xy)) + step.origin;
@@ -120,9 +122,9 @@ struct Transfer {
 const batchSize = 128;
 const wordsPerStep = 16;
 
-function smudgeStep(marks, at) {
+function bristleStep(marks, at) {
   const x = marks[at], y = marks[at+1];
-  return {x, y, dx:x-marks[at-8], dy:y-marks[at-7], radius:marks[at+2],
+  return {x, y, dx:at ? x-marks[at-8] : 0, dy:at ? y-marks[at-7] : 0, radius:marks[at+2],
     minor:marks[at+3], axisX:marks[at+4], axisY:marks[at+5], deposit:marks[at+6], pressure:marks[at+7]};
 }
 
@@ -131,7 +133,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   const params = device.createBuffer({size: batchSize * wordsPerStep * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const sampler = device.createSampler({minFilter: 'linear', magFilter: 'linear'});
-  async function makeProgram(entryPoint, extra) {
+  async function makeProgram(entryPoint, extra, sample=true) {
     const pipeline = await device.createRenderPipelineAsync({
       layout:'auto', vertex:{module,entryPoint:'cover'},
       fragment:{module,entryPoint,targets:[{format:'rgba8unorm'},{format:'r16float'}]}
@@ -141,13 +143,14 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
       if (!groups.has(texture)) groups.set(texture, device.createBindGroup({
         layout:pipeline.getBindGroupLayout(0), entries:[
           {binding:0, resource:texture.createView()}, {binding:1, resource:height.createView()},
-          {binding:2, resource:{buffer:params}}, {binding:3, resource:sampler}, ...extra
+          {binding:2, resource:{buffer:params}}, ...(sample ? [{binding:3, resource:sampler}] : []), ...extra
         ]}));
       return groups.get(texture);
     }};
   }
-  const [knife, smudge] = await Promise.all([makeProgram('pushPaint', []),
-    makeProgram('smudgePaint', [{binding:4, resource:{buffer:ink}}, {binding:5, resource:paper}])]);
+  const brushBindings=[{binding:4,resource:{buffer:ink}},{binding:5,resource:paper}];
+  const [knife,smudge,bristles,tilt]=await Promise.all([makeProgram('pushPaint',[]),
+    makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('tiltPaint',[],false)]);
   let patchSize = 0, patches = [], attachments = [];
   function fitPatches(length) {
     if (length <= patchSize) return;
@@ -155,15 +158,15 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     patchSize = 2 ** Math.ceil(Math.log2(Math.max(16, length)));
     patches = ['rgba8unorm', 'r16float'].map(format => device.createTexture({
       size: [patchSize, patchSize], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC}));
-    attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'clear', storeOp: 'store',
-      clearValue: {r: 0, g: 0, b: 0, a: 0}}));
+    attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'load', storeOp: 'store'}));
   }
   const artwork = {size, colors, heights};
-  return function push(stroke, start, transform, target = artwork) {
+  function push(stroke, start, transform, target = artwork) {
     const {size, colors, heights} = target;
     const dragging = stroke.action === 'smudge';
-    const program = dragging ? smudge : knife;
-    const stride = dragging ? 8 : 1;
+    const brush = dragging || stroke.load !== undefined;
+    const program = dragging ? smudge : brush ? bristles : knife;
+    const stride = brush ? 8 : 1;
     const marks = stroke.marks;
     const first = dragging ? Math.max(8, start) : start;
     for (let offset = first; offset < marks.length; offset += batchSize * stride) {
@@ -173,9 +176,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
       let largest = 0;
       for (let i = 0; i < count; i++) {
         const at = offset + i * stride;
-        const mark = dragging ? smudgeStep(marks, at) : marks[at];
+        const mark = brush ? bristleStep(marks, at) : marks[at];
         let {x, y, dx, dy, radius, minor, axisX, axisY} = mark;
-        if (dx === 0 && dy === 0) continue;
+        if (dx === 0 && dy === 0 && stroke.load === undefined) continue;
         if (transform) {
           const {a, b, tx, ty} = transform;
           const scale = Math.hypot(a, b);
@@ -184,15 +187,16 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
           dx = a * mark.dx - b * mark.dy;
           dy = b * mark.dx + a * mark.dy;
           radius *= scale;
-          if (dragging) {
+          if (brush) {
             minor *= scale;
             axisX = (a * mark.axisX - b * mark.axisY) / scale;
             axisY = (b * mark.axisX + a * mark.axisY) / scale;
           }
         }
-        const spanX = dragging ? 1.18 * (Math.abs(axisX)*radius + Math.abs(axisY)*minor) : radius;
-        const spanY = dragging ? 1.18 * (Math.abs(axisY)*radius + Math.abs(axisX)*minor) : radius;
-        const sweepX = dragging ? 0 : dx, sweepY = dragging ? 0 : dy;
+        const halo = stroke.piledRake ? 2 : 0;
+        const spanX = brush ? halo + 1.18 * (Math.abs(axisX)*radius + Math.abs(axisY)*minor) : radius;
+        const spanY = brush ? halo + 1.18 * (Math.abs(axisY)*radius + Math.abs(axisX)*minor) : radius;
+        const sweepX = brush ? 0 : dx, sweepY = brush ? 0 : dy;
         const left = Math.max(0, Math.floor(x + Math.min(0, sweepX) - spanX));
         const top = Math.max(0, Math.floor(y + Math.min(0, sweepY) - spanY));
         const right = Math.min(size[0], Math.ceil(x + Math.max(0, sweepX) + spanX) + 1);
@@ -201,26 +205,54 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         const base = regions.length * wordsPerStep;
         data.set([left,top,x,y,dx,dy,radius,Number(Boolean(stroke.alphaLocked))], base);
         data[base+14] = stroke.wet ? 1 : 0;
-        if (dragging) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
+        if (brush) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});
         largest = Math.max(largest, right-left, bottom-top);
       }
       if (!regions.length) continue;
-      fitPatches(largest);
-      device.queue.writeBuffer(params, 0, data, 0, regions.length * wordsPerStep);
-      const encoder = device.createCommandEncoder();
-      const index = stroke.layer;
-      for (const [i, region] of regions.entries()) {
-        const pass = encoder.beginRenderPass({colorAttachments: attachments});
-        pass.setPipeline(program.pipeline);
-        pass.setBindGroup(0, program.groupFor(colors[index], heights[index]));
-        pass.setViewport(0, 0, region.size[0], region.size[1], 0, 1);
-        pass.draw(3, 1, 0, i);
-        pass.end();
-        encoder.copyTextureToTexture({texture: patches[0]}, {texture: colors[index], origin: region.origin}, region.size);
-        encoder.copyTextureToTexture({texture: patches[1]}, {texture: heights[index], origin: region.origin}, region.size);
+      submit(program,stroke.layer,colors,heights,regions,data,largest);
+    }
+  }
+  function submit(program,index,colors,heights,regions,data,largest) {
+    fitPatches(largest);
+    device.queue.writeBuffer(params, 0, data, 0, regions.length * wordsPerStep);
+    const encoder = device.createCommandEncoder();
+    for (const [i, region] of regions.entries()) {
+      const pass = encoder.beginRenderPass({colorAttachments: attachments});
+      pass.setPipeline(program.pipeline);
+      pass.setBindGroup(0, program.groupFor(colors[index], heights[index]));
+      pass.setViewport(0, 0, region.size[0], region.size[1], 0, 1);
+      pass.draw(3, 1, 0, i);
+      pass.end();
+      encoder.copyTextureToTexture({texture: patches[0]}, {texture: colors[index], origin: region.origin}, region.size);
+      encoder.copyTextureToTexture({texture: patches[1]}, {texture: heights[index], origin: region.origin}, region.size);
+    }
+    device.queue.submit([encoder.finish()]);
+  }
+  push.flow=function(stroke,start,transform) {
+    const box=mapBounds(stroke.box,transform,size);
+    if(box[0]>=box[2] || box[1]>=box[3]) return;
+    for(let at=start;at<stroke.marks.length;at+=2) {
+      let gx=stroke.marks[at], gy=stroke.marks[at+1];
+      if(transform) {
+        const {a,b}=transform, scale=Math.hypot(a,b);
+        [gx,gy]=[(a*gx-b*gy)/scale,(b*gx+a*gy)/scale];
       }
-      device.queue.submit([encoder.finish()]);
+      // Four disjoint pair sweeps per tick. Alternate their order to avoid directional bias.
+      for(let i=0;i<4;i++) {
+        const phase=(i+(at/2)%4)%4, tiles=flowTiles(box,phase);
+        for(let j=0;j<tiles.length;j+=batchSize) {
+          const regions=tiles.slice(j,j+batchSize);
+          const data=new Float32Array(regions.length*wordsPerStep);
+          let largest=0;
+          regions.forEach((r,k)=>{
+            data.set([...r.origin,box[0],box[1],gx,gy,phase,Number(!!stroke.alphaLocked),box[2],box[3]],k*wordsPerStep);
+            largest=Math.max(largest,...r.size);
+          });
+          submit(tilt,stroke.layer,colors,heights,regions,data,largest);
+        }
+      }
     }
   };
+  return push;
 }

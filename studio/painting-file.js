@@ -1,3 +1,4 @@
+import {validStudioPaint,validPigment} from './pigments.js?v=20';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
 import {modeIndex} from './blend-modes.js?v=15';
 import {minScale, maxScale} from './layer-placement.js?v=18';
@@ -10,7 +11,8 @@ const wetSignature = 'RIDGEPT5';
 // Stage 17 supplied four implicit daubs. New palettes store every daub explicitly.
 const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature];
+const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -42,6 +44,7 @@ export function packPainting(project) {
   const {width,height,dpi} = size;
   const pieces = [];
   const edits = [...history, ...future.toReversed()].map(edit => {
+    if (edit.tool === 'flow') return {tool:'flow',layer:edit.layer,box:edit.box,marks:edit.marks,alphaLocked:edit.alphaLocked};
     if (edit.tool === 'stack') return {tool:'stack', layout:edit.layout, copyFrom:edit.copyFrom};
     if (edit.tool === 'sheet') return {tool:'sheet',before:edit.before,after:edit.after};
     if (edit.tool === 'transform') return {tool:'transform',layer:edit.layer,pose:edit.pose};
@@ -56,18 +59,19 @@ export function packPainting(project) {
     } else data = new Float32Array(edit.marks);
     pieces.push(data);
     return {tool:edit.tool,layer:edit.layer,color:Array.from(edit.color),thickness:edit.thickness,
-      tufts:edit.tufts,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
+      tufts:edit.tufts,load:edit.load,piledRake:edit.piledRake,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
   });
   // Older builds must not replay an alpha-locked stroke as unrestricted paint.
   const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
   const usesActions = edits.some(e => e.action);
   const hasPalette = settings.mixer !== undefined || settings.palette !== undefined;
+  const impasto=edits.some(e=>e.load!==undefined || e.pigment || e.tool==='flow') || settings.paint?.custom?.length || settings.paint?.current.finish==='Metallic';
   const usesRake = edits.some(e => e.tool === 'rake');
   const usesWet = edits.some(e => e.wet);
-  if ((usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  if ((impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  const signature = usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -122,9 +126,11 @@ export async function unpackPainting(blob, maxDimension) {
     typeof l.visible === 'boolean' && within(l.opacity,0,100) && modeIndex.has(l.mode)));
   expect(integer(p.selectedLayer,0,p.layers.length-1) && validSheet(p.sheet) &&
     within(p.lightDegrees,0,360) && within(p.thickness,0,100));
+  expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsWet = header === wetSignature || header === paletteSignature || header === rakeSignature;
+  const supportsImpasto = header === impastoSignature || header === piledSignature;
+  const supportsWet = header === wetSignature || header === paletteSignature || header === rakeSignature || supportsImpasto;
   expect(p.mixer === undefined || (supportsWet && p.mixer &&
     mixerModes.includes(p.mixer.mode) && hexColor(p.mixer.paint) && hexColor(p.mixer.brush)));
   expect(p.palette === undefined || (supportsWet && validPalette(p.palette)));
@@ -154,6 +160,13 @@ export async function unpackPainting(blob, maxDimension) {
         edits.push({tool:'sheet',before:e.before,after:e.after}); continue;
       }
       expect(integer(e.layer,0,p.layers.length-1));
+      if(e.tool==='flow') {
+        expect(supportsImpasto && Array.isArray(e.box) && e.box.length===4 && e.box.every(Number.isSafeInteger) &&
+          e.box[0]>=0 && e.box[1]>=0 && e.box[2]<=p.size.width && e.box[3]<=p.size.height && e.box[0]<e.box[2] && e.box[1]<e.box[3]);
+        expect(Array.isArray(e.marks) && e.marks.length>=2 && e.marks.length<=96 && e.marks.length%2===0 &&
+          e.marks.every(v=>within(v,-1.001,1.001)) && (e.alphaLocked===undefined || typeof e.alphaLocked==='boolean'));
+        edits.push({tool:'flow',layer:e.layer,box:e.box,marks:e.marks,drawn:0,alphaLocked:e.alphaLocked});continue;
+      }
       if (e.tool === 'transform') {
         const t = e.pose;
         expect(imageLayers.has(e.layer) && t && within(t.x,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) &&
@@ -172,11 +185,15 @@ export async function unpackPainting(blob, maxDimension) {
       }
       expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
       expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
-      if (e.tool === 'rake') expect(header === rakeSignature && integer(e.tufts,2,8));
+      if (e.tool === 'rake') expect((header === rakeSignature || supportsImpasto) && integer(e.tufts,2,8));
       expect(within(e.thickness,0,100) && integer(e.tufts,0,8) &&
         (e.tool === 'pencil' ? integer(e.grade,1,4) : e.grade === undefined));
       expect(e.action === undefined || ((header === actionSignature || supportsWet) && e.tool !== 'knife' && (e.action === 'erase' || e.action === 'smudge')));
       expect(e.wet === undefined || (supportsWet && e.tool === 'knife' && e.wet === true));
+      expect(e.load===undefined || (supportsImpasto && ['flat','rake'].includes(e.tool) && !e.action && integer(e.load,0,100)));
+      expect(e.piledRake===undefined || (header===piledSignature && e.piledRake===true &&
+        e.tool==='rake' && e.load!==undefined && !e.action && e.thickness>0));
+      expect(e.pigment===undefined || (supportsImpasto && !e.action && validPigment(e.pigment)));
       const knife = e.tool === 'knife';
       expect(e.bytes % (knife ? 40 : 32) === 0);
       const buffer = await part.arrayBuffer();
@@ -191,11 +208,11 @@ export async function unpackPainting(blob, maxDimension) {
           marks.push({x,y,dx,dy,radius});
         }
       }
-      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,grade:e.grade,action:e.action,wet:e.wet,
+      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,load:e.load,piledRake:e.piledRake,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
         alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);
-    return {size:p.size,layers:p.layers,palette:p.palette,mixer:p.mixer,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
+    return {size:p.size,paint:p.paint,layers:p.layers,palette:p.palette,mixer:p.mixer,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
       thickness:p.thickness,rakeThickness:p.rakeThickness,view:readView(p.view),history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
   } catch (error) { closeImages(edits); throw error; }
 }

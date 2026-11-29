@@ -27,29 +27,12 @@ function selectName(input) {
   }
 }
 
-export function LayerPanel({layers, order, selected, studio, ready, anchor, updateLayers, onTransform, onClose}) {
+export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onClose}) {
   const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
   const expanded = actionsFor === selected;
   const active = layers[selected];
-
-  // Keep the popover above the toolbar even when its controls wrap on a narrow device.
-  useEffect(() => {
-    const host = panel.current, bar = host.offsetParent, trigger = anchor.current;
-    function positionPanel() {
-      const bounds = bar.getBoundingClientRect(), button = trigger.getBoundingClientRect();
-      const left = Math.max(6, Math.min(button.left - bounds.left, bar.clientWidth - host.offsetWidth - 6));
-      host.style.left = left + 'px';
-      host.style.setProperty('--room-above', Math.max(0, bounds.top - 12) + 'px');
-    }
-    positionPanel();
-    const observer = new ResizeObserver(positionPanel);
-    observer.observe(bar);
-    observer.observe(trigger);
-    window.addEventListener('resize',positionPanel);
-    return () => { observer.disconnect(); window.removeEventListener('resize',positionPanel); };
-  },[anchor]);
 
   useEffect(() => {
     const row = selectedRow.current.getBoundingClientRect(), box = list.current.getBoundingClientRect();
@@ -69,10 +52,11 @@ export function LayerPanel({layers, order, selected, studio, ready, anchor, upda
       // On very narrow screens the tray folds over the list from its right edge.
       const besideLeft = left >= edge;
       const x = besideLeft ? left : right + width <= window.innerWidth - edge ? right : stack.right - width;
-      const bottom = Math.min(window.innerHeight - edge, host.offsetParent.getBoundingClientRect().top - gap);
+      const top = host.offsetParent.getBoundingClientRect().bottom + gap;
+      const bottom = window.innerHeight - edge;
       menu.dataset.side = besideLeft ? 'left' : 'right';
       menu.style.left = Math.max(edge, Math.min(x,window.innerWidth - width - edge)) + 'px';
-      menu.style.top = Math.max(edge, Math.min(row.top,bottom - height)) + 'px';
+      menu.style.top = Math.max(top, Math.min(row.top,bottom - height)) + 'px';
     }
     function outside(e) { if (!host.contains(e.target)) setActionsFor(null); }
     positionTray();

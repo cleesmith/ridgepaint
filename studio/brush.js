@@ -1,11 +1,13 @@
+import {freshPaint} from './pigments.js?v=20';
+import {mapBounds} from './impasto.js?v=21';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=19';
+import {createRenderer} from './gpu.js?v=21';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=19';
+import {packPainting, closeImages} from './painting-file.js?v=21';
 import {printResolution} from './image-files.js?v=18';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -34,6 +36,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   const events = new AbortController();
   let history = [], future = [], palette = [];
   let palettePrefs = null, brushHex = '#213029';
+  let paint=freshPaint(), reserve=0, capacity=0;
+  let gravity=[0,0], flowTimer=null;
   let fileOpen = false, placement = null;
   const repaintLayers = new Set();
   let active = null, last = null, stroke = null, knifeAnchor = null;
@@ -48,12 +52,23 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
   let thickness = 0, rakeThickness = defaultRakeThickness, lightDegrees = 0;
   let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
-  let dryStroke = null;
+  let dryStroke = null, wetSurface=false;
+  let piledLayers = new Set();
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
-  function brushThickness() { return brushKind === 'rake' ? rakeThickness : thickness; }
+  function brushThickness() {
+    if(brushKind==='flat') return paint.flatThickness ?? 70;
+    return brushKind==='rake' ? rakeThickness : thickness;
+  }
   function historyState() {
     indexedArt = null;
+    wetSurface=history.some(e=>e.load!==undefined && e.thickness>0);
+    piledLayers.clear();
+    if (history.some(e => e.piledRake)) {
+      for (const id of order) {
+        if (layerArt(id).some(e => e.piledRake)) piledLayers.add(id);
+      }
+    }
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
   }
   function requestFrame() {
@@ -91,6 +106,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function render() {
     frame = 0;
     if (!renderer) return;
+    renderer.setLamp?.(lightDegrees);
     renderer.setSheet(sheet);
     if (reset) {
       renderer.clear();
@@ -110,7 +126,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
     dirty.clear();
     repaintLayers.clear();
-    renderer.present(order.map(id => layers[id]), lightDegrees);
+    const piledRake = order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
+    renderer.present(order.map(id => layers[id]), lightDegrees, wetSurface, piledRake);
     if (readout !== shown) { callbacks.input(readout); shown = readout; }
     reset = false;
   }
@@ -121,6 +138,87 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function discardFuture() {
     releaseImages(future);
     future.length = 0;
+  }
+  function stamp(point,distance) {
+    if (stroke.load===undefined) { dab(point,stroke.marks,distance); return; }
+    const take=Math.min(reserve,distance);
+    const weight=(reserve-take/2)/capacity;
+    reserve-=take;
+    dab(point,stroke.marks,take*weight*stroke.load/100);
+  }
+  function stopFlow() { clearTimeout(flowTimer); flowTimer=null; }
+  function wetBounds() {
+    const art=layerArt(selectedLayer);
+    const target=art.findLast(e=>e.tool==='transform')?.pose;
+    const total=[Infinity,Infinity,-Infinity,-Infinity];
+    let authored;
+    for(const e of art) {
+      if(e.tool==='image') { authored=initialPlacement(e.image.bitmap,docSize); continue; }
+      if(e.tool==='transform') { authored=e.pose; continue; }
+      let box=e.box;
+      if(!box) {
+        if(e.tool==='knife') {
+          if(!Number.isFinite(total[0])) continue;
+          box=[Infinity,Infinity,-Infinity,-Infinity];
+          for(const m of e.marks) {
+            box[0]=Math.min(box[0],m.x-m.radius-8);box[1]=Math.min(box[1],m.y-m.radius-8);
+            box[2]=Math.max(box[2],m.x+m.radius+8);box[3]=Math.max(box[3],m.y+m.radius+8);
+          }
+        } else {
+          if((!e.thickness && e.action!=='smudge') || e.action==='erase' || ['pencil','charcoal'].includes(e.tool)) continue;
+          box=[Infinity,Infinity,-Infinity,-Infinity];
+          for(let i=0;i<e.marks.length;i+=8) {
+            const r=1.5*Math.max(e.marks[i+2],e.marks[i+3]),x=e.marks[i],y=e.marks[i+1];
+            box[0]=Math.min(box[0],x-r);box[1]=Math.min(box[1],y-r);
+            box[2]=Math.max(box[2],x+r);box[3]=Math.max(box[3],y+r);
+          }
+        }
+        if(!Number.isFinite(box[0])) continue;
+      }
+      const b=mapBounds(box,changeOfPlacement(authored,target),[docSize.width,docSize.height]);
+      if(e.tool==='flow') {
+        // One tick can move paint by at most two pixels along each paper axis.
+        // A burst interrupted after a single tick used only a little of its margin.
+        const reach=e.marks.length;
+        b[0]=Math.max(b[0],total[0]-reach); b[1]=Math.max(b[1],total[1]-reach);
+        b[2]=Math.min(b[2],total[2]+reach); b[3]=Math.min(b[3],total[3]+reach);
+      }
+      if (b[0]>=b[2] || b[1]>=b[3]) continue;
+      total[0]=Math.min(total[0],b[0]);total[1]=Math.min(total[1],b[1]);
+      total[2]=Math.max(total[2],b[2]);total[3]=Math.max(total[3],b[3]);
+    }
+    if(total[0]>=total[2] || total[1]>=total[3]) return null;
+    return [Math.max(0,total[0]-96),Math.max(0,total[1]-96),
+      Math.min(docSize.width,total[2]+96),Math.min(docSize.height,total[3]+96)];
+  }
+  function flow() {
+    stopFlow();
+    if(active!==null || fileOpen || allocating || placement || !renderer || !layers[selectedLayer].visible ||
+        Math.hypot(...gravity)<0.09) return;
+    const box=wetBounds();
+    if(!box) return;
+    const edit={tool:'flow',layer:selectedLayer,box,marks:[],drawn:0,alphaLocked:layers[selectedLayer].alphaLocked||undefined};
+    function tick() {
+      flowTimer=null;
+      if(document.hidden || disposed || !renderer || active!==null || fileOpen || allocating || placement ||
+         selectedLayer!==edit.layer || !layers[selectedLayer].visible || Math.hypot(...gravity)<0.09) return;
+      if(!edit.marks.length) { discardFuture(); history.push(edit); historyState(); }
+      if(history.at(-1)!==edit) return;
+      const a=view.mapping().angle, c=Math.cos(a),s=Math.sin(a),[x,y]=gravity;
+      edit.marks.push(Math.fround(x*c+y*s),Math.fround(y*c-x*s));
+      dirty.add(edit);requestFrame();
+      if(edit.marks.length<96) flowTimer=setTimeout(tick,50);
+    }
+    flowTimer=setTimeout(tick,50);
+  }
+  function setGravity(x,y) {
+    const magnitude=Math.max(1,Math.hypot(x,y));x/=magnitude;y/=magnitude;
+    const moved=Math.hypot(gravity[0]-x,gravity[1]-y);
+    if(moved<0.06 && Math.hypot(x,y)>0.09) return;
+    const level=Math.hypot(...gravity)<0.09;
+    gravity=[x,y];
+    if(Math.hypot(x,y)<0.09) stopFlow();
+    else if(flowTimer===null && (level || moved>0.16)) flow();
   }
   function finish(time = performance.now()) {
     if (active === null) return;
@@ -147,7 +245,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     knifeAnchor = null;
     // A tap has no travel direction. Print the flat tip at its contact angle.
     if (stroke === history.at(-1) && stroke.tufts && !stroke.marks.length && last) {
-      dab(last, stroke.marks, last.minor * 0.55);
+      stamp(last, last.minor * 0.55);
       dirty.add(stroke);
       requestFrame();
     }
@@ -161,11 +259,13 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (!moved) { history.pop(); dirty.delete(stroke); }
     }
     if (stroke === history.at(-1)) discardFuture();
+    const releaseWet = stroke.load!==undefined && stroke.thickness>0 && history.at(-1)===stroke;
     penSample = null;
     active = null;
     last = null;
     stroke = null;
     historyState();
+    if(releaseWet) flow();
   }
   function addDryMark(mark, dose) {
     dab(mark, stroke.marks, dose);
@@ -208,7 +308,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       return;
     }
     const rake = stroke.tool === 'rake';
-    if (rake && inputType === 'pen' && event.type === 'pointerup' && last) {
+    if ((rake || stroke.load!==undefined) && inputType === 'pen' && event.type === 'pointerup' && last) {
       // A lift can report zero pressure at a new position. Keep the last contact footprint.
       point.pressure = last.pressure;
       point.major = last.major;
@@ -229,7 +329,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         const normal = Math.atan2(dy, dx) + Math.PI / 2;
         if (!stroke.marks.length) {
           last.angle = normal;
-          dab(last, stroke.marks, last.minor * 0.55);
+          stamp(last,last.minor*0.55);
         }
         // The tip is symmetric. Reversing direction does not flip the bristles.
         const delta = normal - last.angle;
@@ -244,9 +344,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
       const steps = Math.max(1, Math.ceil(travel / spacing));
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
-        dab({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
+        stamp({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
           minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t,
-          pressure: (rake || stroke.action) ? last.pressure + (point.pressure-last.pressure)*t : undefined}, stroke.marks, distance / steps);
+          pressure: (rake || stroke.load!==undefined || stroke.action) ? last.pressure + (point.pressure-last.pressure)*t : undefined}, distance / steps);
       }
     }
     dirty.add(stroke);
@@ -269,12 +369,21 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if ((action !== 'paint' || layers[selectedLayer].alphaLocked) && !layerArt(selectedLayer).length) return;
     const {x, y} = map.toPaper(event.clientX, event.clientY);
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
+    stopFlow();
     inputType = event.pointerType;
     active = event.pointerId;
     let tufts = 0;
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: brushThickness(), tufts, marks: [], drawn: 0};
+    if(action==='paint' && tufts) {
+      stroke.load=paint.load;
+      if (brushKind === 'rake' && stroke.thickness > 0) stroke.piledRake = true;
+      capacity=brushSize*(8+24*paint.load/100);
+      reserve=capacity;
+    }
+    if(action==='paint' && !['knife','charcoal','pencil'].includes(brushKind) &&
+        (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};
     if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
@@ -356,6 +465,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function changeStack(action, image) {
     if (allocating || placement) return;
+    stopFlow();
     const layout = planLayerChange(action,order,selectedLayer,layers.length);
     if (!layout) return;
     view.interrupt();
@@ -377,6 +487,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function moveEdit(from, to, direction) {
     if (placement || allocating || active !== null || !from.length) return;
+    stopFlow();
     const edit = from.at(-1), layout = edit.layout;
     const target = layout?.[direction];
     return withRoom(target?.length ?? order.length, () => {
@@ -403,6 +514,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       const next = await createRenderer(canvas, () => {
         if (disposed) return;
         finish();
+        stopFlow();
         renderer = null;
         callbacks.status('starting', 'Preparing canvas…');
         connect();
@@ -427,6 +539,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (renderer !== current || disposed) throw new Error('The paint surface changed. Please try again.');
   }
   function startTransform() {
+    stopFlow();
     const layer = selectedLayer, image = imageOnLayer(layer);
     if (!image || !layers[layer].visible || !renderer || placement || allocating) return null;
     view.interrupt();
@@ -459,9 +572,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const channels = hex.slice(1).match(/../g);
     brushColor = new Float32Array([...channels.map(channel => parseInt(channel,16)/255),1]);
     brushHex = hex;
+    if(paint.current.color!==hex) {
+      paint={...paint,current:{...paint.current,name:'',color:hex}};
+      callbacks.paint?.(paint);
+    }
     callbacks.color?.(hex);
   }
   async function replacePainting(project) {
+    stopFlow();
     if (allocating || placement) throw new Error('The canvas is busy. Try again.');
     const nextSize = project.size ?? letter;
     if (!validSize(nextSize)) throw new Error('Enter whole pixel dimensions and a resolution of at least 300 DPI.');
@@ -474,7 +592,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       history = project.history; future = project.future; palette = project.palette ?? [];
       palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
-      if (project.mixer) setColor(project.mixer.brush);
+      paint=project.paint ?? {...freshPaint(),flatThickness:project.thickness};
+      setColor(project.mixer?.brush ?? paint.current.color);
+      gravity=[0,0];
+      callbacks.paint?.(paint);
+      callbacks.restoreTilt?.(paint.tilt);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
       rakeThickness = project.rakeThickness ?? defaultRakeThickness;
@@ -495,7 +617,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas(size) {
       return replacePainting({size,layers:[blankLayer()],order:[0],selectedLayer:0,history:[],future:[],
-        sheet,lightDegrees,thickness,rakeThickness,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+        sheet,lightDegrees,thickness,rakeThickness,paint,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+    },
+    setGravity,flow,
+    setPaint(next) {
+      paint=next;setColor(next.current.color);callbacks.paint?.(paint);
     },
     mixerSettings() { return palettePrefs ??= {mode:'dab',paint:brushHex}; },
     openMixer(canvas) {
@@ -505,17 +631,17 @@ export function startStudio(canvas, initialLayers, callbacks) {
     changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
     hasImage(layer) { return Boolean(imageOnLayer(layer)); },
     setFileOpen(value) {
-      if (value) view.interrupt();
+      if (value) { view.interrupt();stopFlow(); }
       fileOpen = value;
     },
     hasPainting() {
       const layer = layers[selectedLayer];
-      return palette.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
+      return paint.custom.length>0 || palette.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
         Boolean(layer.name || layer.alphaLocked || !layer.visible || layer.opacity !== 100 || layer.mode !== 'normal');
     },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({size:docSize,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
+        return packPainting({size:docSize,paint,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
           rakeThickness:rakeThickness === defaultRakeThickness ? undefined : rakeThickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
@@ -551,18 +677,24 @@ export function startStudio(canvas, initialLayers, callbacks) {
     setCharcoalGrip(grip) { charcoalGrip = grip; },
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
     setThickness(value) {
-      if (brushKind === 'rake') rakeThickness = value;
+      if (brushKind==='flat') { paint={...paint,flatThickness:value};callbacks.paint?.(paint); }
+      else if (brushKind === 'rake') rakeThickness = value;
       else thickness = value;
     },
-    setLightAngle(value) { lightDegrees = value; requestFrame(); },
+    setLightAngle(value) {
+      lightDegrees=value;
+      if(history.some(e=>e.pigment?.finish==='Metallic')) reset=true;
+      requestFrame();
+    },
     setColor,
     setLayers(next, selected) {
       if (allocating || !order.includes(selected) || next.length !== layers.length) return;
       if (selected !== selectedLayer || !next[selected].visible ||
           Boolean(next[selected].alphaLocked) !== Boolean(layers[selected].alphaLocked)) finish();
+      stopFlow();
       layers = next;
       selectedLayer = selected;
       requestFrame();
     },
-    dispose() { disposed = true; releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { stopFlow(); disposed = true; releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

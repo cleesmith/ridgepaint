@@ -1,8 +1,8 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=19';
+import {brushTip} from './brush-tip.js?v=21';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=19';
+import {createKnife} from './knife.js?v=21';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -33,10 +33,10 @@ ${brushTip}
   return PaintDab(vec4f(0, 0, 0, cover), cover);
 }
 @fragment fn fragmentMain(vertex: Vertex) -> PaintDab {
-  return brushDab(vertex);
+  return materialDab(vertex,normalize(vec2f(dpdy(vertex.local.y),-dpdx(vertex.local.y))));
 }
 @fragment fn lockedPigment(vertex: Vertex) -> @location(0) vec4f {
-  let color = brushDab(vertex).color;
+  let color = materialDab(vertex,normalize(vec2f(dpdy(vertex.local.y),-dpdx(vertex.local.y)))).color;
   return vec4f(color.rgb * color.a, color.a);
 }
 @group(0) @binding(3) var layerPigment: texture_2d<f32>;
@@ -52,7 +52,7 @@ const compositeShader = `
 @group(0) @binding(2) var<uniform> settings: vec4f;
 @group(0) @binding(3) var baseHeight: texture_2d<f32>;
 @group(0) @binding(4) var upperHeight: texture_2d<f32>;
-@group(0) @binding(5) var<uniform> light: vec2f;
+@group(0) @binding(5) var<uniform> light: vec4f;
 @group(0) @binding(6) var paperGrain: texture_2d<f32>;
 @group(0) @binding(7) var<uniform> ground: vec4f;
 fn elevation(xy: vec2i) -> f32 {
@@ -90,17 +90,44 @@ fn layerColor(xy: vec2i) -> vec3f {
   let pigment = layerColor(xy);
   let height = elevation(xy);
   let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), 0).rg * 2.0 - vec2f(1.0);
-  let tooth = ground.a * (0.13 * dot(slope, light) - 0.012) / (1.0 + 2.0 * height);
-  let color = pigment * (1.0 + tooth);
+  let tooth = ground.a * (0.13 * dot(slope, light.xy) - 0.012) / (1.0 + 2.0 * height);
+  var color = pigment * (1.0 + tooth);
+  if (light.z > 0.5) {
+    let near = elevation(xy+vec2i(round(2.0*light.xy))) - height - 1.0;
+    let far = elevation(xy+vec2i(round(5.0*light.xy))) - height - 3.0;
+    var shade = clamp(max(near,far*0.62)*0.08,0.0,0.25);
+    if (light.w > 0.5) {
+      let distant = elevation(xy+vec2i(round(11.0*light.xy))) - height - 6.0;
+      // A small contact shadow stays sharp. A taller shoulder also shades a
+      // wider strip of paper, tapering as the distance to the paint increases.
+      shade = 0.16*smoothstep(0.0,5.0,near) + 0.11*smoothstep(0.0,7.0,far)
+            + 0.07*smoothstep(0.0,9.0,distant);
+    }
+    color *= 1.0-shade;
+  }
   if (height <= 0.0) { return vec4f(color, 1); }
   let dx = elevation(xy + vec2i(1,0)) - elevation(xy - vec2i(1,0));
   let dy = elevation(xy + vec2i(0,1)) - elevation(xy - vec2i(0,1));
-  let normal = normalize(vec3f(-0.5 * dx, -0.5 * dy, 1));
-  let lamp = normalize(vec3f(light, 0.68));
+  var slopePaint = 0.5 * vec2f(dx,dy);
+  if (light.w > 0.5) {
+    let broad = vec2f(elevation(xy+vec2i(4,0))-elevation(xy-vec2i(4,0)),
+                      elevation(xy+vec2i(0,4))-elevation(xy-vec2i(0,4))) / 8.0;
+    slopePaint = mix(slopePaint,broad,0.62*smoothstep(0.3,4.0,height));
+  }
+  let normal = normalize(vec3f(-slopePaint,1.0));
+  let lamp = normalize(vec3f(light.xy, 0.68));
   // Normalize against flat paint so a level surface keeps its original color.
   let contrast = dot(normal, lamp) - lamp.z;
-  let lit = color * (1.0 + 0.72 * min(contrast, 0.0))
+  var lit = color * (1.0 + 0.72 * min(contrast, 0.0))
           + (vec3f(1) - color) * 0.45 * max(contrast, 0.0);
+  if (light.z > 0.5) {
+    let gleam=pow(max(0.0,dot(normal,normalize(lamp+vec3f(0,0,1)))),24.0);
+    lit+=vec3f(0.16*gleam*smoothstep(0.5,5.0,height));
+    if (light.w > 0.5) {
+      let sheen = pow(max(0.0,dot(normal,normalize(lamp+vec3f(0,0,1)))),9.0);
+      lit += (vec3f(1)-lit)*0.18*sheen*smoothstep(1.0,7.0,height);
+    }
+  }
   return vec4f(clamp(lit, vec3f(0), vec3f(1)), 1);
 }`;
 
@@ -173,10 +200,11 @@ export async function createRenderer(canvas, onLoss) {
       return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(64), settings = uniform(16), light = uniform(8);
+    const page = uniform(8), ink = uniform(80), settings = uniform(16), light = uniform(16);
     const ground = uniform(16);
     const [paper, images] = await Promise.all([createPaperGrain(device, fullScreen), createImageRenderer(device, size)]);
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
+    let lampAngle = 0;
     let shownSheet = null;
     device.queue.writeBuffer(page, 0, new Float32Array(size));
     const brushEntries = [
@@ -283,7 +311,7 @@ export async function createRenderer(canvas, onLoss) {
       pass.end();
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
-    return {prepareLayers, trimLayers, maxDimension, forgetImage: images.forget,
+    return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;
@@ -302,6 +330,7 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start, transform = null) {
+        if (stroke.tool === 'flow') { dragPaint.flow(stroke,start,transform); return; }
         if (stroke.tool === 'image') {
           const bitmap = stroke.image.bitmap;
           if (transform) {
@@ -315,7 +344,7 @@ export async function createRenderer(canvas, onLoss) {
         }
         if (stroke.tool === 'knife') { dragPaint(stroke, start, transform); return; }
         if (stroke.action === 'erase' && stroke.alphaLocked) return;
-        const paint = new Float32Array(16);
+        const paint = new Float32Array(20);
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
@@ -324,7 +353,14 @@ export async function createRenderer(canvas, onLoss) {
         paint[7] = Number(stroke.tool === 'charcoal');
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
         paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
+        paint[13] = Number(stroke.piledRake === true);
+        const finish=stroke.pigment?.finish;
+        paint[16]=finish==='Transparent' ? 0.09 : finish==='Translucent' ? 0.31 : 1;
+        paint[17]=Number(finish==='Metallic');
+        paint[18]=(stroke.pigment?.drift ?? 0)*Math.PI/180;
+        paint[19]=lampAngle;
         device.queue.writeBuffer(ink, 0, paint);
+        if (stroke.load !== undefined) { dragPaint(stroke,start,transform); return; }
         if (stroke.action === 'smudge') { dragPaint(stroke, start, transform); return; }
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));
@@ -347,9 +383,9 @@ export async function createRenderer(canvas, onLoss) {
           device.queue.submit([encoder.finish()]);
         }
       },
-      present(layers, lightDegrees) {
+      present(layers, lightDegrees, wetSurface=false, piledRake=false) {
         const angle = lightDegrees * Math.PI / 180;
-        device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle)]));
+        device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle),Number(wetSurface),Number(piledRake)]));
         const encoder = device.createCommandEncoder();
         const top = Math.max(1,layers.length-1);
         for (let i=1; i<=top; i++) {
