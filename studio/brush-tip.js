@@ -18,6 +18,7 @@ struct BrushPaint {
   rakeTeeth: f32,
   piledRake: f32,
   bristleBody: f32,
+  pixel: f32,
   optics: vec4f, // pigment coverage, metal, hue drift and lamp azimuth
 };
 struct PaintDab {
@@ -25,6 +26,10 @@ struct PaintDab {
   @location(1) height: f32,
 };
 fn brushDab(vertex: Vertex) -> PaintDab {
+  if (ink.pixel > 0.5) {
+    let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
+    return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
+  }
   if (ink.charcoal > 0.5) {
     let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
     let grain = textureLoad(paperSurface, xy, 0);

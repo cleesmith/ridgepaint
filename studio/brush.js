@@ -4,10 +4,12 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=22.3';
+import {createRenderer} from './gpu.js?v=23';
+import {pixelGrid} from './pixel.js?v=23';
+import {selectBackground} from './background-gpu.js?v=23';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=22.1';
+import {packPainting, closeImages} from './painting-file.js?v=23';
 import {printResolution} from './image-files.js?v=22.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -55,6 +57,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let redrawRequested = true, connectionAttempt = 0, reconnectTimer = null;
   let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null, wetSurface=false;
+  let pixelTip = null;
   let piledLayers = new Set();
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
@@ -114,6 +117,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function imageOnLayer(id) {
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
+  }
+  function gridForLayer() {
+    const image = imageOnLayer(selectedLayer);
+    const pose = image && (layerArt(selectedLayer).findLast(e => e.tool === 'transform')?.pose
+      ?? initialPlacement(image.bitmap,docSize));
+    return pixelGrid(image?.bitmap,pose,brushSize);
   }
   // GPU slots follow the current order. Undo history always addresses stable layer IDs.
   function replayLayer(id, slot) {
@@ -315,6 +324,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (stroke === history.at(-1)) discardFuture();
     const releaseWet = stroke.load!==undefined && stroke.thickness>0 && history.at(-1)===stroke;
     penSample = null;
+    pixelTip = null;
     active = null;
     last = null;
     stroke = null;
@@ -331,6 +341,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (inputType === 'pen') penSample = event;
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
+    if (pixelTip) {
+      pixelTip.sample(point,stroke.marks);
+      dirty.add(stroke);
+      last = point;
+      return;
+    }
     if (dryStroke) {
       if (inputType === 'pen' && event.pressure === 0) point.pressure = 0;
       if (event.type === 'pointerup' && last && inputType === 'pen') {
@@ -430,6 +446,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: brushThickness(), tufts, marks: [], drawn: 0};
+    if (brushKind === 'pixel') {
+      pixelTip = gridForLayer();
+      stroke.thickness = 0;
+    }
     if(action==='paint' && tufts) {
       stroke.load=paint.load;
       if (brushKind === 'rake' && stroke.thickness > 0) stroke.piledRake = true;
@@ -438,7 +458,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       capacity = brushSize * (8 + 24 * load + 128 * load * load);
       reserve = capacity;
     }
-    if(action==='paint' && !['knife','charcoal','pencil'].includes(brushKind) &&
+    if(action==='paint' && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
         (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};
     if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
@@ -649,6 +669,36 @@ export function startStudio(canvas, initialLayers, callbacks) {
     }
     callbacks.color?.(hex);
   }
+  async function removeBackground(seed, tolerance, signal) {
+    const current = renderer, layer = selectedLayer;
+    if (!current || allocating || placement || !layers[layer].visible || layers[layer].alphaLocked) {
+      throw new Error('Choose a visible layer with Alpha Lock off.');
+    }
+    view.interrupt();
+    stopFlow();
+    allocating = true;
+    try {
+      // Capture the selected layer alone, with any pending brush dabs applied.
+      if (lightInFlight) await lightInFlight;
+      signal.throwIfAborted();
+      if (current !== renderer || disposed) throw new Error('The canvas reconnected. Try again.');
+      clearTimeout(settleTimer);
+      settleTimer = null;
+      cancelAnimationFrame(frame);
+      render();
+      const {width,height} = docSize;
+      const pixels = await current.readLayer(order.indexOf(layer),signal);
+      const mask = await selectBackground(pixels,width,height,seed,tolerance,signal);
+      signal.throwIfAborted();
+      if (disposed || current !== renderer) throw new Error('The canvas reconnected. Try removing the background again.');
+      const edit = {tool:'background',layer,mask,marks:[],drawn:0};
+      discardFuture();
+      history.push(edit);
+      dirty.add(edit);
+      historyState();
+      requestFrame();
+    } finally { allocating = false; }
+  }
   async function replacePainting(project) {
     stopFlow();
     if (allocating || placement) throw new Error('The canvas is busy. Try again.');
@@ -684,7 +734,13 @@ export function startStudio(canvas, initialLayers, callbacks) {
     } finally { allocating = false; }
   }
   connect();
-  return {undo, redo, view, startTransform,
+  return {undo, redo, view, startTransform, removeBackground,
+    pixelFootprint(x,y) {
+      const map = view.mapping(), point = map.toPaper(x,y);
+      if (point.x<0 || point.y<0 || point.x>=docSize.width || point.y>=docSize.height) return null;
+      const square = (pixelTip ?? gridForLayer()).footprint(point);
+      return {...map.toScreen(square.x,square.y), side:square.size*map.scale,angle:square.angle+map.angle};
+    },
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas(size) {

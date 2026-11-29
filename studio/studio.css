@@ -73,6 +73,9 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
 .studio > .controls { grid-area: 1 / 1; z-index: 2; }
 .transform-overlay { position: relative; min-width: 0; min-height: 0; overflow: hidden; z-index: 1; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
 .transform-overlay:active { cursor: grabbing; }
+.background-overlay, .background-overlay:active { cursor: crosshair; }
+canvas.pixel-tool { image-rendering: pixelated; }
+.pixel-cursor { position:absolute; pointer-events:none; outline:1px solid white; box-shadow:inset 0 0 0 1px black; }
 .transform-outline { position: absolute; outline: 1px dashed white; box-shadow: 0 0 0 2px #263b31; }
 .transform-corner { position: absolute; display: grid; place-items: center; width: 34px; height: 34px; transform: translate(-50%,-50%); }
 .transform-corner::after { content: ''; width: 12px; height: 12px; border: 2px solid #263b31; border-radius: 2px; background: white; }

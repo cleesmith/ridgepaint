@@ -1,17 +1,18 @@
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
 import {freshPaint} from './pigments.js?v=20';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=21';
+import {LayerPanel} from './layer-panel.js?v=23';
+import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=22.3';
-import {FilePanel} from './file-panel.js?v=22.2';
+import {startStudio} from './brush.js?v=23';
+import {FilePanel} from './file-panel.js?v=23';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const sizeKey = tool => ['pencil', 'charcoal', 'rake'].includes(tool) ? tool : 'paint';
+const sizeKey = tool => ['pencil', 'charcoal', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -24,9 +25,11 @@ function App() {
   openPanel.current = open;
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
+  const [removing,setRemoving] = useState(false);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [paint,setPaint]=useState(freshPaint), [tiltNotice,setTiltNotice]=useState('');
   const toolbar=useRef(null);
+  const pixelCursor=useRef(null);
   const tilt=useRef(null), pigmentButton=useRef(null);
   const [dimensions,setDimensions] = useState(letter);
   const [sheet, setSheet] = useState(initialSheet);
@@ -37,7 +40,8 @@ function App() {
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
-  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32, rake: 48});
+  const actions = useRef({pixel:'erase',other:'paint'});
+  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32, rake: 48, pixel:1});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isPencil = brush === 'pencil';
@@ -113,6 +117,17 @@ function App() {
     studio.setAction('paint'); setAction('paint');
   }
   function closeView() { setOpen(null); viewButton.current?.focus(); }
+  function showPixelCursor(e) {
+    const cursor = pixelCursor.current;
+    if (!cursor) return;
+    const p = engine.current?.pixelFootprint(e.clientX,e.clientY);
+    cursor.hidden = !p || p.side<2;
+    if (cursor.hidden) return;
+    const bounds = e.currentTarget.getBoundingClientRect();
+    Object.assign(cursor.style,{left:(p.x-bounds.left)+'px',top:(p.y-bounds.top)+'px',
+      width:p.side+'px',height:p.side+'px',transform:'translate(-50%,-50%) rotate('+p.angle+'rad)'});
+  }
+  function hidePixelCursor() { if (pixelCursor.current) pixelCursor.current.hidden=true; }
   function viewAction(label, action, title) {
     return h('button', {type: 'button', title, 'aria-label': title,
       onClick: () => engine.current?.view[action]()}, label);
@@ -153,7 +168,7 @@ function App() {
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
-    !isDry && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
+    !isDry && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
       'aria-label': 'Brush thickness', value: thickness, onChange: e => {
         const value = +e.target.value;
         setThickness(value);
@@ -173,6 +188,7 @@ function App() {
   const panel = open === 'layers' && h(LayerPanel,{
     layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
     updateLayers,
+    onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
     onTransform:()=>{
       const session = engine.current.startTransform();
@@ -180,12 +196,18 @@ function App() {
     }
   });
   return h('main', {className: 'studio'},
-    h('div', {className: 'surface'},
+    h('div', {className: 'surface',
+      onPointerMove:brush==='pixel'?showPixelCursor:undefined,onPointerDown:brush==='pixel'?showPixelCursor:undefined,
+      onPointerLeave:hidePixelCursor,onPointerCancel:hidePixelCursor,onPointerUp:e=>{if(e.pointerType!=='mouse')hidePixelCursor();}},
       // WebGPU owns the backing size after the first render. React sizes the displayed sheet.
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
+        className:brush==='pixel'?'pixel-tool':undefined,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
+      brush==='pixel' && !open && !removing && !transform && h('span',{ref:pixelCursor,hidden:true,className:'pixel-cursor','aria-hidden':true}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
-    transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
+    removing ? h(BackgroundControls,{studio:engine.current,name:layerName(layers[selected],selected),close:()=>{
+      setRemoving(false);requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
+    }}) : transform ? h(TransformControls,{session:transform,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       transform.end(apply); setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
@@ -207,13 +229,18 @@ function App() {
       h('select', {'aria-label': 'Painting tool', title: 'Painting tool', value: brush,
         onChange: e => {
           const kind = e.target.value;
+          actions.current[brush==='pixel'?'pixel':'other']=action;
+          const nextAction=actions.current[kind==='pixel'?'pixel':'other'];
           engine.current?.setBrush(kind);
           engine.current?.setSize(sizes[sizeKey(kind)]);
+          engine.current?.setAction(nextAction);
+          setAction(nextAction);
           setBrush(kind);
         }},
         h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Bristle Flat'),
         h('option', {value: 'rake'}, 'Bristle Rake'), h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
-        h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick')),
+        h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick'),
+        h('option', {value: 'pixel'}, 'Square Pixel')),
       !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,
         onChange: e => { setAction(e.target.value); engine.current?.setAction(e.target.value); }},
         h('option', {value:'paint'}, 'Paint'), h('option', {value:'erase'}, 'Erase'),
@@ -225,7 +252,7 @@ function App() {
       isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
         onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
         ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))),
-      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isPencil ? 1 : 3, max: 56, value: size,
+      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isPencil || brush==='pixel' ? 1 : 3, max: 56, value: size,
         'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
           setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),
@@ -245,6 +272,6 @@ function App() {
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         layerError && h('span',{role:'alert'}, layerError),
-        h('span', {ref: input, className: 'input-status'}))));
+        h('span', {ref: input, className: 'input-status'}),h('span',null,'Stage 23'))));
 }
 createRoot(document.getElementById('studio')).render(h(App));

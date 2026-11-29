@@ -1,8 +1,9 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=22';
+import {brushTip} from './brush-tip.js?v=23';
+import {createMaskRenderer, readPixels} from './background-gpu.js?v=23';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=22';
+import {createKnife} from './knife.js?v=23';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -198,7 +199,7 @@ export async function createRenderer(canvas, onLoss) {
       staged.push(textures); // Keep both handles reachable if the second allocation fails.
       for (const format of ['rgba8unorm','r16float']) {
         textures.push(device.createTexture({size:dimensions,format,
-          usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST}));
+          usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC}));
       }
       return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
@@ -313,9 +314,11 @@ export async function createRenderer(canvas, onLoss) {
       pass.draw(6, count);
       pass.end();
     }
+    let drawMask = null;
     device.lost.then(() => { if (!disposed) onLoss(); });
     return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       whenIdle() { return device.queue.onSubmittedWorkDone(); },
+      readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
       openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
       setSheet(sheet) {
         if (sheet === shownSheet) return;
@@ -334,6 +337,11 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start, transform = null) {
+        if (stroke.tool === 'background') {
+          drawMask ??= createMaskRenderer(device);
+          drawMask(stroke.mask,size,transform,views[stroke.layer],heights[stroke.layer]);
+          return;
+        }
         if (stroke.tool === 'flow') { dragPaint.flow(stroke,start,transform); return; }
         if (stroke.tool === 'image') {
           const bitmap = stroke.image.bitmap;
@@ -359,6 +367,7 @@ export async function createRenderer(canvas, onLoss) {
         paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
         paint[13] = Number(stroke.piledRake === true);
         paint[14] = Number(stroke.bristleBody === true);
+        paint[15] = Number(stroke.tool === 'pixel');
         const finish=stroke.pigment?.finish;
         paint[16]=finish==='Transparent' ? 0.09 : finish==='Translucent' ? 0.31 : 1;
         paint[17]=Number(finish==='Metallic');
