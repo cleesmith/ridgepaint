@@ -15,6 +15,7 @@ struct BrushPaint {
   graphite: f32,
   charcoal: f32,
   placement: vec4f,
+  rakeTeeth: f32,
 };
 struct PaintDab {
   @location(0) color: vec4f,
@@ -59,6 +60,26 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let dose = vertex.deposit * radial * radial;
     let coverage = 1.0 - exp(-dose);
     return PaintDab(vec4f(ink.rgb, coverage), ink.thickness * dose * 0.24);
+  }
+  if (ink.rakeTeeth > 0.0) {
+    // Fixed tooth centers run across the ferrule and turn with the stroke.
+    let u = (vertex.local.x + 1.0) * 0.5 * ink.rakeTeeth;
+    let tooth = clamp(floor(u), 0.0, ink.rakeTeeth - 1.0);
+    let index = tooth - (ink.rakeTeeth - 1.0) * 0.5;
+    let center = tooth + 0.5 + 0.05 * sin(index * 2.1);
+    let halfWidth = 0.32 + 0.035 * cos(index * 2.2) + 0.035 * vertex.pressure;
+    let across = (u - center) / halfWidth;
+    let along = vertex.local.y;
+    let radius = length(vec2f(across, along));
+    let aa = clamp(0.5 * (fwidth(u) / halfWidth + fwidth(along)), 0.03, 0.42);
+    let edge = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, radius);
+    let crown = max(0.0, 1.0 - radius * radius);
+    let load = vertex.deposit * mix(0.36, 1.85, vertex.pressure);
+    // Travel weights keep slow sampling and fast sampling at the same paint load.
+    // Pigment approaches full coverage; each pass continues adding relief.
+    let invLength = length(vec2f(dpdx(along), dpdy(along)));
+    let coverage = 1.0 - exp(-5.0 * load * invLength * edge);
+    return PaintDab(vec4f(ink.rgb, coverage), ink.thickness * load * crown * edge);
   }
   var dist = length(vertex.local);
   var contact = 1.0;

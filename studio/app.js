@@ -3,13 +3,13 @@ import {LayerPanel} from './layer-panel.js?v=15';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=18';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=18';
-import {FilePanel} from './file-panel.js?v=18';
+import {startStudio} from './brush.js?v=19';
+import {FilePanel} from './file-panel.js?v=19';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const sizeKey = tool => tool === 'pencil' || tool === 'charcoal' ? tool : 'paint';
+const sizeKey = tool => ['pencil', 'charcoal', 'rake'].includes(tool) ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -30,7 +30,7 @@ function App() {
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
-  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32});
+  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32, rake: 48});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isPencil = brush === 'pencil';
@@ -44,7 +44,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      size: setDimensions, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
+      size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError,
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -161,7 +161,7 @@ function App() {
           setBrush(kind);
         }},
         h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Flat bristle'),
-        h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
+        h('option', {value: 'rake'}, 'Bristle Rake'), h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
         h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick')),
       !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,
         onChange: e => { setAction(e.target.value); engine.current?.setAction(e.target.value); }},

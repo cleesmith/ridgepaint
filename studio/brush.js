@@ -2,14 +2,16 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=18';
+import {createRenderer} from './gpu.js?v=19';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=18';
+import {packPainting, closeImages} from './painting-file.js?v=19';
 import {printResolution} from './image-files.js?v=18';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
+
+const defaultRakeThickness = 80;
 
 function readPoint(event, map, size) {
   const pen = event.pointerType === 'pen';
@@ -44,11 +46,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let order = initialLayers.map((_,id) => id);
   let indexedArt = null, allocating = false;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
-  let thickness = 0, lightDegrees = 0;
+  let thickness = 0, rakeThickness = defaultRakeThickness, lightDegrees = 0;
   let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null;
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
+  function brushThickness() { return brushKind === 'rake' ? rakeThickness : thickness; }
   function historyState() {
     indexedArt = null;
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -204,7 +207,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
       dirty.add(stroke);
       return;
     }
-    if (stroke.tufts) point.minor = Math.max(0.75, point.minor * 0.32);
+    const rake = stroke.tool === 'rake';
+    if (rake && inputType === 'pen' && event.type === 'pointerup' && last) {
+      // A lift can report zero pressure at a new position. Keep the last contact footprint.
+      point.pressure = last.pressure;
+      point.major = last.major;
+      point.minor = last.minor;
+    } else if (stroke.tufts) {
+      // A shorter footprint lets the rake teeth follow a turn without filling its channels.
+      point.minor = Math.max(0.75, point.minor * (rake ? 0.17 : 0.32));
+    }
     if (!last) {
       // Orient the first bristle impression from the first motion sample.
       if (!stroke.tufts) dab(point, stroke.marks, point.minor * 0.55);
@@ -234,7 +246,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         const t = i / steps;
         dab({x: last.x + dx*t, y: last.y + dy*t, major: last.major + (point.major-last.major)*t,
           minor: last.minor + (point.minor-last.minor)*t, angle: last.angle + turn*t,
-          pressure: stroke.action ? last.pressure + (point.pressure-last.pressure)*t : undefined}, stroke.marks, distance / steps);
+          pressure: (rake || stroke.action) ? last.pressure + (point.pressure-last.pressure)*t : undefined}, stroke.marks, distance / steps);
       }
     }
     dirty.add(stroke);
@@ -259,8 +271,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     inputType = event.pointerType;
     active = event.pointerId;
-    const tufts = brushKind === 'flat' ? Math.max(1, Math.min(8, Math.round(brushSize / 5))) : 0;
-    stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness, tufts, marks: [], drawn: 0};
+    let tufts = 0;
+    if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
+    if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
+    stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: brushThickness(), tufts, marks: [], drawn: 0};
     if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
@@ -322,7 +336,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     reset = true;
     dirty.clear();
     repaintLayers.clear();
-    callbacks.document(layers, selectedLayer, lightDegrees, thickness, order);
+    callbacks.document(layers, selectedLayer, lightDegrees, brushThickness(), order);
   }
   // Allocate before committing to history. A failed allocation leaves Undo available.
   async function withRoom(count, commit) {
@@ -463,11 +477,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (project.mixer) setColor(project.mixer.brush);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
+      rakeThickness = project.rakeThickness ?? defaultRakeThickness;
       renderer.trimLayers(order.length);
       dirty.clear(); repaintLayers.clear(); reset = true;
       callbacks.size?.(docSize);
       callbacks.sheet(sheet);
-      callbacks.document(layers,selectedLayer,lightDegrees,thickness,order);
+      callbacks.document(layers,selectedLayer,lightDegrees,brushThickness(),order);
       if (project.view) view.restore(project.view);
       else view.fit();
       historyState();
@@ -480,7 +495,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas(size) {
       return replacePainting({size,layers:[blankLayer()],order:[0],selectedLayer:0,history:[],future:[],
-        sheet,lightDegrees,thickness,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+        sheet,lightDegrees,thickness,rakeThickness,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
     },
     mixerSettings() { return palettePrefs ??= {mode:'dab',paint:brushHex}; },
     openMixer(canvas) {
@@ -500,7 +515,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({size:docSize,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,view:view.snapshot(),history,future});
+        return packPainting({size:docSize,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
+          rakeThickness:rakeThickness === defaultRakeThickness ? undefined : rakeThickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
       const exportSize = docSize;
@@ -522,7 +538,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
     setSize(value) { brushSize = value; },
-    setBrush(kind) { if (active !== null) finish(); brushKind = kind; },
+    setBrush(kind) {
+      finish();
+      brushKind = kind;
+      callbacks.thickness?.(brushThickness());
+    },
     setAction(action) {
       if (!['paint', 'erase', 'smudge'].includes(action)) return;
       finish();
@@ -530,7 +550,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     setCharcoalGrip(grip) { charcoalGrip = grip; },
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
-    setThickness(value) { thickness = value; },
+    setThickness(value) {
+      if (brushKind === 'rake') rakeThickness = value;
+      else thickness = value;
+    },
     setLightAngle(value) { lightDegrees = value; requestFrame(); },
     setColor,
     setLayers(next, selected) {

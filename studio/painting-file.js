@@ -9,11 +9,12 @@ const actionSignature = 'RIDGEPT4';
 const wetSignature = 'RIDGEPT5';
 // Stage 17 supplied four implicit daubs. New palettes store every daub explicitly.
 const paletteSignature = 'RIDGEPT6';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature];
+const rakeSignature = 'RIDGEPT7';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
-const tools = ['round','flat','airbrush','knife','pencil','charcoal'];
+const tools = ['round','flat','rake','airbrush','knife','pencil','charcoal'];
 const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max;
 const integer = (value,min,max) => Number.isInteger(value) && within(value,min,max);
 function expect(condition) { if (!condition) throw new Error('This RidgePaint file is damaged or incompatible.'); }
@@ -61,11 +62,12 @@ export function packPainting(project) {
   const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
   const usesActions = edits.some(e => e.action);
   const hasPalette = settings.mixer !== undefined || settings.palette !== undefined;
+  const usesRake = edits.some(e => e.tool === 'rake');
   const usesWet = edits.some(e => e.wet);
-  if ((hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  if ((usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  const signature = hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -120,8 +122,9 @@ export async function unpackPainting(blob, maxDimension) {
     typeof l.visible === 'boolean' && within(l.opacity,0,100) && modeIndex.has(l.mode)));
   expect(integer(p.selectedLayer,0,p.layers.length-1) && validSheet(p.sheet) &&
     within(p.lightDegrees,0,360) && within(p.thickness,0,100));
+  expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsWet = header === wetSignature || header === paletteSignature;
+  const supportsWet = header === wetSignature || header === paletteSignature || header === rakeSignature;
   expect(p.mixer === undefined || (supportsWet && p.mixer &&
     mixerModes.includes(p.mixer.mode) && hexColor(p.mixer.paint) && hexColor(p.mixer.brush)));
   expect(p.palette === undefined || (supportsWet && validPalette(p.palette)));
@@ -169,6 +172,7 @@ export async function unpackPainting(blob, maxDimension) {
       }
       expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
       expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
+      if (e.tool === 'rake') expect(header === rakeSignature && integer(e.tufts,2,8));
       expect(within(e.thickness,0,100) && integer(e.tufts,0,8) &&
         (e.tool === 'pencil' ? integer(e.grade,1,4) : e.grade === undefined));
       expect(e.action === undefined || ((header === actionSignature || supportsWet) && e.tool !== 'knife' && (e.action === 'erase' || e.action === 'smudge')));
@@ -192,6 +196,6 @@ export async function unpackPainting(blob, maxDimension) {
     }
     expect(offset === blob.size);
     return {size:p.size,layers:p.layers,palette:p.palette,mixer:p.mixer,order:p.order,selectedLayer:p.selectedLayer,sheet:p.sheet,lightDegrees:p.lightDegrees,
-      thickness:p.thickness,view:readView(p.view),history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
+      thickness:p.thickness,rakeThickness:p.rakeThickness,view:readView(p.view),history:edits.slice(0,p.cursor),future:edits.slice(p.cursor).reverse()};
   } catch (error) { closeImages(edits); throw error; }
 }

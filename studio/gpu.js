@@ -1,8 +1,8 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=16';
+import {brushTip} from './brush-tip.js?v=19';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=17';
+import {createKnife} from './knife.js?v=19';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -173,7 +173,7 @@ export async function createRenderer(canvas, onLoss) {
       return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(48), settings = uniform(16), light = uniform(8);
+    const page = uniform(8), ink = uniform(64), settings = uniform(16), light = uniform(8);
     const ground = uniform(16);
     const [paper, images] = await Promise.all([createPaperGrain(device, fullScreen), createImageRenderer(device, size)]);
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
@@ -315,14 +315,15 @@ export async function createRenderer(canvas, onLoss) {
         }
         if (stroke.tool === 'knife') { dragPaint(stroke, start, transform); return; }
         if (stroke.action === 'erase' && stroke.alphaLocked) return;
-        const paint = new Float32Array(12);
+        const paint = new Float32Array(16);
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
-        paint[4] = stroke.tufts;
+        paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
         paint[5] = Number(stroke.tool === 'airbrush');
         paint[6] = stroke.grade ?? 0;
         paint[7] = Number(stroke.tool === 'charcoal');
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
+        paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
         device.queue.writeBuffer(ink, 0, paint);
         if (stroke.action === 'smudge') { dragPaint(stroke, start, transform); return; }
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
