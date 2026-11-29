@@ -4,18 +4,20 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=24';
+import {createRenderer} from './gpu.js?v=25';
 import {pixelGrid} from './pixel.js?v=24';
-import {selectBackground} from './background-gpu.js?v=23';
+import {selectBackground} from './background-gpu.js?v=25';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=24';
-import {printResolution} from './image-files.js?v=22.1';
+import {packPainting, closeImages} from './painting-file.js?v=25';
+import {readDeviceImage} from './clipboard.js?v=25';
+import {openImage, printResolution} from './image-files.js?v=25';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const defaultRakeThickness = 80;
+const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
 
 function readPoint(event, map, size) {
   const pen = event.pointerType === 'pen';
@@ -41,6 +43,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let paint=freshPaint(), reserve=0, capacity=0;
   let gravity=[0,0], flowTimer=null;
   let fileOpen = false, placement = null;
+  let clipboard = null, documentKey = {};
   const repaintLayers = new Set();
   let active = null, last = null, stroke = null, knifeAnchor = null;
   let penSample = null;
@@ -67,11 +70,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function historyState() {
     indexedArt = null;
-    wetSurface=history.some(e=>e.load!==undefined && e.thickness>0);
+    wetSurface=history.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
     piledLayers.clear();
-    if (history.some(e => e.piledRake)) {
+    if (history.some(e => e.piledRake || e.clip?.piled)) {
       for (const id of order) {
-        if (layerArt(id).some(e => e.piledRake)) piledLayers.add(id);
+        if (layerArt(id).some(e => e.piledRake || e.clip?.piled)) piledLayers.add(id);
       }
     }
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -119,8 +122,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
   }
   function gridForLayer() {
-    const placed = layerArt(selectedLayer).findLast(edit => edit.tool === 'contents');
-    if (placed) return pixelGrid(placed.rect,placed.pose,brushSize);
+    const placed = layerArt(selectedLayer).findLast(editsPixels);
+    if (placed?.tool === 'cut') return pixelGrid(null,null,brushSize);
+    if (placed) return pixelGrid(placed.rect ?? placed.clip,placed.pose,brushSize);
     const image = imageOnLayer(selectedLayer);
     const pose = image && (layerArt(selectedLayer).findLast(e => e.tool === 'transform')?.pose
       ?? initialPlacement(image.bitmap,docSize));
@@ -136,7 +140,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         authored = edit.pose;
         continue;
       }
-      if (edit.tool === 'contents') authored = undefined;
+      if (editsPixels(edit)) authored = undefined;
       let transform;
       if (edit.tool === 'image') {
         authored = initialPlacement(edit.image.bitmap, docSize);
@@ -175,8 +179,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     dirty.clear();
     repaintLayers.clear();
     placement?.drawPreview?.();
-    const piledRake = order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
-    renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface, piledRake);
+    const piledRake = Boolean(placement?.pasting && placement.bitmap.piled) || order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
+    renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface || Boolean(placement?.pasting && placement.bitmap.wet), piledRake);
     if (lightingChanged) {
       const submitted = renderer.whenIdle();
       lightInFlight = submitted;
@@ -222,6 +226,22 @@ export function startStudio(canvas, initialLayers, callbacks) {
     for(const e of art) {
       if(e.tool==='image') { authored=initialPlacement(e.image.bitmap,docSize); continue; }
       if(e.tool==='transform') { authored=e.pose; continue; }
+      if (e.tool === 'cut') {
+        total.splice(0,4,Infinity,Infinity,-Infinity,-Infinity); authored=undefined; continue;
+      }
+      if (e.tool === 'paste') {
+        authored=undefined;
+        if (e.clip.depth) {
+          const box=[0,0,e.clip.width,e.clip.height];
+          const r={x:0,y:0,width:e.clip.width,height:e.clip.height};
+          const b=boundsAfterPlacement(box,r,e.pose,docSize);
+          if (b[0]<b[2] && b[1]<b[3]) {
+            total[0]=Math.min(total[0],b[0]); total[1]=Math.min(total[1],b[1]);
+            total[2]=Math.max(total[2],b[2]); total[3]=Math.max(total[3],b[3]);
+          }
+        }
+        continue;
+      }
       if (e.tool === 'contents') {
         total.splice(0,4,...boundsAfterPlacement(total,e.rect,e.pose,docSize));
         authored=undefined;
@@ -580,7 +600,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       to.push(edit);
       if (layout) showOrder(target, direction === 'before' ? layout.previous : layout.next);
       else if (edit.tool === 'sheet') showSheet(edit[direction]);
-      else if (edit.tool === 'transform' || edit.tool === 'contents') repaintLayers.add(edit.layer);
+      else if (edit.tool === 'transform' || editsPixels(edit)) repaintLayers.add(edit.layer);
       else reset = true;
       historyState();
       requestFrame();
@@ -646,7 +666,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function startTransform() {
     stopFlow();
     const layer = selectedLayer, image = imageOnLayer(layer);
-    if (!image || layerArt(layer).some(edit => edit.tool === 'contents') || !layers[layer].visible || !renderer || placement || allocating) return null;
+    if (!image || layerArt(layer).some(editsPixels) || !layers[layer].visible || !renderer || placement || allocating) return null;
     view.interrupt();
     const initial = layerArt(layer).findLast(edit => edit.tool === 'transform')?.pose
       ?? initialPlacement(image.bitmap, docSize);
@@ -673,71 +693,146 @@ export function startStudio(canvas, initialLayers, callbacks) {
     placement = session;
     return session;
   }
-  async function startContents() {
+  async function startPlacement(source) {
     const current = renderer, layer = selectedLayer, slot = order.indexOf(layer);
-    if (!current || allocating || placement || !layers[layer].visible || !layers[layer].opacity) return null;
+    const pasting = Boolean(source);
+    if (!current || allocating || placement || fileOpen || !layers[layer].visible || !layers[layer].opacity) return null;
+    if (pasting && layers[layer].alphaLocked) {
+      reportLayerError(new Error('Turn off Alpha Lock to paste on this layer.'));
+      return null;
+    }
     view.interrupt();
     stopFlow();
     allocating = true;
     callbacks.layerBusy?.(true);
     callbacks.layerError?.('');
-    let patch;
+    let base, stamp;
     function checkConnection() {
-      if (disposed || renderer !== current) throw new Error('The canvas reconnected. Try selecting again.');
+      if (disposed || renderer !== current) throw new Error('The canvas reconnected. Try again.');
     }
+    function release() { base?.dispose(); stamp?.dispose(); }
     try {
+      let clip, anchor;
+      if (source === 'local' && clipboard) {
+        clip=clipboard.clip;
+        if (clipboard.documentKey === documentKey) anchor=clipboard.rect;
+      } else if (pasting) {
+        // Read immediately while the Paste button's user activation is available.
+        const blob=source.nativeImage ?? (source instanceof Blob ? source : await readDeviceImage());
+        checkConnection();
+        const {bitmap}=await openImage(blob,docSize);
+        try { checkConnection(); clip=await current.bitmapClip(bitmap,events.signal); }
+        finally { bitmap.close(); }
+        // A native paste event supplies a flat image. Restore our richer copy only
+        // when the actual pixels still match, even after switching applications.
+        const local=clipboard?.clip;
+        if (source.nativeImage && local && clip.width===local.width && clip.height===local.height &&
+            clip.color.every((byte,i)=>byte===local.color[i])) {
+          clip=local;
+          if (clipboard.documentKey===documentKey) anchor=clipboard.rect;
+        }
+      }
       if (lightInFlight) await lightInFlight;
       checkConnection();
       clearTimeout(settleTimer);
       settleTimer = null;
       cancelAnimationFrame(frame);
       render();
-      const rect = await current.contentBounds(slot);
+      const rect=await current.contentBounds(slot);
       checkConnection();
-      if (!rect) throw new Error('This layer has no visible pixels to select.');
-      patch = await current.captureContents(slot,rect);
-      checkConnection();
-      const initial = {x:rect.x+rect.width/2, y:rect.y+rect.height/2, scale:1, scaleY:1, angle:0};
-      let shown = initial, waiting = false;
-      const session = {contents:true, layer, bitmap:rect, pose:initial, mapping:view.mapping,
+      if (!rect && !pasting) throw new Error('This layer has no visible pixels to select.');
+      const basePose=rect && {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scale:1,scaleY:1,angle:0};
+      if (rect) { base=await current.captureContents(slot,rect); checkConnection(); }
+      if (pasting) { stamp=await current.preparePaste(slot,clip); checkConnection(); }
+      const size=clip ?? rect;
+      const scale=pasting ? Math.max(1/64,Math.min(1,docSize.width/size.width,docSize.height/size.height)) : 1;
+      const initial=pasting ? {
+        x:anchor ? anchor.x+size.width/2 : Math.floor((docSize.width-size.width*scale)/2)+size.width*scale/2,
+        y:anchor ? anchor.y+size.height/2 : Math.floor((docSize.height-size.height*scale)/2)+size.height*scale/2,
+        scale,scaleY:scale,angle:0
+      } : basePose;
+      let shown=pasting ? null : initial, waiting=false;
+      function restoreBase() {
+        if (!base) { current.clear(slot); return; }
+        if (pasting && shown && base.restoreWithin) {
+          const sourceRect={x:0,y:0,width:size.width,height:size.height};
+          const touched=boundsAfterPlacement([0,0,size.width,size.height],sourceRect,shown,docSize);
+          if (base.restoreWithin(touched)) return;
+        }
+        base.draw(basePose);
+      }
+      function draw(pose) {
+        if (pasting) {
+          if (shown) restoreBase();
+          stamp.draw(pose);
+        } else base.draw(pose);
+        shown=pose;
+      }
+      const session={contents:true,pasting,layer,bitmap:size,pose:initial,mapping:view.mapping,release,
+        canCut:!layers[layer].alphaLocked,
         preview(pose) {
-          if (placement !== session) return;
-          session.pose = pose;
+          if (placement!==session || allocating) return;
+          session.pose=pose;
           if (!waiting) requestFrame();
         },
         drawPreview() {
-          if (waiting || shown === session.pose) return;
-          patch.draw(session.pose);
-          shown = session.pose;
-          waiting = true;
-          current.whenIdle().then(() => {
-            waiting = false;
-            if (placement === session && shown !== session.pose) requestFrame();
-          }, () => {});
+          if (waiting || shown===session.pose) return;
+          draw(session.pose);
+          waiting=true;
+          current.whenIdle().then(()=>{
+            waiting=false;
+            if (placement===session && shown!==session.pose) requestFrame();
+          },()=>{});
         },
-        release() { patch.dispose(); },
         end(apply) {
-          if (placement !== session) return;
-          placement = null;
-          const pose = apply ? session.pose : initial;
+          if (placement!==session || allocating) return;
+          placement=null;
           try {
-            if (shown !== pose) patch.draw(pose);
-            if (apply && !samePlacement(initial,pose)) {
+            if (apply && shown!==session.pose) draw(session.pose);
+            else if (!apply && (pasting ? shown : shown!==initial)) restoreBase();
+            if (apply && (pasting || !samePlacement(initial,session.pose))) {
               discardFuture();
-              history.push({tool:'contents',layer,rect,pose,marks:[],drawn:0});
+              const payload=pasting ? {tool:'paste',clip} : {tool:'contents',rect};
+              history.push({...payload,layer,pose:session.pose,marks:[],drawn:0});
               historyState();
             }
             requestFrame();
-          } finally { session.release(); }
+          } finally { release(); }
+        },
+        async copy(cut) {
+          if (placement!==session || allocating || pasting || (cut && !session.canCut)) throw new Error('This selection cannot be copied or cut right now.');
+          allocating=true;
+          try {
+            if (shown!==session.pose) draw(session.pose);
+            const area=samePlacement(shown,initial) ? rect : await current.contentBounds(slot);
+            checkConnection();
+            if (!area) throw new Error('Move the selection onto the canvas before copying.');
+            const copied=await current.readClip(slot,area,events.signal);
+            checkConnection();
+            copied.wet=Boolean(copied.depth && layerArt(layer).some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet));
+            copied.piled=Boolean(copied.depth && piledLayers.has(layer));
+            if (cut) {
+              current.clear(slot);
+              discardFuture();
+              history.push({tool:'cut',layer,marks:[],drawn:0});
+              historyState();
+            } else if (shown!==initial) restoreBase();
+            clipboard={clip:copied,rect:area,documentKey};
+            placement=null;
+            release();
+            requestFrame();
+            return copied;
+          } finally { allocating=false; }
         }};
-      placement = session;
+      placement=session;
+      if (pasting) requestFrame();
       return session;
     } catch (error) {
-      patch?.dispose();
+      release();
       if (!disposed) reportLayerError(error);
       return null;
     } finally {
-      allocating = false;
+      allocating=false;
       if (!disposed) callbacks.layerBusy?.(false);
     }
   }
@@ -792,6 +887,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       await provision(restoredOrder.length, nextSize);
       view.interrupt();
       releaseImages(history); releaseImages(future);
+      documentKey = {};
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       history = project.history; future = project.future; palette = project.palette ?? [];
       palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
@@ -816,7 +912,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
     } finally { allocating = false; }
   }
   connect();
-  return {undo, redo, view, startTransform, startContents, removeBackground,
+  return {undo, redo, view, startTransform, startContents:()=>startPlacement(null), removeBackground,
+    startPaste:(source='local')=>startPlacement(source),
+    hasClipboard:()=>Boolean(clipboard),
     pixelFootprint(x,y) {
       const map = view.mapping(), point = map.toPaper(x,y);
       if (point.x<0 || point.y<0 || point.x>=docSize.width || point.y>=docSize.height) return null;
@@ -840,7 +938,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
     hasImage(layer) { return Boolean(imageOnLayer(layer)); },
-    canTransformImage(layer) { return Boolean(imageOnLayer(layer)) && !layerArt(layer).some(e => e.tool === 'contents'); },
+    canTransformImage(layer) { return Boolean(imageOnLayer(layer)) && !layerArt(layer).some(editsPixels); },
     setFileOpen(value) {
       if (value) { view.interrupt();stopFlow(); }
       fileOpen = value;

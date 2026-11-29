@@ -48,7 +48,7 @@ function resolutionExif(dpi) {
   }
   return bytes;
 }
-function pngChunk(name, payload) {
+export function pngChunk(name, payload) {
   const bytes = new Uint8Array(12 + payload.length);
   const v = new DataView(bytes.buffer);
   v.setUint32(0, payload.length);

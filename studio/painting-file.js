@@ -3,7 +3,7 @@ import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?
 import {modeIndex} from './blend-modes.js?v=15';
 import {minScale, maxScale} from './layer-placement.js?v=24';
 import {letter, papers, validSize} from './sheet.js?v=18';
-import {openImage} from './image-files.js?v=22.1';
+import {openImage} from './image-files.js?v=25';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
 const actionSignature = 'RIDGEPT4';
@@ -12,8 +12,8 @@ const wetSignature = 'RIDGEPT5';
 const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
 const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9', bodySignature='RIDGEPTA';
-const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature];
+const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -43,8 +43,21 @@ export function packPainting(project) {
   const {history, future, size = letter, ...settings} = project;
   expect(validSize(size));
   const {width,height,dpi} = size;
-  const pieces = [];
+  const pieces = [], clipIds = new Map();
   const edits = [...history, ...future.toReversed()].map(edit => {
+    if (edit.tool === 'cut') return {tool:'cut',layer:edit.layer};
+    if (edit.tool === 'paste') {
+      const {clip,layer,pose}=edit;
+      const entry={tool:'paste',layer,pose,asset:clipIds.get(clip)};
+      if (entry.asset===undefined) {
+        entry.asset=clipIds.size;
+        clipIds.set(clip,entry.asset);
+        entry.bitmap={width:clip.width,height:clip.height,relief:Boolean(clip.depth),wet:Boolean(clip.wet),piled:Boolean(clip.piled)};
+        pieces.push(clip.color);
+        if (clip.depth) pieces.push(clip.depth);
+      }
+      return entry;
+    }
     if (edit.tool === 'contents') return {tool:'contents', layer:edit.layer, rect:edit.rect, pose:edit.pose};
     if (edit.tool === 'background') {
       pieces.push(edit.mask);
@@ -76,10 +89,11 @@ export function packPainting(project) {
   const usesWet = edits.some(e => e.wet);
   const usesPixels = edits.some(e => e.tool === 'pixel' || e.tool === 'background');
   const usesSelection = edits.some(e => e.tool === 'contents');
-  if ((usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  const usesClipboard = edits.some(e=>e.tool==='paste' || e.tool==='cut');
+  if ((usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  const signature = usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -137,7 +151,8 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsPixels = header === pixelSignature || header === selectionSignature;
+  const supportsSelections = header===selectionSignature || header===clipboardSignature;
+  const supportsPixels = header===pixelSignature || supportsSelections;
   const supportsBody = header === bodySignature || supportsPixels;
   const supportsPiled = header === piledSignature || supportsBody;
   const supportsImpasto = header === impastoSignature || supportsPiled;
@@ -157,6 +172,11 @@ export async function unpackPainting(blob, maxDimension) {
     else delete layer.name;
   }
   const edits = [];
+  function checkPose(t) {
+    expect(t && within(t.x,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) &&
+          within(t.y,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) && within(t.scale,minScale,maxScale) && within(t.scaleY,minScale,maxScale) && within(t.angle,-Math.PI,Math.PI));
+  }
+  const clips = [];
   const imageLayers = new Set(), selectedContents = new Set();
   try {
     for (const e of p.edits) {
@@ -179,12 +199,39 @@ export async function unpackPainting(blob, maxDimension) {
           e.marks.every(v=>within(v,-1.001,1.001)) && (e.alphaLocked===undefined || typeof e.alphaLocked==='boolean'));
         edits.push({tool:'flow',layer:e.layer,box:e.box,marks:e.marks,drawn:0,alphaLocked:e.alphaLocked});continue;
       }
+      if (e.tool === 'cut' || e.tool === 'paste') {
+        expect(header===clipboardSignature);
+        selectedContents.add(e.layer);
+        const edit={tool:e.tool,layer:e.layer,marks:[],drawn:0};
+        if (e.tool==='paste') {
+          checkPose(e.pose);
+          if (e.bitmap) {
+            const {width,height,relief,wet,piled}=e.bitmap;
+            expect(e.asset===clips.length && Number.isSafeInteger(width) && width>0 && Number.isSafeInteger(height) && height>0);
+            expect([relief,wet,piled].every(v=>typeof v==='boolean') && (relief || (!wet && !piled)));
+            const count=width*height;
+            expect(Number.isSafeInteger(count) && count <= (blob.size-offset)/(relief?6:4));
+            if (maxDimension && Math.max(width,height)>maxDimension) throw new Error('A pasted image exceeds this device’s graphics limit.');
+            const color=new Uint8Array(await blob.slice(offset,offset+count*4).arrayBuffer());
+            offset+=count*4;
+            let depth=null;
+            if (relief) {
+              depth=new Uint8Array(await blob.slice(offset,offset+count*2).arrayBuffer());
+              offset+=count*2;
+            }
+            clips.push({width,height,color,depth,wet,piled});
+          }
+          expect(integer(e.asset,0,clips.length-1));
+          edit.clip=clips[e.asset];
+          edit.pose=e.pose;
+        }
+        edits.push(edit); continue;
+      }
       if (e.tool === 'contents') {
         const r=e.rect, t=e.pose;
-        expect(header===selectionSignature && r && integer(r.x,0,p.size.width-1) && integer(r.y,0,p.size.height-1) &&
+        expect(supportsSelections && r && integer(r.x,0,p.size.width-1) && integer(r.y,0,p.size.height-1) &&
           integer(r.width,1,p.size.width-r.x) && integer(r.height,1,p.size.height-r.y));
-        expect(t && within(t.x,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) &&
-          within(t.y,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) && within(t.scale,minScale,maxScale) && within(t.scaleY,minScale,maxScale) && within(t.angle,-Math.PI,Math.PI));
+        checkPose(t);
         selectedContents.add(e.layer);
         edits.push({tool:'contents',layer:e.layer,rect:r,pose:t,marks:[],drawn:0}); continue;
       }

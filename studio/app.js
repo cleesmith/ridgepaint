@@ -1,18 +1,19 @@
+import {writeDeviceImage} from './clipboard.js?v=25';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
 import {freshPaint} from './pigments.js?v=20';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=24';
+import {LayerPanel} from './layer-panel.js?v=25';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
-import {TransformControls} from './transform-controls.js?v=24';
+import {TransformControls} from './transform-controls.js?v=25';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=24';
-import {FilePanel} from './file-panel.js?v=24';
+import {startStudio} from './brush.js?v=25';
+import {FilePanel} from './file-panel.js?v=25';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 24';
+const release = 'Stage 25';
 const sizeKey = tool => ['pencil', 'charcoal', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -26,6 +27,8 @@ function App() {
   openPanel.current = open;
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
+  const [clipBusy,setClipBusy]=useState(false), [clipMessage,setClipMessage]=useState('');
+  const copying=useRef(false), copyNumber=useRef(0);
   const [removing,setRemoving] = useState(false);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [paint,setPaint]=useState(freshPaint), [tiltNotice,setTiltNotice]=useState('');
@@ -186,12 +189,64 @@ function App() {
         setLightAngle(value);
         engine.current?.setLightAngle(value);
       }}), h('output', null, lightAngle + '°')));
+  async function paste(source) {
+    if (copying.current || transform || removing || layerBusy) return;
+    setClipMessage('');
+    ++copyNumber.current;
+    const session=await engine.current.startPaste(source);
+    if (session) { setTransform(session); setOpen(null); }
+  }
+  async function copySelection(cut) {
+    if (copying.current || !transform?.copy || transform.pasting || (cut && !transform.canCut)) return;
+    copying.current=true;
+    const number=++copyNumber.current;
+    setClipBusy(true);
+    setClipMessage('');
+    const result=transform.copy(cut);
+    const device=writeDeviceImage(result);
+    try {
+      await result;
+      setTransform(null);
+      requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
+      const verb=cut?'Cut':'Copied';
+      setClipMessage(verb+' to RidgePaint.');
+      device.then(shared=>{
+        if (number===copyNumber.current) setClipMessage(shared ? verb+'.' : verb+' in RidgePaint only.');
+      });
+    } catch(error) { setClipMessage(error.message || 'Could not copy this selection.'); }
+    finally { copying.current=false; setClipBusy(false); }
+  }
+  useEffect(()=>{
+    function editable(e) { return e.target?.closest?.('input, textarea, [contenteditable="true"], dialog'); }
+    function keys(e) {
+      if (editable(e) || !transform?.copy || transform.pasting || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const key=e.key.toLowerCase();
+      if (key!=='c' && key!=='x') return;
+      e.preventDefault();
+      if (!e.repeat) copySelection(key==='x');
+    }
+    function nativePaste(e) {
+      if (editable(e) || removing || transform || layerBusy || (open && open!=='layers')) return;
+      const isImage=item=>item.type==='image/png' || item.type==='image/jpeg';
+      const file=[...(e.clipboardData?.files ?? [])].find(isImage) ??
+        [...(e.clipboardData?.items ?? [])].find(item=>item.kind==='file' && isImage(item))?.getAsFile();
+      if (file) { e.preventDefault(); paste({nativeImage:file}); }
+      else if (!e.clipboardData?.types?.length && engine.current?.hasClipboard()) {
+        e.preventDefault(); paste('local');
+      }
+    }
+    document.addEventListener('keydown',keys);
+    document.addEventListener('paste',nativePaste);
+    return ()=>{document.removeEventListener('keydown',keys);document.removeEventListener('paste',nativePaste);};
+  },[transform,removing,layerBusy,open]);
   const panel = open === 'layers' && h(LayerPanel,{
     layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
     updateLayers,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
+    onPaste:paste,
     onSelectContents:async()=>{
+      ++copyNumber.current; setClipMessage('');
       const session = await engine.current.startContents();
       if (session) { setTransform(session); setOpen(null); }
     },
@@ -212,8 +267,9 @@ function App() {
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     removing ? h(BackgroundControls,{studio:engine.current,name:layerName(layers[selected],selected),close:()=>{
       setRemoving(false);requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : transform ? h(TransformControls,{session:transform,release,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
-      transform.end(apply); setTransform(null);
+    }}) : transform ? h(TransformControls,{session:transform,release,copySelection,clipBusy,clipMessage,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
+      if (copying.current) return;
+      transform.end(apply); setTransform(null);setClipMessage('');
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
@@ -276,6 +332,7 @@ function App() {
         onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
+        clipMessage && !layerError && h('span',{role:'status'},clipMessage),
         layerError && h('span',{role:'alert'}, layerError),
         h('span', {ref: input, className: 'input-status'}),h('span',null,release))));
 }

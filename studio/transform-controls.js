@@ -3,7 +3,7 @@ import {resizeFromCorner} from './layer-placement.js?v=24';
 
 const corners = [[-1,-1],[1,-1],[-1,1],[1,1]];
 
-export function TransformControls({session, name, release, finish}) {
+export function TransformControls({session, name, release, finish, copySelection, clipBusy, clipMessage}) {
   const overlay = useRef(null), outline = useRef(null), drag = useRef(null), done = useRef(null);
 
   const handles = session.contents ? [...corners,[-1,0],[1,0],[0,-1],[0,1]] : corners;
@@ -37,7 +37,7 @@ export function TransformControls({session, name, release, finish}) {
   }, [session]);
 
   function down(e) {
-    if (e.button !== 0 || drag.current) return;
+    if (clipBusy || e.button !== 0 || drag.current) return;
     e.preventDefault();
     const corner = e.target.closest('[data-corner]')?.dataset.corner;
     drag.current = {id:e.pointerId, start:session.mapping().toPaper(e.clientX,e.clientY), pose:session.pose,
@@ -60,7 +60,7 @@ export function TransformControls({session, name, release, finish}) {
     else cancelDrag();
   }
   function turn(direction) {
-    if (drag.current) return;
+    if (clipBusy || drag.current) return;
     const t = session.pose, angle = t.angle + direction * Math.PI/12;
     preview({...t,angle:Math.atan2(Math.sin(angle),Math.cos(angle))});
   }
@@ -75,13 +75,17 @@ export function TransformControls({session, name, release, finish}) {
           style:{left:((sx+1)*50)+'%',top:((sy+1)*50)+'%',cursor:sx===0?'ns-resize':sy===0?'ew-resize':sx===sy?'nwse-resize':'nesw-resize'}})))),
     h('div',{key:'controls',className:'controls transform-controls',role:'group',
       'aria-label':session.contents?'Transform selection':'Transform layer',onKeyDown:keydown},
-      h('strong',{title:name},(session.contents?'Selection · ':'Transform ') + name),
+      h('strong',{title:name},(session.pasting?'Paste · ':session.contents?'Selection · ':'Transform ') + name),
       h('span',{className:'transform-hint'},session.contents?'Drag to move · Corners resize · Sides stretch':'Drag to move · Pull a corner to resize'),
-      h('button',{type:'button','aria-label':'Rotate layer left 15 degrees',onClick:()=>turn(-1)},'Left 15°'),
-      h('button',{type:'button','aria-label':'Rotate layer right 15 degrees',onClick:()=>turn(1)},'Right 15°'),
+      session.copy && !session.pasting && h('button',{type:'button',disabled:clipBusy,onClick:()=>copySelection(false)},'Copy'),
+      session.copy && !session.pasting && h('button',{type:'button',disabled:clipBusy || !session.canCut,onClick:()=>copySelection(true)},'Cut'),
+      clipBusy && h('span',{role:'status'},'Copying…'),
+      clipMessage && h('span',{role:'status'},clipMessage),
+      h('button',{type:'button',disabled:clipBusy,'aria-label':'Rotate layer left 15 degrees',onClick:()=>turn(-1)},'Left 15°'),
+      h('button',{type:'button',disabled:clipBusy,'aria-label':'Rotate layer right 15 degrees',onClick:()=>turn(1)},'Right 15°'),
       h('div',{className:'transform-actions'},
-        h('button',{type:'button',onClick:()=>finish(false)},'Cancel'),
-        h('button',{type:'button',className:'apply-placement',ref:done,onClick:()=>finish(true)},'Done')),
+        h('button',{type:'button',disabled:clipBusy,onClick:()=>finish(false)},'Cancel'),
+        h('button',{type:'button',disabled:clipBusy,className:'apply-placement',ref:done,onClick:()=>finish(true)},'Done')),
       h('small',{className:'transform-release'},release))
   ];
 }

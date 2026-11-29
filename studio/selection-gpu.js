@@ -1,3 +1,5 @@
+import {readPixels} from './background-gpu.js?v=25';
+
 // Each group examines a 64-by-32 strip. Only four integers leave the GPU.
 const boundsCode = `
 @group(0) @binding(0) var pigment: texture_2d<f32>;
@@ -52,7 +54,7 @@ struct Paint { @location(0) pigment:vec4f, @location(1) height:f32 };
 }`;
 
 export function createSelectionRenderer(device, size, colors, relief) {
-  let boundsPipeline, placePipeline, sampler, params;
+  let boundsPipeline, placePipeline, pastePipeline, module, sampler, params;
   async function bounds(slot) {
     boundsPipeline ??= device.createComputePipeline({layout:'auto',
       compute:{module:device.createShaderModule({code:boundsCode}),entryPoint:'findBounds'}});
@@ -72,14 +74,33 @@ export function createSelectionRenderer(device, size, colors, relief) {
       return right>x && bottom>y ? {x,y,width:right-x,height:bottom-y} : null;
     } finally {readback.destroy();result.destroy();}
   }
-  function capture(slot, rect) {
-    if (!placePipeline) {
-      const module=device.createShaderModule({code:placementCode});
-      placePipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'place'},
-        fragment:{module,entryPoint:'transfer',targets:[{format:'rgba8unorm'},{format:'r16float'}]}});
-      params=device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-      sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
+  function pipelineFor(paste) {
+    module ??= device.createShaderModule({code:placementCode});
+    params ??= device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    sampler ??= device.createSampler({minFilter:'linear',magFilter:'linear'});
+    const targets=[{format:'rgba8unorm'},{format:'r16float'}];
+    if (paste) {
+      const over={srcFactor:'one',dstFactor:'one-minus-src-alpha'};
+      const add={srcFactor:'one',dstFactor:'one'};
+      targets[0].blend={color:over,alpha:over};
+      targets[1].blend={color:add,alpha:add};
     }
+    return device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'place'},
+      fragment:{module,entryPoint:'transfer',targets}});
+  }
+  function place(pipeline,textures,rect) {
+    const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
+      {binding:0,resource:{buffer:params}}, {binding:1,resource:textures[0].createView()},
+      {binding:2,resource:textures[1].createView()}, {binding:3,resource:sampler}]});
+    return (pass,pose)=>{
+      const {x,y,angle,scale,scaleY}=pose;
+      const c=Math.cos(angle),s=Math.sin(angle),rx=rect.width*scale/2,ry=rect.height*scaleY/2;
+      device.queue.writeBuffer(params,0,new Float32Array([x,y,c*rx,s*rx,-s*ry,c*ry,...size]));
+      pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.draw(6);
+    };
+  }
+  function capture(slot, rect) {
+    placePipeline ??= pipelineFor(false);
     const textures=[];
     const sources=[colors[slot],relief[slot]];
     const clearAttachments=sources.map(t=>({view:t.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}));
@@ -93,10 +114,22 @@ export function createSelectionRenderer(device, size, colors, relief) {
         textures.push(t);encoder.copyTextureToTexture({texture:source,origin},{texture:t},extent);
       }
       device.queue.submit([encoder.finish()]);
-      const group=device.createBindGroup({layout:placePipeline.getBindGroupLayout(0),entries:[
-        {binding:0,resource:{buffer:params}}, {binding:1,resource:textures[0].createView()},
-        {binding:2,resource:textures[1].createView()}, {binding:3,resource:sampler}]});
-      return {dispose, draw(pose) {
+      const drawQuad=place(placePipeline,textures,rect);
+      // A floating paste usually covers only a small part of a photo. Restore
+      // that part by direct copy before drawing the next pointer position.
+      function restoreWithin(box) {
+        const [left,top,right,bottom]=box;
+        if (right<=left || bottom<=top) return true;
+        if (left<rect.x || top<rect.y || right>rect.x+rect.width || bottom>rect.y+rect.height) return false;
+        const encoder=device.createCommandEncoder();
+        for (const [i,t] of textures.entries()) {
+          encoder.copyTextureToTexture({texture:t,origin:[left-rect.x,top-rect.y]},
+            {texture:sources[i],origin:[left,top]},[right-left,bottom-top]);
+        }
+        device.queue.submit([encoder.finish()]);
+        return true;
+      }
+      return {dispose, restoreWithin, draw(pose) {
         const {x,y,scale,scaleY,angle}=pose;
         const left=x-rect.width/2, top=y-rect.height/2;
         const exact=angle===0 && scale===1 && scaleY===1 && Number.isInteger(left) && Number.isInteger(top);
@@ -111,13 +144,45 @@ export function createSelectionRenderer(device, size, colors, relief) {
               {texture:sources[i],origin:[dx,dy]},[width,height]));
           }
         } else {
-          const c=Math.cos(angle),s=Math.sin(angle),rx=rect.width*scale/2,ry=rect.height*scaleY/2;
-          device.queue.writeBuffer(params,0,new Float32Array([x,y,c*rx,s*rx,-s*ry,c*ry,...size]));
-          pass.setPipeline(placePipeline);pass.setBindGroup(0,group);pass.draw(6);pass.end();
+          drawQuad(pass,pose);pass.end();
         }
         device.queue.submit([encoder.finish()]);
       }};
     } catch(error) {dispose();throw error;}
   }
-  return {bounds,capture};
+  async function readClip(slot,rect,signal) {
+    const {width,height,x,y}=rect, origin=[x,y];
+    const color=await readPixels(device,colors[slot],width,height,signal,origin);
+    const depth=await readPixels(device,relief[slot],width,height,signal,origin,2);
+    return {width,height,color,depth:depth.some(byte=>byte!==0) ? depth : null};
+  }
+  async function bitmapClip(bitmap,signal) {
+    const {width,height}=bitmap;
+    const texture=device.createTexture({size:[width,height],format:'rgba8unorm',
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST|GPUTextureUsage.COPY_SRC});
+    try {
+      device.queue.copyExternalImageToTexture({source:bitmap},{texture,premultipliedAlpha:true},[width,height]);
+      const color=await readPixels(device,texture,width,height,signal);
+      return {width,height,color,depth:null};
+    } finally { texture.destroy(); }
+  }
+  function paste(slot,clip) {
+    pastePipeline ??= pipelineFor(true);
+    const extent=[clip.width,clip.height], textures=[];
+    const attachments=[colors[slot],relief[slot]].map(texture=>({view:texture.createView(),loadOp:'load',storeOp:'store'}));
+    function dispose() { for (const texture of textures) texture.destroy(); }
+    try {
+      for (const [format,data,bytes] of [['rgba8unorm',clip.color,4],['r16float',clip.depth,2]]) {
+        const texture=device.createTexture({size:data?extent:[1,1],format,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+        textures.push(texture);
+        if (data) device.queue.writeTexture({texture},data,{bytesPerRow:clip.width*bytes},extent);
+      }
+      const drawQuad=place(pastePipeline,textures,clip);
+      return {dispose,draw(pose) {
+        const encoder=device.createCommandEncoder(),pass=encoder.beginRenderPass({colorAttachments:attachments});
+        drawQuad(pass,pose);pass.end();device.queue.submit([encoder.finish()]);
+      }};
+    } catch(error) { dispose(); throw error; }
+  }
+  return {bounds,capture,paste,readClip,bitmapClip};
 }

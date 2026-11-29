@@ -46,17 +46,17 @@ export function createMaskRenderer(device) {
 }
 
 // Copy narrow bands so a large canvas needs only a small GPU staging buffer.
-export async function readPixels(device, texture, width, height, signal) {
-  const rowBytes=width*4, pitch=Math.ceil(rowBytes/256)*256;
+export async function readPixels(device, texture, width, height, signal, origin = [0,0], bytesPerPixel = 4) {
+  const rowBytes=width*bytesPerPixel, pitch=Math.ceil(rowBytes/256)*256;
   const band=Math.max(1,Math.min(height,Math.floor(4*1024*1024/pitch)));
   const pixels=new Uint8Array(rowBytes*height);
   const staging=device.createBuffer({size:pitch*band,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   try {
     for (let y=0;y<height;y+=band) {
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       const rows=Math.min(band,height-y);
       const encoder=device.createCommandEncoder();
-      encoder.copyTextureToBuffer({texture,origin:[0,y]},{buffer:staging,bytesPerRow:pitch},[width,rows]);
+      encoder.copyTextureToBuffer({texture,origin:[origin[0],origin[1]+y]},{buffer:staging,bytesPerRow:pitch},[width,rows]);
       device.queue.submit([encoder.finish()]);
       await staging.mapAsync(GPUMapMode.READ,0,pitch*rows);
       const bytes=new Uint8Array(staging.getMappedRange(0,pitch*rows));
