@@ -11,8 +11,8 @@ const wetSignature = 'RIDGEPT5';
 // Stage 17 supplied four implicit daubs. New palettes store every daub explicitly.
 const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
-const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature];
+const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9', bodySignature='RIDGEPTA';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -59,7 +59,7 @@ export function packPainting(project) {
     } else data = new Float32Array(edit.marks);
     pieces.push(data);
     return {tool:edit.tool,layer:edit.layer,color:Array.from(edit.color),thickness:edit.thickness,
-      tufts:edit.tufts,load:edit.load,piledRake:edit.piledRake,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
+      tufts:edit.tufts,load:edit.load,piledRake:edit.piledRake,bristleBody:edit.bristleBody,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
   });
   // Older builds must not replay an alpha-locked stroke as unrestricted paint.
   const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
@@ -71,7 +71,7 @@ export function packPainting(project) {
   if ((impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  const signature = edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -129,7 +129,8 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsImpasto = header === impastoSignature || header === piledSignature;
+  const supportsPiled = header === piledSignature || header === bodySignature;
+  const supportsImpasto = header === impastoSignature || supportsPiled;
   const supportsWet = header === wetSignature || header === paletteSignature || header === rakeSignature || supportsImpasto;
   expect(p.mixer === undefined || (supportsWet && p.mixer &&
     mixerModes.includes(p.mixer.mode) && hexColor(p.mixer.paint) && hexColor(p.mixer.brush)));
@@ -191,7 +192,8 @@ export async function unpackPainting(blob, maxDimension) {
       expect(e.action === undefined || ((header === actionSignature || supportsWet) && e.tool !== 'knife' && (e.action === 'erase' || e.action === 'smudge')));
       expect(e.wet === undefined || (supportsWet && e.tool === 'knife' && e.wet === true));
       expect(e.load===undefined || (supportsImpasto && ['flat','rake'].includes(e.tool) && !e.action && integer(e.load,0,100)));
-      expect(e.piledRake===undefined || (header===piledSignature && e.piledRake===true &&
+      expect(e.bristleBody===undefined || (header===bodySignature && e.bristleBody===true && e.load>0));
+      expect(e.piledRake===undefined || (supportsPiled && e.piledRake===true &&
         e.tool==='rake' && e.load!==undefined && !e.action && e.thickness>0));
       expect(e.pigment===undefined || (supportsImpasto && !e.action && validPigment(e.pigment)));
       const knife = e.tool === 'knife';
@@ -208,7 +210,7 @@ export async function unpackPainting(blob, maxDimension) {
           marks.push({x,y,dx,dy,radius});
         }
       }
-      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,load:e.load,piledRake:e.piledRake,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
+      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,load:e.load,piledRake:e.piledRake,bristleBody:e.bristleBody,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
         alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);

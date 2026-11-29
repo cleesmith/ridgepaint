@@ -17,6 +17,7 @@ struct BrushPaint {
   placement: vec4f,
   rakeTeeth: f32,
   piledRake: f32,
+  bristleBody: f32,
   optics: vec4f, // pigment coverage, metal, hue drift and lamp azimuth
 };
 struct PaintDab {

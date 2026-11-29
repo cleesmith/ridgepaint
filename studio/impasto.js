@@ -118,6 +118,19 @@ fn rakeFrontHeight(step: Step, relative: vec2f, direction: vec2f, end: vec2i) ->
     let ribbonAlpha = 1.0-exp(-3.2*amount*body/max(0.75,step.tip.y));
     covered = dab.color.a + (1.0-dab.color.a)*ink.optics.x*ribbonAlpha;
   }
+  if (ink.bristleBody > 0.5) {
+    // Paint spans neighboring bristles while the brush is loaded. As the
+    // supply runs down the original, more broken tip comes through.
+    let dabTravel = select(0.55 * step.tip.y, travel, travel > 0.0001);
+    let feed = step.deposit * length(ink.placement.xy) / max(0.0001, dabTravel);
+    let fullness = smoothstep(0.05, 0.72, feed);
+    let shoulder = (1.0 - smoothstep(0.75, 1.0, abs(local.x))) * (1.0 - 0.24 * min(1.0, local.x * local.x));
+    let ribbon = shoulder * (1.0 - smoothstep(0.20, 1.0, abs(local.y)));
+    let height = ink.thickness * amount * ribbon * (1.40 + 0.55 * bridge);
+    added = mix(added, height, 0.84 * fullness);
+    let coverage = ink.optics.x * (1.0 - exp(-4.5 * amount * ribbon / max(0.75, step.tip.y)));
+    covered = max(covered, coverage * fullness);
+  }
   let alpha=select(covered+moved.color.a*(1.0-covered),here.color.a,locked);
   let mask=select(1.0,here.color.a,locked);
   var brushColor=dab.color.rgb;

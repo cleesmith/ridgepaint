@@ -1,8 +1,8 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=21';
+import {brushTip} from './brush-tip.js?v=22';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=21';
+import {createKnife} from './knife.js?v=22';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -354,6 +354,7 @@ export async function createRenderer(canvas, onLoss) {
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
         paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
         paint[13] = Number(stroke.piledRake === true);
+        paint[14] = Number(stroke.bristleBody === true);
         const finish=stroke.pigment?.finish;
         paint[16]=finish==='Transparent' ? 0.09 : finish==='Translucent' ? 0.31 : 1;
         paint[17]=Number(finish==='Metallic');

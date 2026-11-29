@@ -1,13 +1,13 @@
 import {freshPaint} from './pigments.js?v=20';
-import {mapBounds} from './impasto.js?v=21';
+import {mapBounds} from './impasto.js?v=22';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement} from './layer-placement.js?v=18';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=21';
+import {createRenderer} from './gpu.js?v=22';
 
 import {createNavigation} from './navigation.js?v=12';
-import {packPainting, closeImages} from './painting-file.js?v=21';
+import {packPainting, closeImages} from './painting-file.js?v=22';
 import {printResolution} from './image-files.js?v=18';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -141,10 +141,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function stamp(point,distance) {
     if (stroke.load===undefined) { dab(point,stroke.marks,distance); return; }
-    const take=Math.min(reserve,distance);
-    const weight=(reserve-take/2)/capacity;
-    reserve-=take;
-    dab(point,stroke.marks,take*weight*stroke.load/100);
+    const take = Math.min(reserve, distance);
+    // Feed steadily until the last 40% of the stroke. Integrate the fading
+    // part over this distance so event spacing does not change the paint load.
+    const fadeLength = capacity * 0.4;
+    const start = Math.min(reserve, fadeLength);
+    const end = Math.min(reserve - take, fadeLength);
+    const fading = start - end;
+    const delivered = take - fading + fading * (start + end) / (2 * fadeLength);
+    reserve -= take;
+    dab(point, stroke.marks, delivered * stroke.load / 100);
   }
   function stopFlow() { clearTimeout(flowTimer); flowTimer=null; }
   function wetBounds() {
@@ -379,8 +385,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if(action==='paint' && tufts) {
       stroke.load=paint.load;
       if (brushKind === 'rake' && stroke.thickness > 0) stroke.piledRake = true;
-      capacity=brushSize*(8+24*paint.load/100);
-      reserve=capacity;
+      const load = stroke.load / 100;
+      if (load > 0) stroke.bristleBody = true;
+      capacity = brushSize * (8 + 24 * load + 128 * load * load);
+      reserve = capacity;
     }
     if(action==='paint' && !['knife','charcoal','pencil'].includes(brushKind) &&
         (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};

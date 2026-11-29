@@ -1,6 +1,6 @@
-import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=21';
+import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=22';
 import {wetShader} from './wet-paint.js?v=17';
-import {brushTip} from './brush-tip.js?v=21';
+import {brushTip} from './brush-tip.js?v=22';
 
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
