@@ -4,7 +4,7 @@ struct Vertex {
   @builtin(position) position: vec4f,
   @location(0) local: vec2f,
   @location(1) deposit: f32,
-  @location(2) pressure: f32,
+  @location(2) pressure: f32, // mist dabs carry a saved droplet seed here
   @location(3) paperPoint: vec2f,
 };
 struct BrushPaint {
@@ -63,6 +63,25 @@ fn pastelDab(vertex: Vertex) -> PaintDab {
   let alpha = 1.0 - exp(-vertex.deposit * flow * contact);
   return PaintDab(vec4f(ink.rgb, alpha), 0.0);
 }
+// Each spray dab has an independent field of tiny drops in canvas coordinates.
+fn mistDab(vertex: Vertex) -> PaintDab {
+  let radius2 = dot(vertex.local, vertex.local);
+  let envelope = 1.0 - smoothstep(0.02, 1.0, radius2);
+  let dose = vertex.deposit * envelope;
+  let seed = u32(round(vertex.pressure));
+  let jitter = vec2f(f32(seed & 255u), f32(seed >> 8u)) / 256.0;
+  let pos = vertex.paperPoint / 2.8 + jitter;
+  let cell = bitcast<vec2u>(vec2i(floor(pos)));
+  var bits = cell.x * 1664525u + cell.y * 1013904223u + seed * 747796405u;
+  bits = (bits ^ (bits >> 16u)) * 2246822519u;
+  bits ^= bits >> 13u;
+  let arrival = f32(bits & 65535u) / 65536.0;
+  let center = vec2f(0.28) + 0.44 * vec2f(f32((bits >> 16u) & 255u), f32(bits >> 24u)) / 255.0;
+  let drop = 1.0 - smoothstep(0.30, 0.67, length(fract(pos) - center));
+  let hit = select(0.0, drop, arrival < 1.0 - exp(-3.8 * dose));
+  let coverage = 1.0 - exp(-0.30 * dose) * (1.0 - 0.85 * hit);
+  return PaintDab(vec4f(ink.rgb, coverage), ink.thickness * dose * 0.24);
+}
 fn brushDab(vertex: Vertex) -> PaintDab {
   if (ink.pixel > 0.5) {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
@@ -102,6 +121,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let gray = mix(0.48, 0.11, softness);
     return PaintDab(vec4f(vec3f(gray), coverage), 0.0);
   }
+  if (ink.airbrush == 2.0) { return mistDab(vertex); }
   if (ink.airbrush > 0.5) {
     let radial = max(0.0, 1.0 - dot(vertex.local, vertex.local));
     let dose = vertex.deposit * radial * radial;

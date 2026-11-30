@@ -1,11 +1,11 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=30';
+import {brushTip} from './brush-tip.js?v=31';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=28';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=27';
 import {createSelectionRenderer} from './selection-gpu.js?v=27';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=30';
+import {createKnife} from './knife.js?v=31';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -431,7 +431,7 @@ export async function createRenderer(canvas, onLoss) {
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
-        paint[5] = Number(stroke.tool === 'airbrush');
+        paint[5] = stroke.mist ? 2 : Number(stroke.tool === 'airbrush');
         paint[6] = stroke.grade ?? 0;
         paint[7] = dryMedia[stroke.tool] ?? 0;
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
@@ -441,6 +441,8 @@ export async function createRenderer(canvas, onLoss) {
         paint[15] = Number(stroke.tool === 'pixel');
         const finish=stroke.pigment?.finish;
         paint[16]=finish==='Transparent' ? 0.09 : finish==='Translucent' ? 0.31 : 1;
+        // A transparent spray still builds to the selected pigment over repeated passes.
+        if (stroke.mist) paint[16] = finish==='Transparent' ? 0.78 : finish==='Translucent' ? 0.90 : 1;
         paint[17]=Number(finish==='Metallic');
         paint[18]=(stroke.pigment?.drift ?? 0)*Math.PI/180;
         paint[19]=lampAngle;

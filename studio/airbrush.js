@@ -1,6 +1,10 @@
 // Pointer events and the hold timer share one clock.
 export const sprayInterval = 1000 / 30;
 
+// Airbrush Size is a nozzle control. At 100, the mist spans about 740 canvas
+// pixels on an untilted, medium-pressure pass; the low end permits fine detail.
+export const sprayDiameter = size => size * (1.2 + 0.062 * size);
+
 const flow = pressure => 0.7 + 2.1 * pressure;
 const holdDelay = 260;
 const holdRamp = 180;
@@ -59,7 +63,7 @@ export function createSpray(point, time, emit) {
       const movingMs = Math.min(elapsed * fraction, 110 * travel);
       const holdMs = heldMilliseconds(startAge + elapsed * next)
                    - heldMilliseconds(startAge + elapsed * previous);
-      const dose = (movingMs + holdMs) / 1000 * flow(mark.pressure) + 0.065 * travel;
+      const dose = (0.60 * movingMs + holdMs) / 1000 * flow(mark.pressure) + (0.06 + 0.24 * mark.pressure) * travel;
       if (dose > 0) {
         emit(mark, dose);
         deposited += dose;

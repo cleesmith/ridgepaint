@@ -3,13 +3,13 @@ import {mapBounds} from './impasto.js?v=29';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
-import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=30';
+import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=31';
+import {createRenderer} from './gpu.js?v=31';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=27';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=30';
+import {packPainting, closeImages} from './painting-file.js?v=31';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -33,8 +33,8 @@ function readPoint(event, map, size) {
     minor: base, pressure, angle: Math.atan2(ty, tx) - map.angle, tiltDegrees: Math.round(tilt / radians)};
 }
 
-function dab(mark, destination, deposit) {
-  destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit, mark.pressure ?? 0.5);
+function dab(mark, destination, deposit, tipValue = mark.pressure ?? 0.5) {
+  destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit, tipValue);
 }
 
 export function startStudio(canvas, initialLayers, callbacks) {
@@ -398,7 +398,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     requestFrame();
   }
   function sample(event, map, time = event.timeStamp) {
-    const point = readPoint(event, map, brushSize);
+    const diameter = stroke.tool === 'airbrush' ? sprayDiameter(brushSize) : brushSize;
+    const point = readPoint(event, map, diameter);
     if (inputType === 'pen') penSample = event;
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
@@ -420,11 +421,17 @@ export function startStudio(canvas, initialLayers, callbacks) {
       return;
     }
     if (stroke.tool === 'airbrush') {
+      // The nozzle stays round. Pressure meters the flow and gently widens the cone.
+      if (inputType === 'pen' && event.type === 'pointerup' && last) point.pressure = last.pressure;
+      point.major = point.minor = Math.max(0.6, diameter * (0.42 + 0.16 * point.pressure));
+      point.angle = 0;
       last = point;
       if (spray) spray(point, time);
       else {
         spray = createSpray(point, time, (mark, dose) => {
-          dab(mark, stroke.marks, dose);
+          // Pressure is already in dose and radius. Store a droplet seed in the
+          // eighth float so holds, Undo and file replay reproduce this exact mist.
+          dab(mark, stroke.marks, dose, Math.floor(Math.random() * 65536));
           dirty.add(stroke);
           requestFrame();
         });
@@ -507,6 +514,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
+    if (brushKind === 'airbrush') stroke.mist = true;
     if (brushKind === 'pixel') {
       pixelTip = gridForLayer();
       stroke.thickness = 0;

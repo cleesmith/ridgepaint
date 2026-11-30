@@ -9,14 +9,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=30';
-import {FilePanel} from './file-panel.js?v=30';
+import {startStudio} from './brush.js?v=31';
+import {FilePanel} from './file-panel.js?v=31';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 30';
-const sizeKey = tool => ['pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
+const release = 'Stage 31';
+const sizeKey = tool => ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -48,9 +48,10 @@ function App() {
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
   const actions = useRef({pixel:'erase',other:'paint'});
-  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
+  const [sizes, setSizes] = useState({paint: 18, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
+  const isAirbrush = brush === 'airbrush';
   const isPencil = brush === 'pencil';
   const isCharcoal = brush === 'charcoal';
   const isKnife = brush === 'knife';
@@ -331,11 +332,11 @@ function App() {
       isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
         onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
         ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))),
-      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isPencil || brush==='pixel' ? 1 : 3, max: pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
+      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isAirbrush || isPencil || brush==='pixel' ? 1 : 3, max: isAirbrush ? 100 : pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
         'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
           setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),
-        h('output', null, size + ' px')),
+        h('output', null, isAirbrush ? size : size + ' px')),
       h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
         'aria-label': 'Layers, painting on ' + layerName(layers[selected],selected), title:layerName(layers[selected],selected), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
         onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (layers[selected].name || (selected + 1))), panel),
