@@ -1,6 +1,6 @@
-import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=22';
+import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=29';
 import {wetShader} from './wet-paint.js?v=17';
-import {brushTip} from './brush-tip.js?v=23';
+import {brushTip} from './brush-tip.js?v=29';
 
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
@@ -149,8 +149,8 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     }};
   }
   const brushBindings=[{binding:4,resource:{buffer:ink}},{binding:5,resource:paper}];
-  const [knife,smudge,bristles,tilt]=await Promise.all([makeProgram('pushPaint',[]),
-    makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('tiltPaint',[],false)]);
+  const [knife,smudge,bristles,loaded,tilt]=await Promise.all([makeProgram('pushPaint',[]),
+    makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('loadedBristles',[{binding:4,resource:{buffer:ink}}],false),makeProgram('tiltPaint',[],false)]);
   let patchSize = 0, patches = [], attachments = [];
   function fitPatches(length) {
     if (length <= patchSize) return;
@@ -165,7 +165,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     const {size, colors, heights} = target;
     const dragging = stroke.action === 'smudge';
     const brush = dragging || stroke.load !== undefined;
-    const program = dragging ? smudge : brush ? bristles : knife;
+    const program = dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
     const stride = brush ? 8 : 1;
     const marks = stroke.marks;
     const first = dragging ? Math.max(8, start) : start;
@@ -193,7 +193,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
             axisY = (b * mark.axisX + a * mark.axisY) / scale;
           }
         }
-        const halo = stroke.piledRake ? 2 : 0;
+        const halo = stroke.loadedBristles ? 5 : stroke.piledRake ? 2 : 0;
         const spanX = brush ? halo + 1.18 * (Math.abs(axisX)*radius + Math.abs(axisY)*minor) : radius;
         const spanY = brush ? halo + 1.18 * (Math.abs(axisY)*radius + Math.abs(axisX)*minor) : radius;
         const sweepX = brush ? 0 : dx, sweepY = brush ? 0 : dy;

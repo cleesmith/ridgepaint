@@ -141,6 +141,87 @@ fn rakeFrontHeight(step: Step, relative: vec2f, direction: vec2f, end: vec2i) ->
   let rgb=brushColor*covered*mask + moved.color.rgb*(1.0-covered);
   return Transfer(vec4f(rgb,alpha),moved.height+added*mask);
 }
+// A loaded flat leaves a continuous film. A rake divides the surface of
+// that film into heavier ribbons. The color and height move together.
+@fragment fn loadedBristles(v: PatchVertex) -> Transfer {
+  let step = steps[v.stepIndex];
+  let pixel = v.pos.xy + step.origin;
+  let pos = vec2i(pixel);
+  let here = paintAt(pos);
+  let locked = step.alphaLocked > 0.5;
+  if (locked && here.color.a == 0.0) { return here; }
+
+  let axis = step.tip.zw;
+  let along = vec2f(-axis.y,axis.x);
+  let relative = pixel - step.center;
+  let local = vec2f(dot(relative,axis),dot(relative,along)) / step.tip.xy;
+  let travel = length(step.delta);
+  let direction = step.delta / max(travel,0.001);
+  let rake = ink.rakeTeeth > 0.0;
+  let count = select(max(3.0,2.4*ink.tufts),ink.rakeTeeth,rake);
+  let across = abs(local.x);
+  let phase = (0.5+0.5*local.x)*count + 0.10*sin(8.1*local.x)
+            + 0.065*sin(dot(pixel,vec2f(0.036,0.021)));
+  let strand = 0.5 + 0.5*cos(6.2831853*phase);
+  let crest = strand*strand;
+  let skirt = 1.0-smoothstep(0.85,1.0,across);
+  // Distinct bristle lengths break the ends of a stroke, while adjacent
+  // impressions overlap along the stroke to lay down a solid bed.
+  let tip = abs(local.y) + 0.12*(1.0-crest);
+  let contact = skirt * (1.0-smoothstep(0.35,1.0,tip));
+  let pressure = 0.6 + 0.8*step.pressure;
+  let stride = clamp(round(step.tip.x/19.0),1.0,5.0);
+  let offsets = array<vec2i,4>(vec2i(1,0),vec2i(-1,0),vec2i(0,1),vec2i(0,-1));
+  let end = vec2i(textureDimensions(pigment));
+  var incoming = vec4f(0);
+  var outgoing = 0.0;
+  var neighborHeight = 0.0;
+  for (var i=0u;i<4u;i++) {
+    let offset = offsets[i];
+    let q = pos + i32(stride)*offset;
+    if (any(q<vec2i(0)) || any(q>=end)) { neighborHeight += here.height; continue; }
+    let other = paintAt(q);
+    neighborHeight += other.height;
+    if (locked && other.color.a == 0.0) { continue; }
+    // Evaluate both ends at the face midpoint. The paired transfer takes
+    // pigment from behind the brush and squeezes paint out at the shoulders.
+    let face = relative + 0.5*stride*vec2f(offset);
+    let f = vec2f(dot(face,axis),dot(face,along))/step.tip.xy;
+    let grip = (1.0-smoothstep(0.87,1.02,abs(f.x))) * (1.0-smoothstep(0.48,1.0,abs(f.y)));
+    let push = 0.56*direction + 0.38*axis*clamp(f.x,-1.0,1.0);
+    let flux = grip * (1.0-exp(-pressure*travel/stride)) *
+      exchange(here.height,other.height,-dot(push,vec2f(offset)),0.23,0.23);
+    incoming += vec4f(straight(other.color),1.0)*max(flux,0.0);
+    outgoing += max(-flux,0.0);
+  }
+  let moved = transport(here,incoming,outgoing,locked);
+  if (contact <= 0.0 || step.deposit <= 0.0) { return moved; }
+  // Distance per impression divided by tip depth keeps deposition steady
+  // across event rates. Saved deposits are measured before layer transforms.
+  let dose = step.deposit * length(ink.placement.xy) / max(0.75,step.tip.y) * pressure * contact;
+  let undercoat = smoothstep(0.35,3.5,moved.height);
+  let channels = select(1.0,mix(0.22+0.78*strand,0.9+0.1*strand,undercoat),rake);
+  let coverage = 1.0-exp(-4.4*dose*channels*ink.optics.x);
+  let shoulder = 1.0-0.36*across*across;
+  let profile = select(0.92+0.15*crest,0.64+0.62*crest,rake);
+  let hollow = clamp(0.25*neighborHeight-moved.height,0.0,4.0);
+  let body = clamp(step.tip.x*select(0.055,0.135,rake),0.28,18.0);
+  let added = ink.thickness*dose*(body*shoulder*profile+0.55*hollow);
+  let pigmentColor = materialColor(ink.rgb,local,axis);
+  let pickup = min(0.52,0.22*undercoat+0.30*incoming.a/(0.4+incoming.a));
+  var tint = mixWet(vec4f(pigmentColor,1),vec4f(straight(moved.color),1),pickup*moved.color.a).rgb;
+  // Wet color caught between bristles trails past a color boundary. Adjacent
+  // tufts carry it different distances, leaving streaks through the fresh paint.
+  let reach = min(step.tip.x*0.36,travel*3.0)*(0.45+0.55*strand);
+  let upstream = paintAt(clamp(vec2i(floor(pixel-direction*reach)),vec2i(0),end-vec2i(1)));
+  let carry = upstream.color.a*smoothstep(0.3,4.0,upstream.height)*min(1.0,travel)*(0.18+0.32*crest);
+  tint = mixWet(vec4f(tint,1),vec4f(straight(upstream.color),1),carry).rgb;
+  let mask = select(1.0,here.color.a,locked);
+  let alpha = select(coverage + moved.color.a*(1.0-coverage),here.color.a,locked);
+  let color = tint*coverage*mask + moved.color.rgb*(1.0-coverage);
+  return Transfer(vec4f(color,alpha),moved.height+added*mask);
+}
+
 @fragment fn tiltPaint(v: PatchVertex) -> Transfer {
   let step=steps[v.stepIndex];
   let pos=vec2i(v.pos.xy+step.origin);

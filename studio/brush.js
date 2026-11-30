@@ -1,15 +1,15 @@
-import {freshPaint} from './pigments.js?v=20';
-import {mapBounds} from './impasto.js?v=22';
+import {freshPaint} from './pigments.js?v=29';
+import {mapBounds} from './impasto.js?v=29';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=28';
+import {createRenderer} from './gpu.js?v=29';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=27';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=27';
+import {packPainting, closeImages} from './painting-file.js?v=29';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -40,7 +40,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   const events = new AbortController();
   let history = [], future = [], palette = [];
   let palettePrefs = null, brushHex = '#213029';
-  let paint=freshPaint(), reserve=0, capacity=0;
+  let paint=freshPaint();
   let gravity=[0,0], flowTimer=null;
   let fileOpen = false, placement = null;
   let clipboard = null, documentKey = {};
@@ -63,7 +63,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null, wetSurface=false;
   let pixelTip = null;
-  let piledLayers = new Set();
+  const piledLayers = new Set(), loadedLayers = new Set();
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   function brushThickness() {
@@ -74,9 +74,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
     indexedArt = null;
     wetSurface=history.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
     piledLayers.clear();
-    if (history.some(e => e.piledRake || e.clip?.piled)) {
+    loadedLayers.clear();
+    if (wetSurface) {
       for (const id of order) {
-        if (layerArt(id).some(e => e.piledRake || e.clip?.piled)) piledLayers.add(id);
+        const edits = layerArt(id);
+        if (edits.some(e => e.piledRake || e.clip?.piled)) piledLayers.add(id);
+        if (edits.some(e => (e.loadedBristles && e.load > 0 && e.thickness > 0) || e.clip?.loadedBristles)) loadedLayers.add(id);
       }
     }
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
@@ -211,7 +214,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     repaintLayers.clear();
     placement?.drawPreview?.();
     const piledRake = Boolean(placement?.pasting && placement.bitmap.piled) || order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
-    renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface || Boolean(placement?.pasting && placement.bitmap.wet), piledRake);
+    const loadedLight = Boolean(placement?.pasting && placement.bitmap.loadedBristles) || order.some(id => loadedLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
+    renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface || Boolean(placement?.pasting && placement.bitmap.wet), piledRake, loadedLight);
     if (lightingChanged) {
       const submitted = renderer.whenIdle();
       lightInFlight = submitted;
@@ -236,17 +240,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     future.length = 0;
   }
   function stamp(point,distance) {
-    if (stroke.load===undefined) { dab(point,stroke.marks,distance); return; }
-    const take = Math.min(reserve, distance);
-    // Feed steadily until the last 40% of the stroke. Integrate the fading
-    // part over this distance so event spacing does not change the paint load.
-    const fadeLength = capacity * 0.4;
-    const start = Math.min(reserve, fadeLength);
-    const end = Math.min(reserve - take, fadeLength);
-    const fading = start - end;
-    const delivered = take - fading + fading * (start + end) / (2 * fadeLength);
-    reserve -= take;
-    dab(point, stroke.marks, delivered * stroke.load / 100);
+    // Loading measures paint delivered per canvas pixel traveled.
+    dab(point,stroke.marks,distance * ((stroke.load ?? 100) / 100));
   }
   function stopFlow() { clearTimeout(flowTimer); flowTimer=null; }
   function wetBounds() {
@@ -475,7 +470,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         turn = Math.atan2(Math.sin(point.angle - last.angle), Math.cos(point.angle - last.angle));
       }
       const travel = distance + Math.abs(turn) * (stroke.tufts ? point.major : 0);
-      const spacing = Math.max(.7, Math.min(last.minor, point.minor) * .35);
+      const spacing = Math.max(.7, Math.min(last.minor, point.minor) * (stroke.loadedBristles ? .57 : .35));
       const steps = Math.max(1, Math.ceil(travel / spacing));
       for (let i = 1; i <= steps; i++) {
         const t = i / steps;
@@ -518,10 +513,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if(action==='paint' && tufts) {
       stroke.load=paint.load;
       if (brushKind === 'rake' && stroke.thickness > 0) stroke.piledRake = true;
-      const load = stroke.load / 100;
-      if (load > 0) stroke.bristleBody = true;
-      capacity = brushSize * (8 + 24 * load + 128 * load * load);
-      reserve = capacity;
+      stroke.loadedBristles = true;
     }
     if(action==='paint' && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
         (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};
@@ -852,6 +844,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
             checkConnection();
             copied.wet=Boolean(copied.depth && layerArt(layer).some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet));
             copied.piled=Boolean(copied.depth && piledLayers.has(layer));
+            copied.loadedBristles=Boolean(copied.depth && loadedLayers.has(layer));
             if (cut) {
               if (region) {base.restore();current.clearRect(slot,rect);}
               else current.clear(slot);

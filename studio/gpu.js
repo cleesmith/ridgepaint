@@ -1,11 +1,11 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=23';
+import {brushTip} from './brush-tip.js?v=29';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=28';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=27';
 import {createSelectionRenderer} from './selection-gpu.js?v=27';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=23';
+import {createKnife} from './knife.js?v=29';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -109,6 +109,10 @@ fn layerColor(xy: vec2i) -> vec3f {
       shade = 0.16*smoothstep(0.0,5.0,near) + 0.11*smoothstep(0.0,7.0,far)
             + 0.07*smoothstep(0.0,9.0,distant);
     }
+    if (light.z > 1.5) {
+      // A ridge shades the paper farther than it shades its own pink valleys.
+      shade *= mix(1.0,0.33,smoothstep(0.0,2.8,height));
+    }
     color *= 1.0-shade;
   }
   if (height <= 0.0) { return vec4f(color, 1); }
@@ -124,6 +128,16 @@ fn layerColor(xy: vec2i) -> vec3f {
   let lamp = normalize(vec3f(light.xy, 0.68));
   // Normalize against flat paint so a level surface keeps its original color.
   let contrast = dot(normal, lamp) - lamp.z;
+  if (light.z > 1.5) {
+    // Diffuse fill keeps steep faces in the pigment's hue. A wet film has
+    // both a wide reflection and a smaller, brighter highlight on its crest.
+    let wet = smoothstep(0.1,3.2,height);
+    let facing = max(0.0,dot(normal,normalize(lamp+vec3f(0,0,1))));
+    let diffuse = 1.0 + 0.28*clamp(contrast,-1.0,0.0);
+    let reflection = wet*(0.13*pow(facing,7.0)+0.46*pow(facing,36.0));
+    let wetColor = color*diffuse + (vec3f(1)-color)*(0.32*max(contrast,0.0)+reflection);
+    return vec4f(clamp(wetColor,vec3f(0),vec3f(1)),1);
+  }
   var lit = color * (1.0 + 0.72 * min(contrast, 0.0))
           + (vec3f(1) - color) * 0.45 * max(contrast, 0.0);
   if (light.z > 0.5) {
@@ -452,9 +466,9 @@ export async function createRenderer(canvas, onLoss) {
           device.queue.submit([encoder.finish()]);
         }
       },
-      present(layers, lightDegrees, wetSurface=false, piledRake=false) {
+      present(layers, lightDegrees, wetSurface=false, piledRake=false, loadedLight=false) {
         const angle = lightDegrees * Math.PI / 180;
-        device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle),Number(wetSurface),Number(piledRake)]));
+        device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle),loadedLight ? 2 : Number(wetSurface),Number(piledRake)]));
         const encoder = device.createCommandEncoder();
         const top = Math.max(1,layers.length-1);
         for (let i=1; i<=top; i++) {

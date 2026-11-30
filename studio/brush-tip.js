@@ -108,24 +108,24 @@ fn brushDab(vertex: Vertex) -> PaintDab {
   let profile = max(0.0, 1.0 - dist * dist);
   return PaintDab(vec4f(ink.rgb, alpha), ink.thickness * vertex.deposit * profile * profile * relief);
 }
-fn materialDab(vertex: Vertex, axis: vec2f) -> PaintDab {
-  var dab=brushDab(vertex);
-  // The brush tip itself also supplies the erase and smudge masks.
-  if (ink.optics.x==1.0 && ink.optics.y==0.0 && ink.optics.z==0.0) { return dab; }
-  let rgb=dab.color.rgb;
-  let angle=ink.optics.z*clamp(vertex.local.x,-1.0,1.0);
+fn materialColor(rgb: vec3f, local: vec2f, axis: vec2f) -> vec3f {
+  if (ink.optics.y == 0.0 && ink.optics.z == 0.0) { return rgb; }
+  let angle=ink.optics.z*clamp(local.x,-1.0,1.0);
   let neutral=vec3f(0.57735027);
   var tint=rgb*cos(angle)+cross(neutral,rgb)*sin(angle)+neutral*dot(neutral,rgb)*(1.0-cos(angle));
   if (ink.optics.y>0.5) {
     let count=max(1.0,max(ink.tufts,ink.rakeTeeth));
-    let flank=0.58*sin(3.14159265*count*(vertex.local.x+1.0))+0.36*vertex.local.x;
-    let tipNormal=vec3f(axis*flank + vec2f(-axis.y,axis.x)*vertex.local.y*0.4,1.0);
+    let flank=0.58*sin(3.14159265*count*(local.x+1.0))+0.36*local.x;
+    let tipNormal=vec3f(axis*flank + vec2f(-axis.y,axis.x)*local.y*0.4,1.0);
     let lamp=normalize(vec3f(cos(ink.optics.w),sin(ink.optics.w),0.75));
     let gleam=pow(max(0.0,dot(normalize(tipNormal),normalize(lamp+vec3f(0,0,1)))),20.0);
     tint=tint*(0.67+0.25*max(0.0,dot(normalize(tipNormal),lamp))) + mix(tint,vec3f(1),0.67)*gleam*0.82;
   }
-  dab.color=vec4f(clamp(tint,vec3f(0),vec3f(1)),dab.color.a*ink.optics.x);
+  return clamp(tint,vec3f(0),vec3f(1));
+}
+fn materialDab(vertex: Vertex, axis: vec2f) -> PaintDab {
+  var dab = brushDab(vertex);
+  dab.color = vec4f(materialColor(dab.color.rgb,vertex.local,axis),dab.color.a*ink.optics.x);
   return dab;
 }
-
 `;

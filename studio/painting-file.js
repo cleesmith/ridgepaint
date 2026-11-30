@@ -1,5 +1,5 @@
 import {freehandRegion} from './freehand.js?v=27';
-import {validStudioPaint,validPigment} from './pigments.js?v=20';
+import {validStudioPaint,validPigment} from './pigments.js?v=29';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
 import {modeIndex} from './blend-modes.js?v=15';
 import {minScale, maxScale} from './layer-placement.js?v=24';
@@ -13,8 +13,8 @@ const wetSignature = 'RIDGEPT5';
 const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
 const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9', bodySignature='RIDGEPTA';
-const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD', rectangleSignature='RIDGEPTE', freehandSignature='RIDGEPTF';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature];
+const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD', rectangleSignature='RIDGEPTE', freehandSignature='RIDGEPTF', loadedSignature='RIDGEPTG';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -53,7 +53,7 @@ export function packPainting(project) {
       if (entry.asset===undefined) {
         entry.asset=clipIds.size;
         clipIds.set(clip,entry.asset);
-        entry.bitmap={width:clip.width,height:clip.height,relief:Boolean(clip.depth),wet:Boolean(clip.wet),piled:Boolean(clip.piled)};
+        entry.bitmap={width:clip.width,height:clip.height,relief:Boolean(clip.depth),wet:Boolean(clip.wet),piled:Boolean(clip.piled),loadedBristles:clip.loadedBristles || undefined};
         pieces.push(clip.color);
         if (clip.depth) pieces.push(clip.depth);
       }
@@ -79,7 +79,7 @@ export function packPainting(project) {
     } else data = new Float32Array(edit.marks);
     pieces.push(data);
     return {tool:edit.tool,layer:edit.layer,color:Array.from(edit.color),thickness:edit.thickness,
-      tufts:edit.tufts,load:edit.load,piledRake:edit.piledRake,bristleBody:edit.bristleBody,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
+      tufts:edit.tufts,load:edit.load,piledRake:edit.piledRake,bristleBody:edit.bristleBody,loadedBristles:edit.loadedBristles,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
   });
   // Older builds must not replay an alpha-locked stroke as unrestricted paint.
   const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
@@ -96,7 +96,8 @@ export function packPainting(project) {
   const header = new Uint8Array(12);
   const usesRectangle=edits.some(e=>(e.tool==='contents' && e.partial) || (e.tool==='cut' && e.rect));
   const usesFreehand=edits.some(e=>(e.tool==='contents' || e.tool==='cut') && e.rect?.path);
-  const signature = usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const usesLoadedBristles = edits.some(e => e.loadedBristles || e.bitmap?.loadedBristles);
+  const signature = usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -154,7 +155,8 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsRegions = header===rectangleSignature || header===freehandSignature;
+  const supportsFreehand = header===freehandSignature || header===loadedSignature;
+  const supportsRegions = header===rectangleSignature || supportsFreehand;
   const supportsClipboard = header===clipboardSignature || supportsRegions;
   const supportsSelections = header===selectionSignature || supportsClipboard;
   const supportsPixels = header===pixelSignature || supportsSelections;
@@ -181,7 +183,7 @@ export async function unpackPainting(blob, maxDimension) {
     expect(r && integer(r.x,0,p.size.width-1) && integer(r.y,0,p.size.height-1) &&
       integer(r.width,1,p.size.width-r.x) && integer(r.height,1,p.size.height-r.y));
     if (r.path!==undefined) {
-      expect(header===freehandSignature && partial && Array.isArray(r.path) && r.path.length>=6 &&
+      expect(supportsFreehand && partial && Array.isArray(r.path) && r.path.length>=6 &&
         r.path.length%2===0 && r.path.every(v=>within(v,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER)));
       const box=freehandRegion(r.path,p.size);
       expect(box && box.x===r.x && box.y===r.y && box.width===r.width && box.height===r.height);
@@ -226,7 +228,8 @@ export async function unpackPainting(blob, maxDimension) {
         if (e.tool==='paste') {
           checkPose(e.pose);
           if (e.bitmap) {
-            const {width,height,relief,wet,piled}=e.bitmap;
+            const {width,height,relief,wet,piled,loadedBristles}=e.bitmap;
+            expect(loadedBristles===undefined || (header===loadedSignature && loadedBristles===true && wet && relief));
             expect(e.asset===clips.length && Number.isSafeInteger(width) && width>0 && Number.isSafeInteger(height) && height>0);
             expect([relief,wet,piled].every(v=>typeof v==='boolean') && (relief || (!wet && !piled)));
             const count=width*height;
@@ -239,7 +242,7 @@ export async function unpackPainting(blob, maxDimension) {
               depth=new Uint8Array(await blob.slice(offset,offset+count*2).arrayBuffer());
               offset+=count*2;
             }
-            clips.push({width,height,color,depth,wet,piled});
+            clips.push({width,height,color,depth,wet,piled,loadedBristles});
           }
           expect(integer(e.asset,0,clips.length-1));
           edit.clip=clips[e.asset];
@@ -285,6 +288,7 @@ export async function unpackPainting(blob, maxDimension) {
       expect(e.action === undefined || ((header === actionSignature || supportsWet) && e.tool !== 'knife' && (e.action === 'erase' || e.action === 'smudge')));
       expect(e.wet === undefined || (supportsWet && e.tool === 'knife' && e.wet === true));
       expect(e.load===undefined || (supportsImpasto && ['flat','rake'].includes(e.tool) && !e.action && integer(e.load,0,100)));
+      expect(e.loadedBristles===undefined || (header===loadedSignature && e.loadedBristles===true && e.load!==undefined));
       expect(e.bristleBody===undefined || (supportsBody && e.bristleBody===true && e.load>0));
       expect(e.piledRake===undefined || (supportsPiled && e.piledRake===true &&
         e.tool==='rake' && e.load!==undefined && !e.action && e.thickness>0));
@@ -303,7 +307,7 @@ export async function unpackPainting(blob, maxDimension) {
           marks.push({x,y,dx,dy,radius});
         }
       }
-      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,load:e.load,piledRake:e.piledRake,bristleBody:e.bristleBody,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
+      edits.push({tool:e.tool,layer:e.layer,thickness:e.thickness,tufts:e.tufts,load:e.load,piledRake:e.piledRake,bristleBody:e.bristleBody,loadedBristles:e.loadedBristles,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
         alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);

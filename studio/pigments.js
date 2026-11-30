@@ -16,7 +16,7 @@ export function validStudioPaint(p) {
     Number.isInteger(p.load) && p.load>=0 && p.load<=100 &&
     ['Level','Down','Left','Up','Right','Device'].includes(p.tilt);
 }
-export function freshPaint() { return {current:{...initialPigment},custom:[],load:80,flatThickness:70,tilt:'Level'}; }
+export function freshPaint() { return {current:{...initialPigment},custom:[],load:100,flatThickness:70,tilt:'Level'}; }
 
 // Device angles use the natural portrait axes. Convert downhill to display pixels.
 export function downhill(beta,gamma,screenAngle) {
