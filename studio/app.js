@@ -1,5 +1,6 @@
 import {writeDeviceImage} from './clipboard.js?v=25.1';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
+import {isPastel} from './pastel.js?v=30';
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=30';
 import {freshPaint} from './pigments.js?v=29';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
 import {LayerPanel} from './layer-panel.js?v=28';
@@ -8,14 +9,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=29';
-import {FilePanel} from './file-panel.js?v=29';
+import {startStudio} from './brush.js?v=30';
+import {FilePanel} from './file-panel.js?v=30';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 29';
-const sizeKey = tool => ['pencil', 'charcoal', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
+const release = 'Stage 30';
+const sizeKey = tool => ['pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -47,13 +48,14 @@ function App() {
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
   const actions = useRef({pixel:'erase',other:'paint'});
-  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32, flat: 108, rake: 144, pixel:1});
+  const [sizes, setSizes] = useState({paint: 18, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isPencil = brush === 'pencil';
   const isCharcoal = brush === 'charcoal';
   const isKnife = brush === 'knife';
-  const isDry = isPencil || isCharcoal;
+  const pastel = isPastel(brush);
+  const isMonochrome = isPencil || isCharcoal;
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
 
@@ -120,7 +122,7 @@ function App() {
   function loadMixedColor(hex) {
     const studio = engine.current;
     studio.setColor(hex);
-    if (isDry || isKnife) {
+    if (isMonochrome || isKnife) {
       studio.setBrush('round'); studio.setSize(sizes.paint); setBrush('round');
     }
     studio.setAction('paint'); setAction('paint');
@@ -177,7 +179,7 @@ function App() {
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
-    !isDry && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
+    !isMonochrome && !pastel && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
       'aria-label': 'Brush thickness', value: thickness, onChange: e => {
         const value = +e.target.value;
         setThickness(value);
@@ -290,10 +292,10 @@ function App() {
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
-      action === 'paint' && !isDry && !isKnife && h('div',{className:'layers pigment-picker'},
+      action === 'paint' && !isMonochrome && !isKnife && h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
-        open==='pigment' && h(PigmentPanel,{paint,update:value=>engine.current.setPaint(value),close:()=>{
+        open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel,update:value=>engine.current.setPaint(value),close:()=>{
           setOpen(null);pigmentButton.current?.focus();
         }})),
       h('div',{className:'layers mixer-picker'},
@@ -316,6 +318,7 @@ function App() {
         h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Bristle Flat'),
         h('option', {value: 'rake'}, 'Bristle Rake'), h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
         h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick'),
+        h('option', {value: 'chalk'}, 'Chalk Pastel'), h('option', {value: 'oilPastel'}, 'Oil Pastel'),
         h('option', {value: 'pixel'}, 'Square Pixel')),
       !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,
         onChange: e => { setAction(e.target.value); engine.current?.setAction(e.target.value); }},
@@ -328,7 +331,7 @@ function App() {
       isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
         onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
         ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))),
-      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isPencil || brush==='pixel' ? 1 : 3, max: brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
+      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isPencil || brush==='pixel' ? 1 : 3, max: pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
         'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
           setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),

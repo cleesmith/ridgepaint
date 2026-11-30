@@ -1,13 +1,15 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=29';
+import {brushTip} from './brush-tip.js?v=30';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=28';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=27';
 import {createSelectionRenderer} from './selection-gpu.js?v=27';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=29';
+import {createKnife} from './knife.js?v=30';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
+
+const dryMedia = {charcoal: 1, chalk: 2, oilPastel: 3};
 
 // Each paint layer retains premultiplied color and coverage. Only the final composite goes to the canvas.
 const shader = `
@@ -431,7 +433,7 @@ export async function createRenderer(canvas, onLoss) {
         paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
         paint[5] = Number(stroke.tool === 'airbrush');
         paint[6] = stroke.grade ?? 0;
-        paint[7] = Number(stroke.tool === 'charcoal');
+        paint[7] = dryMedia[stroke.tool] ?? 0;
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
         paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
         paint[13] = Number(stroke.piledRake === true);

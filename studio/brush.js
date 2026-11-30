@@ -4,16 +4,17 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=29';
+import {createRenderer} from './gpu.js?v=30';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=27';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=29';
+import {packPainting, closeImages} from './painting-file.js?v=30';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
+import {createPastel, isPastel} from './pastel.js?v=30';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const defaultRakeThickness = 80;
@@ -288,7 +289,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
             box[2]=Math.max(box[2],m.x+m.radius+8);box[3]=Math.max(box[3],m.y+m.radius+8);
           }
         } else {
-          if((!e.thickness && e.action!=='smudge') || e.action==='erase' || ['pencil','charcoal'].includes(e.tool)) continue;
+          if((!e.thickness && e.action!=='smudge') || e.action==='erase' || isPastel(e.tool) || ['pencil','charcoal'].includes(e.tool)) continue;
           box=[Infinity,Infinity,-Infinity,-Infinity];
           for(let i=0;i<e.marks.length;i+=8) {
             const r=1.5*Math.max(e.marks[i+2],e.marks[i+3]),x=e.marks[i],y=e.marks[i+1];
@@ -505,7 +506,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     let tufts = 0;
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
-    stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: brushThickness(), tufts, marks: [], drawn: 0};
+    stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
     if (brushKind === 'pixel') {
       pixelTip = gridForLayer();
       stroke.thickness = 0;
@@ -515,7 +516,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (brushKind === 'rake' && stroke.thickness > 0) stroke.piledRake = true;
       stroke.loadedBristles = true;
     }
-    if(action==='paint' && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
+    if(action==='paint' && !isPastel(brushKind) && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
         (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};
     if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
@@ -525,6 +526,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
       dryStroke = createPencil(addDryMark);
     } else if (brushKind === 'charcoal') {
       dryStroke = createCharcoal(addDryMark, charcoalGrip, inputType);
+    } else if (isPastel(brushKind)) {
+      dryStroke = createPastel(addDryMark, brushKind, inputType);
     }
     history.push(stroke);
     sample(event, map);

@@ -13,7 +13,7 @@ struct BrushPaint {
   tufts: f32,
   airbrush: f32,
   graphite: f32,
-  charcoal: f32,
+  dryMedium: f32, // 1 charcoal, 2 chalk pastel, 3 oil pastel
   placement: vec4f,
   rakeTeeth: f32,
   piledRake: f32,
@@ -25,12 +25,51 @@ struct PaintDab {
   @location(0) color: vec4f,
   @location(1) height: f32,
 };
+// Anchor the stick grain to the canvas so repaint, Undo and Import reproduce it.
+fn pastelNoise(cell: vec2u) -> f32 {
+  var bits = cell.x * 1664525u + cell.y * 1013904223u;
+  bits = (bits ^ (bits >> 16u)) * 2246822519u;
+  return f32((bits ^ (bits >> 13u)) & 65535u) / 65535.0;
+}
+fn pastelDab(vertex: Vertex) -> PaintDab {
+  let pixel = vec2u(max(floor(vertex.paperPoint), vec2f(0.0)));
+  let surface = textureLoad(paperSurface, vec2i(pixel % textureDimensions(paperSurface)), 0);
+  let tooth = mix(surface.a, surface.b, 0.65);
+  let speck = pastelNoise(pixel);
+  let clump = pastelNoise(pixel / vec2u(3u));
+  let grain = 0.42 * speck + 0.24 * clump + 0.34 * tooth;
+  let oil = ink.dryMedium == 3.0;
+  let p = vertex.pressure;
+  let box = max(abs(vertex.local.x), abs(vertex.local.y));
+  let shape = mix(box, length(vertex.local), select(0.12, 0.65, oil));
+  let aa = clamp(0.5 * fwidth(shape), 0.015, 0.17);
+  let rim = shape + (0.5 - grain) * select(0.36, 0.16, oil);
+  var contact: f32;
+  var flow: f32;
+  if (oil) {
+    // Wax fills most hollows on a single pass. Low pressure leaves broken color.
+    let face = 1.0 - smoothstep(0.90-aa, 1.0+aa, rim);
+    let pickup = mix(0.12, 1.0, smoothstep(0.28-0.13*p, 0.64-0.18*p, grain));
+    contact = face * pickup;
+    flow = 0.95 + 2.50*p;
+  } else {
+    // A soft edge with sparse crumbs beyond it is visible even on plain paper.
+    let face = 1.0 - smoothstep(0.76-aa, 1.01+aa, rim);
+    let fringe = (1.0-smoothstep(1.00, 1.16, shape)) * smoothstep(0.94, 1.0, speck);
+    let pickup = mix(0.035, 1.0, smoothstep(0.37-0.10*p, 0.73-0.10*p, grain));
+    contact = max(face, 0.48*fringe) * pickup;
+    flow = 0.50 + 1.24*p;
+  }
+  let alpha = 1.0 - exp(-vertex.deposit * flow * contact);
+  return PaintDab(vec4f(ink.rgb, alpha), 0.0);
+}
 fn brushDab(vertex: Vertex) -> PaintDab {
   if (ink.pixel > 0.5) {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
   }
-  if (ink.charcoal > 0.5) {
+  if (ink.dryMedium >= 2.0) { return pastelDab(vertex); }
+  if (ink.dryMedium == 1.0) {
     let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
     let grain = textureLoad(paperSurface, xy, 0);
     // Rounded flats and two chipped corners leave a broken edge on the paper.

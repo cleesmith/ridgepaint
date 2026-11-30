@@ -1,7 +1,7 @@
 import {h,useState} from './vendor/react-ui.js';
 import {pigments,finishes,downhill} from './pigments.js?v=20';
 
-export function PigmentPanel({paint,update,close}) {
+export function PigmentPanel({paint,update,close,colorOnly=false}) {
   const p=paint.current, [name,setName]=useState(p.name);
   function choose(value) { update({...paint,current:value}); setName(value.name); }
   const presets=[...pigments,...paint.custom];
@@ -17,9 +17,9 @@ export function PigmentPanel({paint,update,close}) {
     h('label',null,'Pigment',h('select',{value:index,onChange:e=>choose(presets[Number(e.target.value)])},
       h('option',{value:-1,disabled:true},'Custom color'),...presets.map((v,i)=>h('option',{key:i,value:i},v.name)))),
     h('label',null,'Color',h('input',{type:'color',value:p.color,onChange:e=>choose({...p,name:'',color:e.target.value})})),
-    h('label',null,'Behavior',h('select',{value:p.finish,onChange:e=>choose({...p,name:'',finish:e.target.value})},
+    !colorOnly && h('label',null,'Behavior',h('select',{value:p.finish,onChange:e=>choose({...p,name:'',finish:e.target.value})},
       ...finishes.map(v=>h('option',{key:v},v)))),
-    h('label',null,'Hue drift',h('input',{type:'range',min:-45,max:45,value:p.drift,onChange:e=>update({...paint,current:{...p,name:'',drift:Number(e.target.value)}})}),h('output',null,p.drift+'°')),
+    !colorOnly && h('label',null,'Hue drift',h('input',{type:'range',min:-45,max:45,value:p.drift,onChange:e=>update({...paint,current:{...p,name:'',drift:Number(e.target.value)}})}),h('output',null,p.drift+'°')),
     h('label',null,'Name',h('input',{value:name,maxLength:60,onChange:e=>setName(e.target.value)})),
     h('div',{className:'file-actions'},h('button',{onClick:save,disabled:!name.trim()},'Save pigment'),h('button',{onClick:close},'Done')));
 }

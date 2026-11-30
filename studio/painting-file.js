@@ -6,6 +6,8 @@ import {minScale, maxScale} from './layer-placement.js?v=24';
 import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=25';
 
+import {isPastel} from './pastel.js?v=30';
+
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
 const actionSignature = 'RIDGEPT4';
 const wetSignature = 'RIDGEPT5';
@@ -14,11 +16,12 @@ const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
 const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9', bodySignature='RIDGEPTA';
 const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD', rectangleSignature='RIDGEPTE', freehandSignature='RIDGEPTF', loadedSignature='RIDGEPTG';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature];
+const pastelSignature='RIDGEPTH';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
-const tools = ['round','flat','rake','airbrush','knife','pencil','charcoal','pixel'];
+const tools = ['round','flat','rake','airbrush','knife','pencil','charcoal','pixel','chalk','oilPastel'];
 const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max;
 const integer = (value,min,max) => Number.isInteger(value) && within(value,min,max);
 function expect(condition) { if (!condition) throw new Error('This RidgePaint file is damaged or incompatible.'); }
@@ -91,13 +94,14 @@ export function packPainting(project) {
   const usesPixels = edits.some(e => e.tool === 'pixel' || e.tool === 'background');
   const usesSelection = edits.some(e => e.tool === 'contents');
   const usesClipboard = edits.some(e=>e.tool==='paste' || e.tool==='cut');
-  if ((usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  const usesPastels = edits.some(e => isPastel(e.tool));
+  if ((usesPastels || usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
   const usesRectangle=edits.some(e=>(e.tool==='contents' && e.partial) || (e.tool==='cut' && e.rect));
   const usesFreehand=edits.some(e=>(e.tool==='contents' || e.tool==='cut') && e.rect?.path);
   const usesLoadedBristles = edits.some(e => e.loadedBristles || e.bitmap?.loadedBristles);
-  const signature = usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -155,7 +159,8 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsFreehand = header===freehandSignature || header===loadedSignature;
+  const supportsLoaded = header===loadedSignature || header===pastelSignature;
+  const supportsFreehand = header===freehandSignature || supportsLoaded;
   const supportsRegions = header===rectangleSignature || supportsFreehand;
   const supportsClipboard = header===clipboardSignature || supportsRegions;
   const supportsSelections = header===selectionSignature || supportsClipboard;
@@ -229,7 +234,7 @@ export async function unpackPainting(blob, maxDimension) {
           checkPose(e.pose);
           if (e.bitmap) {
             const {width,height,relief,wet,piled,loadedBristles}=e.bitmap;
-            expect(loadedBristles===undefined || (header===loadedSignature && loadedBristles===true && wet && relief));
+            expect(loadedBristles===undefined || (supportsLoaded && loadedBristles===true && wet && relief));
             expect(e.asset===clips.length && Number.isSafeInteger(width) && width>0 && Number.isSafeInteger(height) && height>0);
             expect([relief,wet,piled].every(v=>typeof v==='boolean') && (relief || (!wet && !piled)));
             const count=width*height;
@@ -281,6 +286,7 @@ export async function unpackPainting(blob, maxDimension) {
       }
       expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
       expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
+      if (isPastel(e.tool)) expect(header===pastelSignature && e.thickness===0 && e.tufts===0 && e.pigment===undefined);
       if (e.tool === 'pixel') expect(supportsPixels && e.tufts === 0 && e.thickness === 0);
       if (e.tool === 'rake') expect((header === rakeSignature || supportsImpasto) && integer(e.tufts,2,8));
       expect(within(e.thickness,0,100) && integer(e.tufts,0,8) &&
@@ -288,7 +294,7 @@ export async function unpackPainting(blob, maxDimension) {
       expect(e.action === undefined || ((header === actionSignature || supportsWet) && e.tool !== 'knife' && (e.action === 'erase' || e.action === 'smudge')));
       expect(e.wet === undefined || (supportsWet && e.tool === 'knife' && e.wet === true));
       expect(e.load===undefined || (supportsImpasto && ['flat','rake'].includes(e.tool) && !e.action && integer(e.load,0,100)));
-      expect(e.loadedBristles===undefined || (header===loadedSignature && e.loadedBristles===true && e.load!==undefined));
+      expect(e.loadedBristles===undefined || (supportsLoaded && e.loadedBristles===true && e.load!==undefined));
       expect(e.bristleBody===undefined || (supportsBody && e.bristleBody===true && e.load>0));
       expect(e.piledRake===undefined || (supportsPiled && e.piledRake===true &&
         e.tool==='rake' && e.load!==undefined && !e.action && e.thickness>0));
