@@ -87,6 +87,18 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
   }
+  if (ink.medium == 9.0) {
+    let water = ink.graphite;
+    let q = vertex.local * vertex.local;
+    let distance = sqrt(sqrt(dot(q,q)));
+    // A flattened brush lays a continuous glaze with a feathered perimeter.
+    let feather = 1.0 - smoothstep(mix(0.57,0.28,water),1.0,distance);
+    let xy = vec2u(max(floor(vertex.paperPoint),vec2f(0.0)));
+    let tooth = textureLoad(paperSurface,vec2i(xy % textureDimensions(paperSurface)),0).b;
+    let pickup = mix(0.91,1.06,tooth);
+    let dose = vertex.deposit*(0.48+0.75*vertex.pressure)*mix(0.92,0.49,water);
+    return PaintDab(vec4f(ink.rgb,1.0-exp(-dose*feather*pickup)),0.0);
+  }
   if (ink.medium == 8.0) {
     let q = vertex.local * vertex.local;
     let rim = sqrt(sqrt(dot(q,q)));

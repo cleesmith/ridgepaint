@@ -1,7 +1,9 @@
 // Work in canvas pixels. A reservoir follows the downhill edge of each wet
 // stroke; pigment trails are ordinary WebGPU marks on its original layer.
 export const defaultWater = 78;
-export const isWetBristle = edit => edit.tool === 'waterBristle' && !edit.action && !edit.alphaLocked;
+export const isWaterBrush = tool => tool === 'waterBristle' || tool === 'wash';
+// Original Wash edits have no water setting and keep their dry, round tip.
+export const isWetStroke = edit => isWaterBrush(edit.tool) && edit.water !== undefined && !edit.action && !edit.alphaLocked;
 const maxDrops = 64;
 const maxStrokes = 8;
 
@@ -18,7 +20,7 @@ function collectPools(stroke, gx, gy) {
   const spacing = Math.max(11, marks[2] * 0.74);
   const pools = new Map();
   const salt = Math.round(marks[0] * 3 + marks[1] * 11);
-  // Intersect each bristle footprint with a few downhill lines. Keep the
+  // Intersect each wet brush footprint with a few downhill lines. Keep the
   // furthest painted edge in each channel and accumulate the water feeding it.
   for (let i = 0; i < marks.length; i += 8) {
     const x = marks[i], y = marks[i+1], a = marks[i+2], b = marks[i+3];
@@ -43,6 +45,7 @@ function collectPools(stroke, gx, gy) {
     }
   }
   const result = [];
+  const strength = stroke.tool === 'wash' ? 0.58 - 0.25*water : undefined;
   for (const {line, edge, feed, variety, radius} of pools.values()) {
     const supply = Math.min(1.5,feed) * (water-0.24)/0.76;
     if (supply < 0.09 + 0.18*variety) continue;
@@ -50,7 +53,7 @@ function collectPools(stroke, gx, gy) {
     const length = Math.min(1600, (radius + 5) * supply * (1.4+6.8*variety));
     result.push({x:-gy*line+gx*edge, y:gx*line+gy*edge,
       radius:width, remaining:length, length, speed:(1.7 + width*(0.9+1.7*variety))*(0.60+0.35*water+0.13*Math.min(1.5,feed)),
-      delay:12+Math.floor(15*(1-variety)+8*(1-water)), color:0});
+      delay:12+Math.floor(15*(1-variety)+8*(1-water)), color:0, strength});
   }
   // Spread the available channels over the stroke, including on large canvases.
   if (result.length <= maxDrops) return result;
@@ -74,7 +77,7 @@ export function makeWaterFlow(art, gx, gy, layer) {
       }
       break;
     }
-    if (!isWetBristle(edit)) break;
+    if (!isWetStroke(edit)) break;
     const pools = collectPools(edit,gx/magnitude,gy/magnitude);
     if (!pools.length) continue;
     const color = addColor(edit.color);
@@ -97,7 +100,7 @@ export function advanceWater(edit, gx, gy, width, height) {
     const radius = drop.radius*(0.62+0.38*wet);
     const step = Math.min(drop.remaining,drop.speed*magnitude*(0.6+0.4*wet));
     edit.marks.push(drop.x+ax*step/2,drop.y+ay*step/2, step/2+radius,radius,
-      ax,ay, 0.12+2.9*wet*wet,drop.color);
+      ax,ay, (0.12+2.9*wet*wet)*(drop.strength ?? 1),drop.color);
     drop.x += ax*step;
     drop.y += ay*step;
     drop.remaining = Math.max(0, drop.remaining-step-(1-magnitude)*drop.speed*0.65);
@@ -115,7 +118,7 @@ export function validWaterFlow(colors,drops,marks) {
   if (!drops.every(d=>d && Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.radius) && d.radius>=1 && d.radius<=18 &&
     Number.isFinite(d.length) && d.length>0 && d.length<=1600 && Number.isFinite(d.remaining) && d.remaining>=0 && d.remaining<=d.length &&
     Number.isFinite(d.speed) && d.speed>0 && d.speed<=60 && Number.isInteger(d.delay) && d.delay>=0 && d.delay<=35 &&
-    validColor(d.color))) return false;
+    (d.strength===undefined || (Number.isFinite(d.strength) && d.strength>0 && d.strength<=1)) && validColor(d.color))) return false;
   for (let i=7; i<marks.length; i+=8) if (!validColor(marks[i])) return false;
   return true;
 }

@@ -3,7 +3,7 @@ import {h} from './vendor/react-ui.js';
 const groups = [
   ['Oils & Acrylics', {flat:'Bristle Flat', rake:'Bristle Rake', knife:'Palette knife'}],
   ['Express Oils', {expressOil:'Oil Flat'}],
-  ['Watercolors', {wash:'Wash', waterBristle:'Bristle Soft'}],
+  ['Watercolors', {wash:'Wash Flat', waterBristle:'Bristle Soft'}],
   ['Inks', {inkPen:'Brush Pen'}],
   ['Pencils', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick'}],
   ['Pastels', {chalk:'Chalk Pastel', oilPastel:'Oil Pastel'}],

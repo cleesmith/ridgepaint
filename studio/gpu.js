@@ -1,15 +1,15 @@
 import {createMixBoard} from './mixer-gpu.js?v=34';
-import {brushTip} from './brush-tip.js?v=34';
+import {brushTip} from './brush-tip.js?v=35';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=34';
+import {createKnife} from './knife.js?v=35';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=34';
+import {mediaTips} from './media-brushes.js?v=35';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -448,8 +448,9 @@ export async function createRenderer(canvas, onLoss) {
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
         paint[5] = stroke.mist ? 2 : Number(stroke.tool === 'airbrush');
-        paint[6] = stroke.tool==='waterBristle' ? stroke.water/100 : stroke.grade ?? 0;
+        paint[6] = stroke.water===undefined ? stroke.grade ?? 0 : stroke.water/100;
         paint[7] = stroke.tool==='waterTrail' ? 8 : tipCodes[stroke.tool] ?? 0;
+        if (stroke.tool==='wash' && stroke.water!==undefined) paint[7] = 9;
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
         paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
         paint[13] = Number(stroke.piledRake === true);
