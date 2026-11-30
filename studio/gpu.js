@@ -1,7 +1,7 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
 import {brushTip} from './brush-tip.js?v=23';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=25';
-import {createSelectionRenderer} from './selection-gpu.js?v=25';
+import {createSelectionRenderer} from './selection-gpu.js?v=26';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=23';
@@ -335,13 +335,15 @@ export async function createRenderer(canvas, onLoss) {
     return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       whenIdle() { return device.queue.onSubmittedWorkDone(); },
       readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
-      async contentBounds(slot) {
+      async contentBounds(slot,region) {
         device.pushErrorScope('validation');
-        const result = selection.bounds(slot);
+        const result = selection.bounds(slot,region);
         const [rect,error] = await Promise.all([result,device.popErrorScope()]);
         if (error) throw new Error('The graphics device could not read this selection.');
         return rect;
       },
+      captureRectangle(slot,rect) { return checkedPatch(()=>selection.rectangle(slot,rect)); },
+      clearRect:selection.clearRect,
       captureContents(slot,rect) { return checkedPatch(()=>selection.capture(slot,rect)); },
       preparePaste(slot,clip) { return checkedPatch(()=>selection.paste(slot,clip)); },
       readClip:selection.readClip,
@@ -364,7 +366,11 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start, transform = null) {
-        if (stroke.tool === 'cut') { this.clear(stroke.layer); return; }
+        if (stroke.tool === 'cut') {
+          if (stroke.rect) selection.clearRect(stroke.layer,stroke.rect);
+          else this.clear(stroke.layer);
+          return;
+        }
         if (stroke.tool === 'paste') {
           const patch=selection.paste(stroke.layer,stroke.clip);
           try { patch.draw(stroke.pose); } finally { patch.dispose(); }
@@ -372,7 +378,12 @@ export async function createRenderer(canvas, onLoss) {
         }
         if (stroke.tool === 'contents') {
           const copy=selection.capture(stroke.layer,stroke.rect);
-          try {copy.draw(stroke.pose);} finally {copy.dispose();}
+          try {
+            if (stroke.partial) {
+              selection.clearRect(stroke.layer,stroke.rect);
+              copy.drawOver(stroke.pose);
+            } else copy.draw(stroke.pose);
+          } finally {copy.dispose();}
           return;
         }
         if (stroke.tool === 'background') {

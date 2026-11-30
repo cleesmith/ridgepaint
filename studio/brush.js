@@ -4,12 +4,12 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=25';
+import {createRenderer} from './gpu.js?v=26';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=25';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=25';
+import {packPainting, closeImages} from './painting-file.js?v=26';
 import {pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -227,7 +227,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if(e.tool==='image') { authored=initialPlacement(e.image.bitmap,docSize); continue; }
       if(e.tool==='transform') { authored=e.pose; continue; }
       if (e.tool === 'cut') {
-        total.splice(0,4,Infinity,Infinity,-Infinity,-Infinity); authored=undefined; continue;
+        if (!e.rect) total.splice(0,4,Infinity,Infinity,-Infinity,-Infinity);
+        authored=undefined; continue;
       }
       if (e.tool === 'paste') {
         authored=undefined;
@@ -243,7 +244,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
         continue;
       }
       if (e.tool === 'contents') {
-        total.splice(0,4,...boundsAfterPlacement(total,e.rect,e.pose,docSize));
+        const moved=boundsAfterPlacement(total,e.rect,e.pose,docSize);
+        if (e.partial) {
+          total[0]=Math.min(total[0],moved[0]); total[1]=Math.min(total[1],moved[1]);
+          total[2]=Math.max(total[2],moved[2]); total[3]=Math.max(total[3],moved[3]);
+        } else total.splice(0,4,...moved);
         authored=undefined;
         continue;
       }
@@ -693,10 +698,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
     placement = session;
     return session;
   }
-  async function startPlacement(source) {
+  async function startPlacement(source,region) {
     const current = renderer, layer = selectedLayer, slot = order.indexOf(layer);
     const pasting = Boolean(source);
-    if (!current || allocating || placement || fileOpen || !layers[layer].visible || !layers[layer].opacity) return null;
+    if (!current || allocating || placement || (fileOpen && !region) || !layers[layer].visible || !layers[layer].opacity) return null;
     if (pasting && layers[layer].alphaLocked) {
       reportLayerError(new Error('Turn off Alpha Lock to paste on this layer.'));
       return null;
@@ -729,11 +734,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
       settleTimer = null;
       cancelAnimationFrame(frame);
       render();
-      const rect=await current.contentBounds(slot);
+      const pixels=await current.contentBounds(slot,region);
+      const rect=region ?? pixels;
+      if (region && !pixels) throw new Error('No paint in that box. Drag around part of the active layer.');
       checkConnection();
       if (!rect && !pasting) throw new Error('This layer has no visible pixels to select.');
       const basePose=rect && {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scale:1,scaleY:1,angle:0};
-      if (rect) { base=await current.captureContents(slot,rect); checkConnection(); }
+      if (rect) {
+        base=region ? await current.captureRectangle(slot,rect) : await current.captureContents(slot,rect);
+        checkConnection();
+      }
       if (pasting) { stamp=await current.preparePaste(slot,clip); checkConnection(); }
       const size=clip ?? rect;
       const scale=pasting ? Math.max(1/64,Math.min(1,docSize.width/size.width,docSize.height/size.height)) : 1;
@@ -744,6 +754,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       } : basePose;
       let shown=pasting ? null : initial, waiting=false;
       function restoreBase() {
+        if (region) {base.restore();return;}
         if (!base) { current.clear(slot); return; }
         if (pasting && shown && base.restoreWithin) {
           const sourceRect={x:0,y:0,width:size.width,height:size.height};
@@ -760,9 +771,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
         shown=pose;
       }
       const session={contents:true,pasting,layer,bitmap:size,pose:initial,mapping:view.mapping,release,
-        canCut:!layers[layer].alphaLocked,
+        locked:Boolean(region && layers[layer].alphaLocked),canCut:!layers[layer].alphaLocked,
         preview(pose) {
-          if (placement!==session || allocating) return;
+          if (placement!==session || allocating || session.locked) return;
           session.pose=pose;
           if (!waiting) requestFrame();
         },
@@ -783,7 +794,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
             else if (!apply && (pasting ? shown : shown!==initial)) restoreBase();
             if (apply && (pasting || !samePlacement(initial,session.pose))) {
               discardFuture();
-              const payload=pasting ? {tool:'paste',clip} : {tool:'contents',rect};
+              const payload=pasting ? {tool:'paste',clip} : {tool:'contents',rect,partial:region?true:undefined};
               history.push({...payload,layer,pose:session.pose,marks:[],drawn:0});
               historyState();
             }
@@ -795,17 +806,23 @@ export function startStudio(canvas, initialLayers, callbacks) {
           allocating=true;
           try {
             if (shown!==session.pose) draw(session.pose);
-            const area=samePlacement(shown,initial) ? rect : await current.contentBounds(slot);
-            checkConnection();
-            if (!area) throw new Error('Move the selection onto the canvas before copying.');
-            const copied=await current.readClip(slot,area,events.signal);
+            let area,copied;
+            if (region) {
+              ({area,clip:copied}=await base.copy(shown,events.signal));
+            } else {
+              area=samePlacement(shown,initial) ? rect : await current.contentBounds(slot);
+              checkConnection();
+              if (!area) throw new Error('Move the selection onto the canvas before copying.');
+              copied=await current.readClip(slot,area,events.signal);
+            }
             checkConnection();
             copied.wet=Boolean(copied.depth && layerArt(layer).some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet));
             copied.piled=Boolean(copied.depth && piledLayers.has(layer));
             if (cut) {
-              current.clear(slot);
+              if (region) {base.restore();current.clearRect(slot,rect);}
+              else current.clear(slot);
               discardFuture();
-              history.push({tool:'cut',layer,marks:[],drawn:0});
+              history.push({tool:'cut',layer,rect:region,marks:[],drawn:0});
               historyState();
             } else if (shown!==initial) restoreBase();
             clipboard={clip:copied,rect:area,documentKey};
@@ -903,7 +920,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     } finally { allocating = false; }
   }
   connect();
-  return {undo, redo, view, startTransform, startContents:()=>startPlacement(null), removeBackground,
+  return {undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
     startPaste:(source='clipboard')=>startPlacement(source),
     hasClipboard:()=>Boolean(clipboard),
     pixelFootprint(x,y) {

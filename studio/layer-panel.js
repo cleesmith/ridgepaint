@@ -10,6 +10,7 @@ const paths = {
   duplicate: 'M8 8h12v12H8zM16 5V3H3v13h2',
   delete: 'M4 6h16m-12 0V3h8v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
   paste:'M8 5H4v16h16V5h-4 M8 3h8v4H8z',
+  rectangle:'M3 5h18v14H3z',
   contents:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   transform: 'M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4zM8 6h8M6 8v8m12-8v8M8 18h8',
   visible: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
@@ -30,7 +31,7 @@ function selectName(input) {
   }
 }
 
-export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onSelectContents, onPaste, onBackground, onClose}) {
+export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onSelectContents, onRectangle, onPaste, onBackground, onClose}) {
   const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -113,6 +114,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     if (name !== 'up' && name !== 'down') setActionsFor(null);
     if (name === 'rename') beginRename(selected);
     else if (name === 'paste') onPaste();
+    else if (name === 'rectangle') onRectangle();
     else if (name === 'contents') onSelectContents();
     else if (name === 'transform') onTransform();
     else if (name === 'background') onBackground();
@@ -154,6 +156,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
     ['duplicate','Duplicate',false],
     ['contents','Select',!active.visible || !active.opacity],
+    ['rectangle','Rectangle Select',!active.visible || !active.opacity],
     ['paste','Paste',!active.visible || !active.opacity || active.alphaLocked],
     ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
     ['background','Remove Background…',!active.visible || active.alphaLocked],

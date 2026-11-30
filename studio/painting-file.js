@@ -12,8 +12,8 @@ const wetSignature = 'RIDGEPT5';
 const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
 const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9', bodySignature='RIDGEPTA';
-const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature];
+const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD', rectangleSignature='RIDGEPTE';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -45,7 +45,7 @@ export function packPainting(project) {
   const {width,height,dpi} = size;
   const pieces = [], clipIds = new Map();
   const edits = [...history, ...future.toReversed()].map(edit => {
-    if (edit.tool === 'cut') return {tool:'cut',layer:edit.layer};
+    if (edit.tool === 'cut') return {tool:'cut',layer:edit.layer,rect:edit.rect};
     if (edit.tool === 'paste') {
       const {clip,layer,pose}=edit;
       const entry={tool:'paste',layer,pose,asset:clipIds.get(clip)};
@@ -58,7 +58,7 @@ export function packPainting(project) {
       }
       return entry;
     }
-    if (edit.tool === 'contents') return {tool:'contents', layer:edit.layer, rect:edit.rect, pose:edit.pose};
+    if (edit.tool === 'contents') return {tool:'contents', layer:edit.layer, rect:edit.rect, pose:edit.pose, partial:edit.partial};
     if (edit.tool === 'background') {
       pieces.push(edit.mask);
       return {tool:'background',layer:edit.layer,bytes:edit.mask.byteLength};
@@ -93,7 +93,8 @@ export function packPainting(project) {
   if ((usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
-  const signature = usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const usesRectangle=edits.some(e=>(e.tool==='contents' && e.partial) || (e.tool==='cut' && e.rect));
+  const signature = usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -151,7 +152,8 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsSelections = header===selectionSignature || header===clipboardSignature;
+  const supportsClipboard = header===clipboardSignature || header===rectangleSignature;
+  const supportsSelections = header===selectionSignature || supportsClipboard;
   const supportsPixels = header===pixelSignature || supportsSelections;
   const supportsBody = header === bodySignature || supportsPixels;
   const supportsPiled = header === piledSignature || supportsBody;
@@ -172,6 +174,10 @@ export async function unpackPainting(blob, maxDimension) {
     else delete layer.name;
   }
   const edits = [];
+  function checkRect(r) {
+    expect(r && integer(r.x,0,p.size.width-1) && integer(r.y,0,p.size.height-1) &&
+      integer(r.width,1,p.size.width-r.x) && integer(r.height,1,p.size.height-r.y));
+  }
   function checkPose(t) {
     expect(t && within(t.x,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) &&
           within(t.y,Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER) && within(t.scale,minScale,maxScale) && within(t.scaleY,minScale,maxScale) && within(t.angle,-Math.PI,Math.PI));
@@ -200,9 +206,14 @@ export async function unpackPainting(blob, maxDimension) {
         edits.push({tool:'flow',layer:e.layer,box:e.box,marks:e.marks,drawn:0,alphaLocked:e.alphaLocked});continue;
       }
       if (e.tool === 'cut' || e.tool === 'paste') {
-        expect(header===clipboardSignature);
+        expect(supportsClipboard);
         selectedContents.add(e.layer);
         const edit={tool:e.tool,layer:e.layer,marks:[],drawn:0};
+        if (e.tool==='cut' && e.rect!==undefined) {
+          expect(header===rectangleSignature);
+          checkRect(e.rect);
+          edit.rect=e.rect;
+        }
         if (e.tool==='paste') {
           checkPose(e.pose);
           if (e.bitmap) {
@@ -229,11 +240,11 @@ export async function unpackPainting(blob, maxDimension) {
       }
       if (e.tool === 'contents') {
         const r=e.rect, t=e.pose;
-        expect(supportsSelections && r && integer(r.x,0,p.size.width-1) && integer(r.y,0,p.size.height-1) &&
-          integer(r.width,1,p.size.width-r.x) && integer(r.height,1,p.size.height-r.y));
+        expect(supportsSelections && (e.partial===undefined || (header===rectangleSignature && e.partial===true)));
+        checkRect(r);
         checkPose(t);
         selectedContents.add(e.layer);
-        edits.push({tool:'contents',layer:e.layer,rect:r,pose:t,marks:[],drawn:0}); continue;
+        edits.push({tool:'contents',layer:e.layer,rect:r,pose:t,partial:e.partial,marks:[],drawn:0}); continue;
       }
       if (e.tool === 'transform') {
         const t = e.pose;

@@ -2,18 +2,19 @@ import {writeDeviceImage} from './clipboard.js?v=25.1';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
 import {freshPaint} from './pigments.js?v=20';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=25.1';
+import {LayerPanel} from './layer-panel.js?v=26';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
-import {TransformControls} from './transform-controls.js?v=25';
+import {RectangleSelect} from './rectangle-select.js?v=26';
+import {TransformControls} from './transform-controls.js?v=26';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=25.1';
-import {FilePanel} from './file-panel.js?v=25';
+import {startStudio} from './brush.js?v=26';
+import {FilePanel} from './file-panel.js?v=26';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 25.1';
+const release = 'Stage 26';
 const sizeKey = tool => ['pencil', 'charcoal', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -29,6 +30,7 @@ function App() {
   const [transform, setTransform] = useState(null);
   const [clipBusy,setClipBusy]=useState(false), [clipMessage,setClipMessage]=useState('');
   const copying=useRef(false), copyNumber=useRef(0);
+  const [choosingRect,setChoosingRect]=useState(false);
   const [removing,setRemoving] = useState(false);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [paint,setPaint]=useState(freshPaint), [tiltNotice,setTiltNotice]=useState('');
@@ -75,7 +77,10 @@ function App() {
         setOpen(null);
         return true;
       },
-      status: (kind, text) => setStatus({kind, text}),
+      status: (kind, text) => {
+        if (kind!=='ready') setChoosingRect(false);
+        setStatus({kind,text});
+      },
       history: (undo, redo) => setButtons([undo, redo]),
       input: text => { if (input.current) input.current.textContent = text; }
     });
@@ -190,7 +195,7 @@ function App() {
         engine.current?.setLightAngle(value);
       }}), h('output', null, lightAngle + '°')));
   async function paste(source) {
-    if (copying.current || transform || removing || layerBusy) return;
+    if (copying.current || choosingRect || transform || removing || layerBusy) return;
     setClipMessage('');
     ++copyNumber.current;
     const session=await engine.current.startPaste(source);
@@ -226,7 +231,7 @@ function App() {
       if (!e.repeat) copySelection(key==='x');
     }
     function nativePaste(e) {
-      if (editable(e) || removing || transform || layerBusy || (open && open!=='layers')) return;
+      if (editable(e) || choosingRect || removing || transform || layerBusy || (open && open!=='layers')) return;
       const isImage=item=>item.type==='image/png' || item.type==='image/jpeg';
       const file=[...(e.clipboardData?.files ?? [])].find(isImage) ??
         [...(e.clipboardData?.items ?? [])].find(item=>item.kind==='file' && isImage(item))?.getAsFile();
@@ -238,13 +243,17 @@ function App() {
     document.addEventListener('keydown',keys);
     document.addEventListener('paste',nativePaste);
     return ()=>{document.removeEventListener('keydown',keys);document.removeEventListener('paste',nativePaste);};
-  },[transform,removing,layerBusy,open]);
+  },[transform,choosingRect,removing,layerBusy,open]);
   const panel = open === 'layers' && h(LayerPanel,{
     layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
     updateLayers,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
     onPaste:paste,
+    onRectangle:()=>{
+      ++copyNumber.current; setClipMessage(''); setLayerError('');
+      setOpen(null); setChoosingRect(true);
+    },
     onSelectContents:async()=>{
       ++copyNumber.current; setClipMessage('');
       const session = await engine.current.startContents();
@@ -263,9 +272,15 @@ function App() {
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
         className:brush==='pixel'?'pixel-tool':undefined,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
-      brush==='pixel' && !open && !removing && !transform && h('span',{ref:pixelCursor,hidden:true,className:'pixel-cursor','aria-hidden':true}),
+      brush==='pixel' && !open && !removing && !choosingRect && !transform && h('span',{ref:pixelCursor,hidden:true,className:'pixel-cursor','aria-hidden':true}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
-    removing ? h(BackgroundControls,{studio:engine.current,name:layerName(layers[selected],selected),close:()=>{
+    choosingRect ? h(RectangleSelect,{studio:engine.current,busy:layerBusy,error:layerError,release,cancel:()=>{
+      setChoosingRect(false);setLayerError('');
+      requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
+    },select:async rect=>{
+      const session=await engine.current.startContents(rect);
+      if (session) {setChoosingRect(false);setTransform(session);}
+    }}) : removing ? h(BackgroundControls,{studio:engine.current,name:layerName(layers[selected],selected),close:()=>{
       setRemoving(false);requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : transform ? h(TransformControls,{session:transform,release,copySelection,clipBusy,clipMessage,name:layerName(layers[transform.layer],transform.layer),finish:apply=>{
       if (copying.current) return;
