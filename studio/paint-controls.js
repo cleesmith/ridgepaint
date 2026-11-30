@@ -1,5 +1,5 @@
 import {h,useState} from './vendor/react-ui.js';
-import {pigments,finishes,downhill} from './pigments.js?v=34';
+import {pigments,finishes,downhill} from './pigments.js?v=36';
 
 export function PigmentPanel({paint,update,close,colorOnly=false}) {
   const p=paint.current, [name,setName]=useState(p.name);

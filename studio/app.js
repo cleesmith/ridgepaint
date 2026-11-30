@@ -1,12 +1,12 @@
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=35';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=36';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
 import {defaultWater, isWaterBrush} from './watercolor.js?v=35';
-import {isMediaTip} from './media-brushes.js?v=35';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=36';
 import {isPastel} from './pastel.js?v=30';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=34';
-import {freshPaint} from './pigments.js?v=34';
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=36';
+import {freshPaint} from './pigments.js?v=36';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
 import {LayerPanel} from './layer-panel.js?v=34';
 import {BackgroundControls} from './background-controls.js?v=23';
@@ -14,13 +14,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=35';
-import {FilePanel} from './file-panel.js?v=35';
+import {startStudio} from './brush.js?v=36';
+import {FilePanel} from './file-panel.js?v=36';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 35';
+const release = 'Stage 36';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -58,7 +58,7 @@ function App() {
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
   const actions = useRef({pixel:'erase',other:'paint'});
-  const [sizes, setSizes] = useState({paint: 18, wash: 80, waterBristle: 99, inkPen: 12, expressOil: 64, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
+  const [sizes, setSizes] = useState({paint: 18, wash: 80, waterBristle: 99, inkPen: 12, dipPen: 100, expressOil: 64, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isAirbrush = brush === 'airbrush';
@@ -68,6 +68,8 @@ function App() {
   const pastel = isPastel(brush);
   const mediaTip = isMediaTip(brush);
   const watercolor = isWaterBrush(brush);
+  const waterKey = brush === 'dipPen' ? 'inkWater' : 'water';
+  const water = paint[waterKey] ?? (brush === 'dipPen' ? defaultInkWater : defaultWater);
   const isMonochrome = isPencil || isCharcoal;
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
@@ -248,10 +250,10 @@ function App() {
           h('input', {type: 'color', 'aria-label': 'Canvas fill color', value: fillColor,
             onChange: e => setFillColor(e.target.value)}))),
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
-    watercolor && h('label',{className:'property'},'Water',
-      h('input',{type:'range',min:0,max:100,value:paint.water ?? defaultWater,
-        onChange:e=>engine.current.setPaint({...paint,water:Number(e.target.value)})}),
-      h('output',null,(paint.water ?? defaultWater)+'%')),
+    (watercolor || brush === 'dipPen') && h('label',{className:'property'},'Water',
+      h('input',{type:'range',min:0,max:100,value:water,
+        onChange:e=>engine.current.setPaint({...paint,[waterKey]:Number(e.target.value)})}),
+      h('output',null,water+'%')),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
     !isMonochrome && !pastel && !mediaTip && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,

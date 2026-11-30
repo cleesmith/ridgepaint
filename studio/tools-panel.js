@@ -4,7 +4,7 @@ const groups = [
   ['Oils & Acrylics', {flat:'Bristle Flat', rake:'Bristle Rake', knife:'Palette knife'}],
   ['Express Oils', {expressOil:'Oil Flat'}],
   ['Watercolors', {wash:'Wash Flat', waterBristle:'Bristle Soft'}],
-  ['Inks', {inkPen:'Brush Pen'}],
+  ['Inks', {inkPen:'Brush Pen', dipPen:'Dip Pen'}],
   ['Pencils', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick'}],
   ['Pastels', {chalk:'Chalk Pastel', oilPastel:'Oil Pastel'}],
   ['Markers', {round:'Bullet Marker'}],

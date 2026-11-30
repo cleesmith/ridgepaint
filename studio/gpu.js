@@ -1,15 +1,15 @@
 import {createMixBoard} from './mixer-gpu.js?v=34';
-import {brushTip} from './brush-tip.js?v=35';
+import {brushTip} from './brush-tip.js?v=36';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=35';
+import {createKnife} from './knife.js?v=36';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=35';
+import {mediaTips} from './media-brushes.js?v=36';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 

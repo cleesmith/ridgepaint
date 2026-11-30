@@ -87,6 +87,20 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
   }
+  if (ink.medium == 10.0) {
+    let water = ink.graphite;
+    let radius = length(vertex.local);
+    let aa = clamp(fwidth(radius) * 0.5, 0.008, 0.75);
+    // Slight variations follow the paper, so neighboring dabs share one ink edge.
+    let p = vertex.paperPoint;
+    let edge = 0.024 * sin(0.31*p.x + 0.19*p.y + sin(0.15*p.y))
+             + 0.018 * sin(0.17*p.x - 0.43*p.y);
+    let face = 1.0 - smoothstep(1.0-aa, 1.0+aa, radius + edge);
+    let pool = mix(1.0, 0.48 + 0.52*smoothstep(-0.9, 0.5, vertex.local.y), water);
+    let density = mix(6.5, 0.85, water)*pool;
+    let coverage = face*(1.0 - exp(-vertex.deposit*density));
+    return PaintDab(vec4f(ink.rgb, coverage), 0.0);
+  }
   if (ink.medium == 9.0) {
     let water = ink.graphite;
     let q = vertex.local * vertex.local;
