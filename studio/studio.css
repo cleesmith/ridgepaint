@@ -80,7 +80,9 @@ canvas.pixel-tool { image-rendering: pixelated; }
 .transform-corner { position: absolute; display: grid; place-items: center; width: 34px; height: 34px; transform: translate(-50%,-50%); }
 .transform-corner::after { content: ''; width: 12px; height: 12px; border: 2px solid #263b31; border-radius: 2px; background: white; }
 .transform-release { color: #333; white-space: nowrap; }
-.transform-controls { gap: 8px; }
+.transform-controls { gap: 8px; flex-wrap: nowrap; min-width: 0; overflow-x: auto; white-space: nowrap; }
+.transform-controls > :is(button, .transform-actions, small) { flex-shrink: 0; }
+@media (max-width: 950px) { .transform-hint { display: none; } }
 .transform-hint { color: #465b4c; margin-inline: 4px; }
 .transform-actions { display: flex; gap: 6px; margin-left: auto; }
 .apply-placement { color: white; background: #304c3a; }
@@ -111,7 +113,7 @@ canvas.pixel-tool { image-rendering: pixelated; }
 @media(pointer:coarse) { .layer-alpha-lock { min-height: 40px; } }
 .layer-opacity input { grid-column: 1 / -1; display: block; width: 100%; }
 .layer-opacity output { text-align: right; }
-#layer-action-tray { position: fixed; z-index: 2; visibility: hidden; width: min(182px, calc(100vw - 12px)); padding: 3px;
+#layer-action-tray { position: fixed; z-index: 2; visibility: hidden; width: max-content; min-width: min(182px, calc(100vw - 12px)); max-width: calc(100vw - 12px); padding: 3px;
   border: 1px solid #b8c3b8; border-radius: 7px; background: #f8f9f4; box-shadow: 0 3px 12px #25392f26;
   max-height: min(74dvh,var(--panel-room,74dvh)); overflow-y: auto; overscroll-behavior: contain; }
 #layer-action-tray[data-side] { visibility: visible; }
@@ -121,7 +123,7 @@ canvas.pixel-tool { image-rendering: pixelated; }
   #layer-action-tray[data-side] { animation: layer-tray-in 110ms ease-out; }
   @keyframes layer-tray-in { from { opacity: 0; transform: translateX(var(--tray-offset)); } }
 }
-#layer-action-tray button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px;
+#layer-action-tray button { white-space: nowrap; display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px;
   background: transparent; border: 0; padding: 3px 7px; text-align: left; border-radius: 4px; }
 #layer-action-tray button:not(:disabled):hover, #layer-action-tray button:focus-visible { background: #e7ece4; }
 @media(pointer:coarse) {

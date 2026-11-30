@@ -20,7 +20,7 @@ const paths = {
 function icon(name) {
   return h('svg', {viewBox:'0 0 24 24', width:18, height:18, fill:'none', stroke:'currentColor',
     strokeWidth:name === 'more' ? 3.5 : 1.7, strokeLinecap:'round', strokeLinejoin:'round',
-    'aria-hidden':true, focusable:'false'}, h('path',{d:paths[name==='device'?'paste':name]}));
+    'aria-hidden':true, focusable:'false'}, h('path',{d:paths[name]}));
 }
 
 function selectName(input) {
@@ -112,7 +112,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
   function action(name) {
     if (name !== 'up' && name !== 'down') setActionsFor(null);
     if (name === 'rename') beginRename(selected);
-    else if (name === 'paste' || name === 'device') onPaste(name==='paste'?'local':'device');
+    else if (name === 'paste') onPaste();
     else if (name === 'contents') onSelectContents();
     else if (name === 'transform') onTransform();
     else if (name === 'background') onBackground();
@@ -153,9 +153,8 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['rename','Rename',false],
     ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
     ['duplicate','Duplicate',false],
-    ['contents','Select Layer Contents',!active.visible || !active.opacity],
+    ['contents','Select',!active.visible || !active.opacity],
     ['paste','Paste',!active.visible || !active.opacity || active.alphaLocked],
-    ...(studio?.hasClipboard?.() ? [['device','Paste from Device…',!active.visible || !active.opacity || active.alphaLocked]] : []),
     ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
     ['background','Remove Background…',!active.visible || active.alphaLocked],
     ['delete','Delete',false]

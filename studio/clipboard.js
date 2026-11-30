@@ -43,14 +43,31 @@ export function writeDeviceImage(clipPromise) {
   catch { return Promise.resolve(false); }
 }
 
-export async function readDeviceImage() {
-  if (!navigator.clipboard?.read) throw new Error('Use your device’s Paste command to paste an image.');
-  let items;
-  try { items=await navigator.clipboard.read(); }
-  catch { throw new Error('Clipboard access was declined. You can try Paste from Device again.'); }
-  for (const item of items) {
-    const type=['image/png','image/jpeg'].find(t=>item.types.includes(t));
-    if (type) return item.getType(type);
+async function readDeviceImage(tabCopy) {
+  if (navigator.clipboard?.read) {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const type = ['image/png','image/jpeg'].find(t => item.types.includes(t));
+        if (type) return await item.getType(type);
+      }
+    } catch {
+      if (tabCopy) return null;
+      throw new Error('Clipboard access was declined. Use your device’s Paste command or allow clipboard access.');
+    }
+    if (!tabCopy) throw new Error('Copy an image first.');
+  } else if (!tabCopy) {
+    throw new Error('Use your device’s Paste command to paste an image.');
   }
-  throw new Error('Copy an image to the device clipboard first.');
+  return null;
+}
+
+export async function pasteClip(source, tabCopy, decode) {
+  if (source === 'local' && tabCopy) return tabCopy;
+  const image = source.nativeImage ?? (source instanceof Blob ? source : await readDeviceImage(tabCopy));
+  if (!image) return tabCopy;
+  const clip = await decode(image);
+  if (tabCopy && clip.width === tabCopy.width && clip.height === tabCopy.height &&
+      clip.color.every((byte,i) => byte === tabCopy.color[i])) return tabCopy;
+  return clip;
 }

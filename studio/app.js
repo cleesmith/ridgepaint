@@ -1,19 +1,19 @@
-import {writeDeviceImage} from './clipboard.js?v=25';
+import {writeDeviceImage} from './clipboard.js?v=25.1';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=20';
 import {freshPaint} from './pigments.js?v=20';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=25';
+import {LayerPanel} from './layer-panel.js?v=25.1';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {TransformControls} from './transform-controls.js?v=25';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=25';
+import {startStudio} from './brush.js?v=25.1';
 import {FilePanel} from './file-panel.js?v=25';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 25';
+const release = 'Stage 25.1';
 const sizeKey = tool => ['pencil', 'charcoal', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {

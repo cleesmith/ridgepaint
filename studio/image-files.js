@@ -10,10 +10,14 @@ export async function imageType(blob) {
   throw new Error('Choose a RidgePaint, PNG, or JPEG file.');
 }
 
-export async function openImage(blob, size = letter) {
+export async function openImage(blob, size = letter, keepOriginalSize) {
   const type = await imageType(blob);
   const source = blob.slice(0, blob.size, type);
   let bitmap = await createImageBitmap(source);
+  // A copy from this tab may carry editable paint depth at its original resolution.
+  if (bitmap.width === keepOriginalSize?.width && bitmap.height === keepOriginalSize?.height) {
+    return {blob: source, bitmap};
+  }
   const scale = Math.min(1, size.width / bitmap.width, size.height / bitmap.height);
   if (scale < 1) {
     const original = bitmap;

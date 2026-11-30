@@ -10,8 +10,8 @@ import {selectBackground} from './background-gpu.js?v=25';
 
 import {createNavigation} from './navigation.js?v=22.1';
 import {packPainting, closeImages} from './painting-file.js?v=25';
-import {readDeviceImage} from './clipboard.js?v=25';
-import {openImage, printResolution} from './image-files.js?v=25';
+import {pasteClip} from './clipboard.js?v=25.1';
+import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
@@ -713,24 +713,15 @@ export function startStudio(canvas, initialLayers, callbacks) {
     function release() { base?.dispose(); stamp?.dispose(); }
     try {
       let clip, anchor;
-      if (source === 'local' && clipboard) {
-        clip=clipboard.clip;
-        if (clipboard.documentKey === documentKey) anchor=clipboard.rect;
-      } else if (pasting) {
-        // Read immediately while the Paste button's user activation is available.
-        const blob=source.nativeImage ?? (source instanceof Blob ? source : await readDeviceImage());
-        checkConnection();
-        const {bitmap}=await openImage(blob,docSize);
-        try { checkConnection(); clip=await current.bitmapClip(bitmap,events.signal); }
-        finally { bitmap.close(); }
-        // A native paste event supplies a flat image. Restore our richer copy only
-        // when the actual pixels still match, even after switching applications.
-        const local=clipboard?.clip;
-        if (source.nativeImage && local && clip.width===local.width && clip.height===local.height &&
-            clip.color.every((byte,i)=>byte===local.color[i])) {
-          clip=local;
-          if (clipboard.documentKey===documentKey) anchor=clipboard.rect;
-        }
+      if (pasting) {
+        const local = clipboard?.clip;
+        clip = await pasteClip(source, local, async blob => {
+          checkConnection();
+          const {bitmap} = await openImage(blob, docSize, local);
+          try { checkConnection(); return await current.bitmapClip(bitmap,events.signal); }
+          finally { bitmap.close(); }
+        });
+        if (clip === local && clipboard?.documentKey === documentKey) anchor = clipboard.rect;
       }
       if (lightInFlight) await lightInFlight;
       checkConnection();
@@ -913,7 +904,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   connect();
   return {undo, redo, view, startTransform, startContents:()=>startPlacement(null), removeBackground,
-    startPaste:(source='local')=>startPlacement(source),
+    startPaste:(source='clipboard')=>startPlacement(source),
     hasClipboard:()=>Boolean(clipboard),
     pixelFootprint(x,y) {
       const map = view.mapping(), point = map.toPaper(x,y);
