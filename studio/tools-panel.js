@@ -1,12 +1,16 @@
 import {h} from './vendor/react-ui.js';
 
 const groups = [
-  ['Oils & acrylics', {round:'Round', flat:'Bristle Flat', rake:'Bristle Rake', knife:'Palette knife'}],
-  ['Drawing', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick', pixel:'Square Pixel'}],
+  ['Oils & Acrylics', {flat:'Bristle Flat', rake:'Bristle Rake', knife:'Palette knife'}],
+  ['Express Oils', {expressOil:'Oil Flat'}],
+  ['Watercolors', {wash:'Wash'}],
+  ['Inks', {inkPen:'Brush Pen'}],
+  ['Pencils', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick'}],
   ['Pastels', {chalk:'Chalk Pastel', oilPastel:'Oil Pastel'}],
-  ['Spray', {airbrush:'Airbrush'}]
+  ['Markers', {round:'Bullet Marker'}],
+  ['Airbrushes', {airbrush:'Airbrush'}]
 ];
-const names = Object.assign({}, ...groups.map(([, brushes]) => brushes));
+const names = Object.assign({pixel:'Square Pixel'}, ...groups.map(([, brushes]) => brushes));
 export const brushLabel = id => names[id];
 const prefsKey = 'ridgepaint.brushes.v1';
 export function brushLists() {
@@ -31,7 +35,7 @@ export function ToolsPanel({brush, action, choose, changeAction, lists, favorite
     onKeyDown:e=>{if(e.key==='Escape'){e.stopPropagation();close();}}},
     h('div',{className:'tools-head'},h('strong',null,'Tools'),
       h('button',{type:'button',onClick:close,'aria-label':'Close Tools',title:'Close Tools (F3)'},'×')),
-    ...groups.map(([title,items])=>buttons(title,brushes(Object.keys(items)))),
+    h('div',{className:'media-families'},...groups.map(([title,items])=>buttons(title,brushes(Object.keys(items))))),
     h('details',{className:'brush-lists'},h('summary',null,'Favorites & recent'),
       h('button',{type:'button',onClick:favorite,'aria-pressed':starred},
         (starred?'Unfavorite ':'Favorite ')+brushLabel(brush)),
@@ -39,5 +43,5 @@ export function ToolsPanel({brush, action, choose, changeAction, lists, favorite
       lists.recent.length>0 && buttons('Recent',brushes(lists.recent))),
     buttons('Brush actions',['paint','erase','smudge'].map((id,i)=>[
       ['Paint','Erase','Smudge'][i],()=>changeAction(id),brush!=='knife' && action===id,brush==='knife'])),
-    buttons('Canvas tools',commands));
+    buttons('Canvas tools',[...brushes(['pixel']),...commands]));
 }

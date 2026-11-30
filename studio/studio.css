@@ -172,3 +172,7 @@ canvas.mixing-pad { width: 100%; height: auto; aspect-ratio: 272 / 160; border-r
 .tools-panel button[aria-pressed=true] { background:#304c3a; color:white; border-color:#304c3a; }
 .brush-lists { border-block:1px solid #c7cec6; padding:5px 0; }
 .brush-lists summary { cursor:pointer; padding:5px 0; margin:0; }
+
+.media-families { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:10px; }
+.media-families .tools-grid { display:flex; flex-wrap:wrap; }
+.media-families .tools-grid button { flex:1 0 auto; max-width:100%; }

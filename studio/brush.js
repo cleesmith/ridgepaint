@@ -4,17 +4,18 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=31';
-import {createRenderer} from './gpu.js?v=32';
+import {createRenderer} from './gpu.js?v=33';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=27';
 
 import {createNavigation} from './navigation.js?v=32';
-import {packPainting, closeImages} from './painting-file.js?v=31';
+import {packPainting, closeImages} from './painting-file.js?v=33';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPastel, isPastel} from './pastel.js?v=30';
+import {createMediaStroke,isMediaTip} from './media-brushes.js?v=33';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const defaultRakeThickness = 80;
@@ -68,6 +69,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   function brushThickness() {
+    if(brushKind==='wash' || brushKind==='inkPen') return 0;
+    if(brushKind==='expressOil') return 42;
     if(brushKind==='flat') return paint.flatThickness ?? 70;
     return brushKind==='rake' ? rakeThickness : thickness;
   }
@@ -525,12 +528,14 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (brushKind === 'rake' && stroke.thickness > 0) stroke.piledRake = true;
       stroke.loadedBristles = true;
     }
-    if(action==='paint' && !isPastel(brushKind) && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
+    if(action==='paint' && !isPastel(brushKind) && !isMediaTip(brushKind) && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
         (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};
     if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
-    if (brushKind === 'pencil') {
+    if (isMediaTip(brushKind)) {
+      dryStroke = createMediaStroke(addDryMark, brushKind);
+    } else if (brushKind === 'pencil') {
       stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
       dryStroke = createPencil(addDryMark);
     } else if (brushKind === 'charcoal') {

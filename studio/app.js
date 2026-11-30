@@ -1,7 +1,8 @@
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=32';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=33';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
+import {isMediaTip} from './media-brushes.js?v=33';
 import {isPastel} from './pastel.js?v=30';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=30';
 import {freshPaint} from './pigments.js?v=29';
@@ -12,14 +13,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=32';
-import {FilePanel} from './file-panel.js?v=31';
+import {startStudio} from './brush.js?v=33';
+import {FilePanel} from './file-panel.js?v=33';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 32';
-const sizeKey = tool => ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
+const release = 'Stage 33';
+const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -56,7 +57,7 @@ function App() {
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
   const actions = useRef({pixel:'erase',other:'paint'});
-  const [sizes, setSizes] = useState({paint: 18, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
+  const [sizes, setSizes] = useState({paint: 18, wash: 80, inkPen: 12, expressOil: 64, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isAirbrush = brush === 'airbrush';
@@ -64,6 +65,7 @@ function App() {
   const isCharcoal = brush === 'charcoal';
   const isKnife = brush === 'knife';
   const pastel = isPastel(brush);
+  const mediaTip = isMediaTip(brush);
   const isMonochrome = isPencil || isCharcoal;
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
@@ -246,7 +248,7 @@ function App() {
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
-    !isMonochrome && !pastel && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
+    !isMonochrome && !pastel && !mediaTip && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
       'aria-label': 'Brush thickness', value: thickness, onChange: e => {
         const value = +e.target.value;
         setThickness(value);
@@ -352,7 +354,7 @@ function App() {
       action === 'paint' && !isMonochrome && !isKnife && h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
-        open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel,update:value=>engine.current.setPaint(value),close:()=>{
+        open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel || mediaTip,update:value=>engine.current.setPaint(value),close:()=>{
           setOpen(null);pigmentButton.current?.focus();
         }})),
       h('div',{className:'layers mixer-picker'},
@@ -388,7 +390,7 @@ function App() {
       isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
         onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
         ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))),
-      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: isAirbrush || isPencil || brush==='pixel' ? 1 : 3, max: isAirbrush ? 100 : pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
+      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3, max: mediaTip || isAirbrush ? 100 : pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
         'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
           setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),

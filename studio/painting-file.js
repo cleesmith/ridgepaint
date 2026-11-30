@@ -6,6 +6,7 @@ import {minScale, maxScale} from './layer-placement.js?v=24';
 import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=25';
 
+import {isMediaTip} from './media-brushes.js?v=33';
 import {isPastel} from './pastel.js?v=30';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
@@ -16,8 +17,8 @@ const paletteSignature = 'RIDGEPT6';
 const rakeSignature = 'RIDGEPT7';
 const impastoSignature='RIDGEPT8', piledSignature='RIDGEPT9', bodySignature='RIDGEPTA';
 const pixelSignature='RIDGEPTB', selectionSignature='RIDGEPTC', clipboardSignature='RIDGEPTD', rectangleSignature='RIDGEPTE', freehandSignature='RIDGEPTF', loadedSignature='RIDGEPTG';
-const pastelSignature='RIDGEPTH', mistSignature='RIDGEPTI';
-const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature];
+const pastelSignature='RIDGEPTH', mistSignature='RIDGEPTI', mediaSignature='RIDGEPTJ';
+const signatures = [originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -94,15 +95,16 @@ export function packPainting(project) {
   const usesPixels = edits.some(e => e.tool === 'pixel' || e.tool === 'background');
   const usesSelection = edits.some(e => e.tool === 'contents');
   const usesClipboard = edits.some(e=>e.tool==='paste' || e.tool==='cut');
+  const usesMediaTips = edits.some(e => isMediaTip(e.tool));
   const usesMist = edits.some(e => e.mist);
   const usesPastels = edits.some(e => isPastel(e.tool));
-  if ((usesMist || usesPastels || usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  if ((usesMediaTips || usesMist || usesPastels || usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
   const usesRectangle=edits.some(e=>(e.tool==='contents' && e.partial) || (e.tool==='cut' && e.rect));
   const usesFreehand=edits.some(e=>(e.tool==='contents' || e.tool==='cut') && e.rect?.path);
   const usesLoadedBristles = edits.some(e => e.loadedBristles || e.bitmap?.loadedBristles);
-  const signature = usesMist ? mistSignature : usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = usesMediaTips ? mediaSignature : usesMist ? mistSignature : usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -160,7 +162,8 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsPastels = header===pastelSignature || header===mistSignature;
+  const supportsMist = header===mistSignature || header===mediaSignature;
+  const supportsPastels = header===pastelSignature || supportsMist;
   const supportsLoaded = header===loadedSignature || supportsPastels;
   const supportsFreehand = header===freehandSignature || supportsLoaded;
   const supportsRegions = header===rectangleSignature || supportsFreehand;
@@ -287,8 +290,10 @@ export async function unpackPainting(blob, maxDimension) {
         continue;
       }
       expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
-      expect(tools.includes(e.tool) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
-      expect(e.mist === undefined || (header===mistSignature && e.tool==='airbrush' && e.mist===true && e.tufts===0));
+      expect((tools.includes(e.tool) || (header===mediaSignature && isMediaTip(e.tool))) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
+      expect(e.mist === undefined || (supportsMist && e.tool==='airbrush' && e.mist===true && e.tufts===0));
+      if (isMediaTip(e.tool)) expect(e.tufts===0 && e.pigment===undefined &&
+        (e.tool==='expressOil' || e.thickness===0));
       if (isPastel(e.tool)) expect(supportsPastels && e.thickness===0 && e.tufts===0 && e.pigment===undefined);
       if (e.tool === 'pixel') expect(supportsPixels && e.tufts === 0 && e.thickness === 0);
       if (e.tool === 'rake') expect((header === rakeSignature || supportsImpasto) && integer(e.tufts,2,8));

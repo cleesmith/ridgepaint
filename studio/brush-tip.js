@@ -13,7 +13,7 @@ struct BrushPaint {
   tufts: f32,
   airbrush: f32,
   graphite: f32,
-  dryMedium: f32, // 1 charcoal, 2 chalk pastel, 3 oil pastel
+  medium: f32, // charcoal, chalk, oil pastel, watercolor wash, brush pen, express oil
   placement: vec4f,
   rakeTeeth: f32,
   piledRake: f32,
@@ -38,7 +38,7 @@ fn pastelDab(vertex: Vertex) -> PaintDab {
   let speck = pastelNoise(pixel);
   let clump = pastelNoise(pixel / vec2u(3u));
   let grain = 0.42 * speck + 0.24 * clump + 0.34 * tooth;
-  let oil = ink.dryMedium == 3.0;
+  let oil = ink.medium == 3.0;
   let p = vertex.pressure;
   let box = max(abs(vertex.local.x), abs(vertex.local.y));
   let shape = mix(box, length(vertex.local), select(0.12, 0.65, oil));
@@ -87,8 +87,34 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
   }
-  if (ink.dryMedium >= 2.0) { return pastelDab(vertex); }
-  if (ink.dryMedium == 1.0) {
+  if (ink.medium == 4.0) {
+    let r = length(vertex.local);
+    let xy = vec2i(floor(vertex.paperPoint)) % vec2i(textureDimensions(paperSurface));
+    let tooth = textureLoad(paperSurface, xy, 0).b;
+    // A thin glaze settles more densely in the hollows of textured paper.
+    let rim = (1.0-smoothstep(0.85,1.02,r)) * smoothstep(0.65,0.88,r);
+    let wash = (1.0-smoothstep(0.58,1.03,r)) + 0.48*rim;
+    let strength = (0.12+0.34*vertex.pressure) * mix(1.35,0.72,tooth);
+    let alpha = 1.0-exp(-vertex.deposit*wash*strength);
+    return PaintDab(vec4f(ink.rgb,alpha),0.0);
+  }
+  if (ink.medium == 5.0) {
+    let r = length(vertex.local);
+    let aa = clamp(0.5*fwidth(r),0.02,0.48);
+    return PaintDab(vec4f(ink.rgb,1.0-smoothstep(0.94-aa,0.94+aa,r)),0.0);
+  }
+  if (ink.medium == 6.0) {
+    let p2 = vertex.local*vertex.local;
+    let r = sqrt(sqrt(dot(p2,p2)));
+    let aa = clamp(0.5*fwidth(r),0.018,0.32);
+    let edge = 1.0-smoothstep(0.90-aa,0.99+aa,r);
+    let crown = max(0.0,1.0-r*r);
+    let striae = 0.88+0.12*cos(18.0*vertex.local.x);
+    let alpha = edge*(1.0-exp(-vertex.deposit*(3.6+2.8*vertex.pressure)));
+    return PaintDab(vec4f(ink.rgb,alpha),ink.thickness*vertex.deposit*edge*crown*striae);
+  }
+  if (ink.medium >= 2.0 && ink.medium <= 3.0) { return pastelDab(vertex); }
+  if (ink.medium == 1.0) {
     let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
     let grain = textureLoad(paperSurface, xy, 0);
     // Rounded flats and two chipped corners leave a broken edge on the paper.
