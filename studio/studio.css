@@ -161,3 +161,14 @@ canvas.mixing-pad { width: 100%; height: auto; aspect-ratio: 272 / 160; border-r
   fill: none; stroke: #202020; stroke-width: 1.5; stroke-linejoin: round; }
 .freehand-trace .trace-edge { vector-effect: non-scaling-stroke; }
 .freehand-trace .trace-dashes { stroke: white; stroke-dasharray: 4 4; }
+
+.tools-panel { width:min(352px,calc(100vw - 12px)); max-height:min(82dvh,var(--panel-room,82dvh)); overflow:auto; overscroll-behavior:contain; }
+.tools-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:4px; }
+.tools-head button { font-size:18px; min-width:36px; }
+.tools-panel fieldset { min-width:0; border:0; padding:0; margin:6px 0 10px; }
+.tools-panel legend, .brush-lists summary { font-weight:600; margin-bottom:5px; }
+.tools-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+.tools-panel button { padding-inline:5px; }
+.tools-panel button[aria-pressed=true] { background:#304c3a; color:white; border-color:#304c3a; }
+.brush-lists { border-block:1px solid #c7cec6; padding:5px 0; }
+.brush-lists summary { cursor:pointer; padding:5px 0; margin:0; }

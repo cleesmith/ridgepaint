@@ -4,11 +4,11 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=31';
-import {createRenderer} from './gpu.js?v=31';
+import {createRenderer} from './gpu.js?v=32';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=27';
 
-import {createNavigation} from './navigation.js?v=22.1';
+import {createNavigation} from './navigation.js?v=32';
 import {packPainting, closeImages} from './painting-file.js?v=31';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
@@ -508,6 +508,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const {x, y} = map.toPaper(event.clientX, event.clientY);
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     stopFlow();
+    callbacks.brushUsed?.(brushKind);
     inputType = event.pointerType;
     active = event.pointerId;
     let tufts = 0;
@@ -566,7 +567,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     sample(penSample, map, time);
     requestFrame();
   }
-  const view = createNavigation(canvas, {begin, move, end, reproject, cancelFinger, finish, dismissPanel:callbacks.dismissPanel}, callbacks.view, events.signal);
+  const view = createNavigation(canvas, {begin, move, end, reproject, cancelFinger, finish, dismissPanel:callbacks.dismissPanel, pickShortcut:callbacks.pickShortcut}, callbacks.view, events.signal);
   function showSheet(next) {
     // Dry-media contact depends on the paper. A color fill only needs a new composite.
     if (sheet.paper !== next.paper) reset = true;
@@ -959,6 +960,18 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   connect();
   return {undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
+    async pickColor(clientX,clientY) {
+      const current=renderer, doc=documentKey;
+      if (!current || disposed || allocating) throw new Error('The canvas is busy.');
+      const point=view.mapping().toPaper(clientX,clientY);
+      const x=Math.floor(point.x), y=Math.floor(point.y);
+      if (!(x>=0 && y>=0 && x<docSize.width && y<docSize.height)) return null;
+      cancelAnimationFrame(frame);
+      redrawRequested=true;
+      render();
+      const color=await current.readCanvasPixel(x,y);
+      return current===renderer && doc===documentKey && !disposed ? color : null;
+    },
     layerThumbnail,
     watchThumbnails(listener) {
       thumbnailListener = listener;

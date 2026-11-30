@@ -470,6 +470,19 @@ export async function createRenderer(canvas, onLoss) {
           device.queue.submit([encoder.finish()]);
         }
       },
+      // Called in the same task as present, while the displayed texture is still current.
+      async readCanvasPixel(x,y) {
+        const buffer=device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+        try {
+          const encoder=device.createCommandEncoder();
+          encoder.copyTextureToBuffer({texture:context.getCurrentTexture(),origin:[x,y]}, {buffer}, [1,1]);
+          device.queue.submit([encoder.finish()]);
+          await buffer.mapAsync(GPUMapMode.READ);
+          const [first,green,third]=new Uint8Array(buffer.getMappedRange());
+          const rgb=format==='bgra8unorm' ? [third,green,first] : [first,green,third];
+          return '#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
+        } finally { buffer.destroy(); }
+      },
       present(layers, lightDegrees, wetSurface=false, piledRake=false, loadedLight=false) {
         const angle = lightDegrees * Math.PI / 180;
         device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle),loadedLight ? 2 : Number(wetSurface),Number(piledRake)]));

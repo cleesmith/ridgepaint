@@ -1,3 +1,6 @@
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=32';
+import {PickColor} from './pick-color.js?v=32';
+import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
 import {isPastel} from './pastel.js?v=30';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=30';
@@ -9,13 +12,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=31';
+import {startStudio} from './brush.js?v=32';
 import {FilePanel} from './file-panel.js?v=31';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 31';
+const release = 'Stage 32';
 const sizeKey = tool => ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -25,7 +28,12 @@ function App() {
   const [layerBusy, setLayerBusy] = useState(false), [layerError, setLayerError] = useState('');
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(null), [paintingName,setPaintingName] = useState('Painting');
-  const openPanel = useRef(null);
+  const openPanel = useRef(null), toolsButton=useRef(null);
+  const tools=useRef(null), pickingRead=useRef(false), lastPick=useRef(0);
+  const [picking,setPicking]=useState(false);
+  const [lists,setLists]=useState(brushLists);
+  useEffect(()=>saveBrushLists(lists),[lists]);
+  useEffect(()=>bindToolKeys(window,()=>tools.current),[]);
   openPanel.current = open;
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
@@ -74,6 +82,8 @@ function App() {
         setSheet(next);
         setFillColor(sheetColor(next));
       },
+      brushUsed:rememberBrush,
+      pickShortcut: e => tools.current.quickPick(e),
       dismissPanel: () => {
         if (!openPanel.current) return false;
         openPanel.current = null;
@@ -81,7 +91,7 @@ function App() {
         return true;
       },
       status: (kind, text) => {
-        if (kind!=='ready') setRegionTool(null);
+        if (kind!=='ready') { setRegionTool(null); setPicking(false); ++lastPick.current; }
         setStatus({kind,text});
       },
       history: (undo, redo) => setButtons([undo, redo]),
@@ -128,6 +138,62 @@ function App() {
     }
     studio.setAction('paint'); setAction('paint');
   }
+  function rememberBrush(kind) {
+    setLists(prev=>prev.recent[0]===kind ? prev : {...prev,recent:[kind,...prev.recent.filter(id=>id!==kind)].slice(0,5)});
+  }
+  function chooseBrush(kind) {
+    actions.current[brush==='pixel'?'pixel':'other']=action;
+    const nextAction=actions.current[kind==='pixel'?'pixel':'other'];
+    engine.current.setBrush(kind);
+    engine.current.setSize(sizes[sizeKey(kind)]);
+    engine.current.setAction(nextAction);
+    setBrush(kind); setAction(nextAction);
+    rememberBrush(kind);
+    closeTools();
+  }
+  function chooseAction(value) {
+    engine.current.setAction(value); setAction(value); setOpen(null);
+  }
+  function closeTools() {
+    setOpen(null); setPicking(false);
+    requestAnimationFrame(()=>toolsButton.current?.focus({preventScroll:true}));
+  }
+  function startPick() {
+    ++lastPick.current; setLayerError(''); setClipMessage(''); setOpen(null); setPicking(true);
+  }
+  function startRegion(kind) {
+    ++copyNumber.current; setClipMessage(''); setLayerError('');
+    setOpen(null); setRegionTool(kind);
+  }
+  async function selectContents() {
+    ++copyNumber.current; setClipMessage(''); setLayerError('');
+    const session=await engine.current.startContents();
+    if (session) {setTransform(session); setOpen(null);}
+  }
+  function transformImage() {
+    const session=engine.current.startTransform();
+    if (session) {setTransform(session); setOpen(null);}
+  }
+  const selectable=Boolean(layers[selected]?.visible && layers[selected]?.opacity);
+  function transformActive() {
+    if (engine.current.canTransformImage(selected)) transformImage();
+    else selectContents();
+  }
+  const available=status.kind==='ready' && !layerBusy && !transform && !regionTool && !removing &&
+    !['file','new-canvas'].includes(open);
+  tools.current={
+    available, picking, reading:()=>pickingRead.current, selectable,open,brush,knife:isKnife,action,
+    toggle:()=>open==='tools'?closeTools():setOpen('tools'), close:closeTools, setAction:chooseAction,
+    select:()=>startRegion('rectangle'), transform:transformActive, pick:startPick,
+    quickPick(e) {
+      if (!available || picking || open) return false;
+      const version=++lastPick.current;
+      engine.current.pickColor(e.clientX,e.clientY).then(hex=>{
+        if (hex && version===lastPick.current && tools.current.available) engine.current.setColor(hex);
+      }).catch(()=>{ if(version===lastPick.current)setLayerError('Could not read that color. Try picking again.'); });
+      return true;
+    }
+  };
   function closeView() { setOpen(null); viewButton.current?.focus(); }
   function showPixelCursor(e) {
     const cursor = pixelCursor.current;
@@ -234,7 +300,7 @@ function App() {
       if (!e.repeat) copySelection(key==='x');
     }
     function nativePaste(e) {
-      if (editable(e) || regionTool || removing || transform || layerBusy || (open && open!=='layers')) return;
+      if (editable(e) || picking || regionTool || removing || transform || layerBusy || (open && open!=='layers')) return;
       const isImage=item=>item.type==='image/png' || item.type==='image/jpeg';
       const file=[...(e.clipboardData?.files ?? [])].find(isImage) ??
         [...(e.clipboardData?.items ?? [])].find(item=>item.kind==='file' && isImage(item))?.getAsFile();
@@ -246,26 +312,14 @@ function App() {
     document.addEventListener('keydown',keys);
     document.addEventListener('paste',nativePaste);
     return ()=>{document.removeEventListener('keydown',keys);document.removeEventListener('paste',nativePaste);};
-  },[transform,regionTool,removing,layerBusy,open]);
+  },[transform,regionTool,removing,layerBusy,open,picking]);
   const panel = open === 'layers' && h(LayerPanel,{
     layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
     updateLayers,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
     onPaste:paste,
-    onRegion:kind=>{
-      ++copyNumber.current; setClipMessage(''); setLayerError('');
-      setOpen(null); setRegionTool(kind);
-    },
-    onSelectContents:async()=>{
-      ++copyNumber.current; setClipMessage('');
-      const session = await engine.current.startContents();
-      if (session) { setTransform(session); setOpen(null); }
-    },
-    onTransform:()=>{
-      const session = engine.current.startTransform();
-      if (session) { setTransform(session); setOpen(null); }
-    }
+    onRegion:startRegion,onSelectContents:selectContents,onTransform:transformImage
   });
   return h('main', {className: 'studio'},
     h('div', {className: 'surface',
@@ -275,9 +329,11 @@ function App() {
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
         className:brush==='pixel'?'pixel-tool':undefined,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
-      brush==='pixel' && !open && !removing && !regionTool && !transform && h('span',{ref:pixelCursor,hidden:true,className:'pixel-cursor','aria-hidden':true}),
+      brush==='pixel' && !open && !picking && !removing && !regionTool && !transform && h('span',{ref:pixelCursor,hidden:true,className:'pixel-cursor','aria-hidden':true}),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
-    regionTool ? h(RegionSelect,{kind:regionTool,studio:engine.current,busy:layerBusy,error:layerError,release,cancel:()=>{
+    picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
+      ++lastPick.current; engine.current.setColor(hex); closeTools();
+    },close:closeTools}) : regionTool ? h(RegionSelect,{kind:regionTool,studio:engine.current,busy:layerBusy,error:layerError,release,cancel:()=>{
       setRegionTool(null);setLayerError('');
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     },select:async rect=>{
@@ -305,24 +361,24 @@ function App() {
           onClick:()=>setOpen(open==='mixer' ? null : 'mixer')},'Mixer'),
         open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:loadMixedColor,
           close:()=>{setOpen(null);mixerButton.current?.focus();}})),
-      h('select', {'aria-label': 'Painting tool', title: 'Painting tool', value: brush,
-        onChange: e => {
-          const kind = e.target.value;
-          actions.current[brush==='pixel'?'pixel':'other']=action;
-          const nextAction=actions.current[kind==='pixel'?'pixel':'other'];
-          engine.current?.setBrush(kind);
-          engine.current?.setSize(sizes[sizeKey(kind)]);
-          engine.current?.setAction(nextAction);
-          setAction(nextAction);
-          setBrush(kind);
-        }},
-        h('option', {value: 'round'}, 'Round'), h('option', {value: 'flat'}, 'Bristle Flat'),
-        h('option', {value: 'rake'}, 'Bristle Rake'), h('option', {value: 'airbrush'}, 'Airbrush'), h('option', {value: 'knife'}, 'Palette knife'),
-        h('option', {value: 'pencil'}, 'Graphite Pencil'), h('option', {value: 'charcoal'}, 'Charcoal Stick'),
-        h('option', {value: 'chalk'}, 'Chalk Pastel'), h('option', {value: 'oilPastel'}, 'Oil Pastel'),
-        h('option', {value: 'pixel'}, 'Square Pixel')),
+      h('div',{className:'layers'},h('button',{type:'button',ref:toolsButton,className:'layers-button',
+        disabled:status.kind!=='ready','aria-expanded':open==='tools','aria-controls':'tools-panel',
+        title:'Tools (F3)',onClick:tools.current.toggle},'Tools · '+brushLabel(brush)),
+        open==='tools' && h(ToolsPanel,{brush,action,choose:chooseBrush,changeAction:value=>{chooseAction(value);closeTools();},lists,
+          favorite:()=>setLists(prev=>({...prev,favorites:prev.favorites.includes(brush)
+            ? prev.favorites.filter(id=>id!==brush) : [...prev.favorites,brush]})),close:closeTools,
+          commands:[
+            ['Pick Color',startPick,undefined,false,'Pick a canvas color (I)'],
+            ['Rectangle Select',()=>startRegion('rectangle'),undefined,!selectable,'Rectangle Select (M)'],
+            ['Freehand Select',()=>startRegion('freehand'),undefined,!selectable],
+            ['Select Contents',selectContents,undefined,!selectable],
+            ['Canvas Setup',()=>setOpen('surface')],
+            ['Transform',transformActive,undefined,!selectable,'Transform active layer contents (T)'],
+            ['Undo',()=>engine.current.undo(),undefined,!buttons[0]],
+            ['Redo',()=>engine.current.redo(),undefined,!buttons[1]]
+          ]})),
       !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,
-        onChange: e => { setAction(e.target.value); engine.current?.setAction(e.target.value); }},
+        onChange: e => chooseAction(e.target.value)},
         h('option', {value:'paint'}, 'Paint'), h('option', {value:'erase'}, 'Erase'),
         h('option', {value:'smudge'}, 'Smudge')),
       isCharcoal && h('select', {'aria-label': 'Charcoal grip', title: 'Charcoal grip', value: grip,

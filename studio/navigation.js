@@ -91,7 +91,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
     if (e.button !== 0 || (e.target !== canvas && e.target !== surface)) return;
     e.preventDefault();
     surface.setPointerCapture(e.pointerId);
-    if (dismissed.size || (!moveMode && paint.dismissPanel?.())) {
+    if (dismissed.size || (!moveMode && paint.dismissPanel?.()) || (!moveMode && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && paint.pickShortcut?.(e))) {
       dismissed.add(e.pointerId);
       return;
     }
