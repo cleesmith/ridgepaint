@@ -1,4 +1,4 @@
-import {readPixels} from './background-gpu.js?v=27';
+import {readPixels} from './background-gpu.js?v=34';
 
 const shader = `
 @group(0) @binding(0) var paint: texture_2d<f32>;

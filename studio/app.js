@@ -1,25 +1,26 @@
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=33';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=34';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
-import {isMediaTip} from './media-brushes.js?v=33';
+import {defaultWater} from './watercolor.js?v=34';
+import {isMediaTip} from './media-brushes.js?v=34';
 import {isPastel} from './pastel.js?v=30';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=30';
-import {freshPaint} from './pigments.js?v=29';
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=34';
+import {freshPaint} from './pigments.js?v=34';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=28';
+import {LayerPanel} from './layer-panel.js?v=34';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=33';
-import {FilePanel} from './file-panel.js?v=33';
+import {startStudio} from './brush.js?v=34';
+import {FilePanel} from './file-panel.js?v=34';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
-const release = 'Stage 33';
+const release = 'Stage 34';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -57,7 +58,7 @@ function App() {
   const [brush, setBrush] = useState('round');
   const [action, setAction] = useState('paint');
   const actions = useRef({pixel:'erase',other:'paint'});
-  const [sizes, setSizes] = useState({paint: 18, wash: 80, inkPen: 12, expressOil: 64, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
+  const [sizes, setSizes] = useState({paint: 18, wash: 80, waterBristle: 99, inkPen: 12, expressOil: 64, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
   const [grip, setGrip] = useState('auto');
   const [grade, setGrade] = useState(defaultGrade);
   const isAirbrush = brush === 'airbrush';
@@ -74,7 +75,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
-      paint:setPaint,restoreTilt:mode=>tilt.current?.restore(mode),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
+      paint:setPaint,restoreTilt:(...args)=>tilt.current?.restore(...args),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -127,10 +128,10 @@ function App() {
     return () => { observer.disconnect(); window.removeEventListener('resize', positionPanel); };
   }, [open, brush, action, layers, status.kind]);
 
-  function chooseTilt(mode) {
-    engine.current.setPaint({...paint,tilt:mode});
+  function chooseTilt(mode, amount=paint.tiltAmount ?? 100, angle=paint.tiltAngle ?? 90) {
+    engine.current.setPaint({...paint,tilt:mode,tiltAmount:amount,tiltAngle:angle});
     if(mode==='Device') tilt.current.enable();
-    else tilt.current.restore(mode);
+    else tilt.current.restore(mode,amount,angle);
   }
   function loadMixedColor(hex) {
     const studio = engine.current;
@@ -246,6 +247,10 @@ function App() {
           h('input', {type: 'color', 'aria-label': 'Canvas fill color', value: fillColor,
             onChange: e => setFillColor(e.target.value)}))),
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
+    brush==='waterBristle' && h('label',{className:'property'},'Water',
+      h('input',{type:'range',min:0,max:100,value:paint.water ?? defaultWater,
+        onChange:e=>engine.current.setPaint({...paint,water:Number(e.target.value)})}),
+      h('output',null,(paint.water ?? defaultWater)+'%')),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
     !isMonochrome && !pastel && !mediaTip && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
@@ -255,7 +260,15 @@ function App() {
         engine.current?.setThickness(value);
       }}), h('output', null, thickness + '%')),
     h('label',{className:'property'},'Canvas tilt',h('select',{value:paint.tilt,onChange:e=>chooseTilt(e.target.value)},
-      ...['Level','Down','Left','Up','Right','Device'].map(v=>h('option',{key:v,value:v},v==='Device'?'Follow device':v)))),
+      ...['Level','Down','Left','Up','Right','Custom','Device'].map(v=>h('option',{key:v,value:v},v==='Device'?'Follow device':v==='Custom'?'Custom angle':v)))),
+    paint.tilt==='Custom' && h('label',{className:'property'},'Direction',
+      h('input',{type:'range',min:0,max:359,value:paint.tiltAngle ?? 90,
+        onChange:e=>chooseTilt('Custom',paint.tiltAmount ?? 100,Number(e.target.value))}),
+      h('output',null,(paint.tiltAngle ?? 90)+'°')),
+    paint.tilt!=='Level' && paint.tilt!=='Device' &&
+      h('label',{className:'property'},'Tilt amount',
+        h('input',{type:'range',min:0,max:100,value:paint.tiltAmount ?? 100,
+          onChange:e=>chooseTilt(paint.tilt,Number(e.target.value))}),h('output',null,(paint.tiltAmount ?? 100)+'%')),
     paint.tilt==='Device' && tiltNotice && h('p',{role:'status'},tiltNotice),
     paint.tilt==='Device' && tiltNotice && h('button',{onClick:()=>tilt.current.enable()},'Enable device tilt'),
     paint.tilt!=='Level' && h('button',{onClick:()=>engine.current.flow()},'Flow again'),
@@ -394,7 +407,7 @@ function App() {
         'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
           setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
           engine.current?.setSize(value); }}),
-        h('output', null, isAirbrush ? size : size + ' px')),
+        h('output', null, brush==='waterBristle' ? size+'%' : isAirbrush ? size : size + ' px')),
       h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
         'aria-label': 'Layers, painting on ' + layerName(layers[selected],selected), title:layerName(layers[selected],selected), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
         onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (layers[selected].name || (selected + 1))), panel),

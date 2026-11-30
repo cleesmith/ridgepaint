@@ -5,6 +5,7 @@ import {layerName} from './layer-stack.js?v=13.2';
 import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
+  dry: 'M4 17h16M7 14c4-4-3-5 1-10m4 10c4-4-3-5 1-10m4 10c4-4-3-5 1-10',
   rename: 'm4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4',
   up: 'M12 20V4m-7 7 7-7 7 7',
   down: 'M12 4v16m-7-7 7 7 7-7',
@@ -119,6 +120,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
   function action(name) {
     if (name !== 'up' && name !== 'down') setActionsFor(null);
     if (name === 'rename') beginRename(selected);
+    else if (name === 'dry') studio.dryWatercolor();
     else if (name === 'paste') onPaste();
     else if (name === 'rectangle' || name === 'freehand') onRegion(name);
     else if (name === 'contents') onSelectContents();
@@ -173,6 +175,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['paste','Paste',!active.visible || !active.opacity || active.alphaLocked],
     ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
     ['background','Remove Background…',!active.visible || active.alphaLocked],
+    ...(studio?.hasWetWatercolor?.(selected) ? [['dry','Dry Layer',!active.visible]] : []),
     ['delete','Delete',false]
   ];
   return h('section',{ref:panel,id:'layers-panel',className:'panel','aria-label':'Layers',onKeyDown:close},

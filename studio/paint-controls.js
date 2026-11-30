@@ -1,5 +1,5 @@
 import {h,useState} from './vendor/react-ui.js';
-import {pigments,finishes,downhill} from './pigments.js?v=20';
+import {pigments,finishes,downhill} from './pigments.js?v=34';
 
 export function PigmentPanel({paint,update,close,colorOnly=false}) {
   const p=paint.current, [name,setName]=useState(p.name);
@@ -30,9 +30,11 @@ export function tiltControl(studio,notice) {
   const directions={Level:[0,0],Down:[0,1],Left:[-1,0],Up:[0,-1],Right:[1,0]};
   let controller=null, timer=null, generation=0;
   function reset() { generation++;controller?.abort();controller=null;clearTimeout(timer); }
-  function restore(mode) {
+  function restore(mode,amount=100,degrees=90) {
     reset();notice('');
-    studio.setGravity(...(directions[mode] ?? [0,0]));
+    const angle=degrees*Math.PI/180;
+    const [x,y]=mode==='Custom' ? [Math.cos(angle),Math.sin(angle)] : directions[mode] ?? [0,0];
+    studio.setGravity(x*amount/100,y*amount/100);
     if(mode==='Device') notice('Tap Enable device tilt to use the sensor.');
   }
   async function enable() {

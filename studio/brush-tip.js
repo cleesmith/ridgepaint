@@ -87,6 +87,29 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
   }
+  if (ink.medium == 8.0) {
+    let q = vertex.local * vertex.local;
+    let rim = sqrt(sqrt(dot(q,q)));
+    let edge = 1.0-smoothstep(0.66,1.02,rim);
+    return PaintDab(vec4f(ink.rgb,1.0-exp(-vertex.deposit*edge)),0.0);
+  }
+  if (ink.medium == 7.0) {
+    let water = ink.graphite;
+    let u = vertex.local.x;
+    let strand = 0.5 + 0.5*sin(92.0*u+1.2*sin(17.0*u)+0.70*vertex.local.y);
+    let fine = 0.5 + 0.5*cos(217.0*u+4.0*vertex.local.y);
+    let tip = length(vec2f(u,vertex.local.y*(0.93-0.36*strand)));
+    let xy = vec2u(max(floor(vertex.paperPoint),vec2f(0.0)));
+    let tooth = textureLoad(paperSurface,vec2i(xy % textureDimensions(paperSurface)),0).b;
+    let speck = pastelNoise(xy);
+    let follow = smoothstep(0.02,0.40,strand*0.76+fine*0.24);
+    let face = 1.0-smoothstep(0.73,1.015,tip+0.055*(tooth-0.5));
+    let paper = smoothstep(0.08,0.58,0.62*speck+0.38*tooth);
+    let pickup = mix(0.10+0.90*paper,0.87+0.13*paper,water);
+    let contact = face*mix(follow,1.0,0.30*water)*pickup;
+    let dose = vertex.deposit*(0.65+vertex.pressure)*mix(2.0,0.93,water);
+    return PaintDab(vec4f(ink.rgb,1.0-exp(-dose*contact)),0.0);
+  }
   if (ink.medium == 4.0) {
     let r = length(vertex.local);
     let xy = vec2i(floor(vertex.paperPoint)) % vec2i(textureDimensions(paperSurface));

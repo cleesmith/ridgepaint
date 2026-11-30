@@ -1,21 +1,22 @@
-import {freshPaint} from './pigments.js?v=29';
+import {defaultWater, isWetBristle, makeWaterFlow, advanceWater} from './watercolor.js?v=34';
+import {freshPaint} from './pigments.js?v=34';
 import {mapBounds} from './impasto.js?v=29';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
-import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=31';
-import {createRenderer} from './gpu.js?v=33';
+import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
+import {createRenderer} from './gpu.js?v=34';
 import {pixelGrid} from './pixel.js?v=24';
-import {selectBackground} from './background-gpu.js?v=27';
+import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=32';
-import {packPainting, closeImages} from './painting-file.js?v=33';
+import {packPainting, closeImages} from './painting-file.js?v=34';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
 import {createPastel, isPastel} from './pastel.js?v=30';
-import {createMediaStroke,isMediaTip} from './media-brushes.js?v=33';
+import {createMediaStroke,isMediaTip} from './media-brushes.js?v=34';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
 
 const defaultRakeThickness = 80;
@@ -69,7 +70,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   function brushThickness() {
-    if(brushKind==='wash' || brushKind==='inkPen') return 0;
+    if(brushKind==='waterBristle' || brushKind==='wash' || brushKind==='inkPen') return 0;
     if(brushKind==='expressOil') return 42;
     if(brushKind==='flat') return paint.flatThickness ?? 70;
     return brushKind==='rake' ? rakeThickness : thickness;
@@ -322,6 +323,39 @@ export function startStudio(canvas, initialLayers, callbacks) {
     stopFlow();
     if(active!==null || fileOpen || allocating || placement || !renderer || !layers[selectedLayer].visible ||
         Math.hypot(...gravity)<0.09) return;
+    const art = layerArt(selectedLayer);
+    const lastEdit = art.at(-1);
+    if (lastEdit?.tool==='waterRun' || lastEdit?.tool==='waterBristle' || lastEdit?.tool==='dryWater') {
+      if (layers[selectedLayer].alphaLocked) return;
+      const downhill=()=>{
+        const a=view.mapping().angle, c=Math.cos(a), s=Math.sin(a), [x,y]=gravity;
+        return [x*c+y*s, y*c-x*s];
+      };
+      const run=makeWaterFlow(art,...downhill(),selectedLayer);
+      if (!run) return;
+      const prior=history.at(-1);
+      let committed=false;
+      function step(){
+        flowTimer=null;
+        if (disposed || document.hidden || active!==null || fileOpen || allocating || placement ||
+            !renderer || selectedLayer!==run.layer || !layers[run.layer].visible || layers[run.layer].alphaLocked ||
+            history.at(-1)!==(committed?run:prior) || Math.hypot(...gravity)<0.09) return;
+        // Wait for the previous batch to reach the canvas before adding more.
+        if (!dirty.has(run)) {
+          const before=run.marks.length;
+          const more=advanceWater(run,...downhill(),docSize.width,docSize.height);
+          if (run.marks.length>before) {
+            if (!committed) { discardFuture(); history.push(run); historyState(); committed=true; }
+            dirty.add(run);
+            requestFrame();
+          }
+          if (!more) return;
+        }
+        flowTimer=setTimeout(step,50);
+      }
+      flowTimer=setTimeout(step,50);
+      return;
+    }
     const box=wetBounds();
     if(!box) return;
     const edit={tool:'flow',layer:selectedLayer,box,marks:[],drawn:0,alphaLocked:layers[selectedLayer].alphaLocked||undefined};
@@ -341,7 +375,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function setGravity(x,y) {
     const magnitude=Math.max(1,Math.hypot(x,y));x/=magnitude;y/=magnitude;
     const moved=Math.hypot(gravity[0]-x,gravity[1]-y);
-    if(moved<0.06 && Math.hypot(x,y)>0.09) return;
+    if(moved<0.001) return;
     const level=Math.hypot(...gravity)<0.09;
     gravity=[x,y];
     if(Math.hypot(x,y)<0.09) stopFlow();
@@ -386,6 +420,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (!moved) { history.pop(); dirty.delete(stroke); }
     }
     if (stroke === history.at(-1)) discardFuture();
+    const releaseWater = isWetBristle(stroke) && history.at(-1)===stroke;
     const releaseWet = stroke.load!==undefined && stroke.thickness>0 && history.at(-1)===stroke;
     penSample = null;
     pixelTip = null;
@@ -393,7 +428,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     last = null;
     stroke = null;
     historyState();
-    if(releaseWet) flow();
+    if(releaseWet || releaseWater) flow();
   }
   function addDryMark(mark, dose) {
     dab(mark, stroke.marks, dose);
@@ -518,6 +553,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
+    if (brushKind === 'waterBristle') stroke.water=paint.water ?? defaultWater;
     if (brushKind === 'airbrush') stroke.mist = true;
     if (brushKind === 'pixel') {
       pixelTip = gridForLayer();
@@ -947,7 +983,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       setColor(project.mixer?.brush ?? paint.current.color);
       gravity=[0,0];
       callbacks.paint?.(paint);
-      callbacks.restoreTilt?.(paint.tilt);
+      callbacks.restoreTilt?.(paint.tilt,paint.tiltAmount,paint.tiltAngle);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
       resetLighting();
@@ -997,6 +1033,17 @@ export function startStudio(canvas, initialLayers, callbacks) {
         sheet,lightDegrees,thickness,rakeThickness,paint,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
     },
     setGravity,flow,
+    hasWetWatercolor(id) {
+      const last=layerArt(id).at(-1);
+      return Boolean(last && (isWetBristle(last) && last.water>0 || last.tool==='waterRun' && last.drops.some(d=>d.remaining>0)));
+    },
+    dryWatercolor() {
+      if (active!==null || allocating || placement || fileOpen || !layers[selectedLayer].visible || !this.hasWetWatercolor(selectedLayer)) return;
+      stopFlow();
+      discardFuture();
+      history.push({tool:'dryWater',layer:selectedLayer,marks:[],drawn:0});
+      historyState();
+    },
     setPaint(next) {
       paint=next;setColor(next.current.color);callbacks.paint?.(paint);
     },

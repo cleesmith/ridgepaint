@@ -11,10 +11,12 @@ export function validPigment(p) {
     finishes.includes(p.finish) && Number.isInteger(p.drift) && Math.abs(p.drift)<=45;
 }
 export function validStudioPaint(p) {
-  return p && validPigment(p.current) && Array.isArray(p.custom) && p.custom.every(validPigment) &&
+  const percent = v => v===undefined || Number.isInteger(v) && v>=0 && v<=100;
+  return p && percent(p.water) && percent(p.tiltAmount) && validPigment(p.current) && Array.isArray(p.custom) && p.custom.every(validPigment) &&
     (p.flatThickness===undefined || Number.isInteger(p.flatThickness) && p.flatThickness>=0 && p.flatThickness<=100) &&
     Number.isInteger(p.load) && p.load>=0 && p.load<=100 &&
-    ['Level','Down','Left','Up','Right','Device'].includes(p.tilt);
+    (p.tiltAngle===undefined || Number.isInteger(p.tiltAngle) && p.tiltAngle>=0 && p.tiltAngle<=359) &&
+    ['Level','Down','Left','Up','Right','Custom','Device'].includes(p.tilt);
 }
 export function freshPaint() { return {current:{...initialPigment},custom:[],load:100,flatThickness:70,tilt:'Level'}; }
 

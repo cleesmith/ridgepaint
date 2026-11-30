@@ -1,15 +1,15 @@
-import {createMixBoard} from './mixer-gpu.js?v=17.1';
-import {brushTip} from './brush-tip.js?v=33';
-import {createThumbnailReader} from './thumbnail-gpu.js?v=28';
-import {createMaskRenderer, readPixels} from './background-gpu.js?v=27';
-import {createSelectionRenderer} from './selection-gpu.js?v=27';
+import {createMixBoard} from './mixer-gpu.js?v=34';
+import {brushTip} from './brush-tip.js?v=34';
+import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
+import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
+import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=33';
+import {createKnife} from './knife.js?v=34';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=33';
+import {mediaTips} from './media-brushes.js?v=34';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -390,6 +390,20 @@ export async function createRenderer(canvas, onLoss) {
         device.queue.submit([encoder.finish()]);
       },
       draw(stroke, start, transform = null) {
+        if (stroke.tool === 'dryWater') return;
+        if (stroke.tool === 'waterRun') {
+          // The eighth float stores a palette index for runoff. Submit adjacent
+          // marks of the same pigment together, preserving their paint order.
+          for (let i=start; i<stroke.marks.length;) {
+            const color = stroke.marks[i+7];
+            let end=i+8;
+            while (end<stroke.marks.length && stroke.marks[end+7]===color) end+=8;
+            this.draw({tool:'waterTrail',layer:stroke.layer,color:stroke.colors[color],
+              tufts:0,thickness:0,marks:stroke.marks.slice(i,end)},0,transform);
+            i=end;
+          }
+          return;
+        }
         if (stroke.tool === 'cut') {
           if (stroke.rect) selection.clearRect(stroke.layer,stroke.rect);
           else this.clear(stroke.layer);
@@ -434,8 +448,8 @@ export async function createRenderer(canvas, onLoss) {
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
         paint[5] = stroke.mist ? 2 : Number(stroke.tool === 'airbrush');
-        paint[6] = stroke.grade ?? 0;
-        paint[7] = tipCodes[stroke.tool] ?? 0;
+        paint[6] = stroke.tool==='waterBristle' ? stroke.water/100 : stroke.grade ?? 0;
+        paint[7] = stroke.tool==='waterTrail' ? 8 : tipCodes[stroke.tool] ?? 0;
         paint.set(transform ? [transform.a, transform.b, transform.tx, transform.ty] : [1,0,0,0], 8);
         paint[12] = stroke.tool === 'rake' ? stroke.tufts : 0;
         paint[13] = Number(stroke.piledRake === true);

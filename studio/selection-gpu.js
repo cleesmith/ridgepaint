@@ -1,6 +1,6 @@
 import {boundsAfterPlacement,samePlacement} from './layer-placement.js?v=24';
 import {freehandMask} from './freehand.js?v=27';
-import {createMaskRenderer,readPixels} from './background-gpu.js?v=27';
+import {createMaskRenderer,readPixels} from './background-gpu.js?v=34';
 
 // Each group examines a 64-by-32 strip. Only four integers leave the GPU.
 const boundsCode = `
