@@ -1,5 +1,6 @@
 import {boundsAfterPlacement,samePlacement} from './layer-placement.js?v=24';
-import {readPixels} from './background-gpu.js?v=25';
+import {freehandMask} from './freehand.js?v=27';
+import {createMaskRenderer,readPixels} from './background-gpu.js?v=27';
 
 // Each group examines a 64-by-32 strip. Only four integers leave the GPU.
 const boundsCode = `
@@ -54,11 +55,21 @@ struct Vertex { @builtin(position) pos:vec4f, @location(0) uv:vec2f };
 struct Paint { @location(0) pigment:vec4f, @location(1) height:f32 };
 @fragment fn transfer(input:Vertex) -> Paint {
   return Paint(textureSample(color,filterTap,input.uv),textureSample(relief,filterTap,input.uv).r);
+}
+// The original slot has a hole only where the lasso lifted paint. Restore its
+// stored texels exactly, skipping the transparent area outside the outline.
+@fragment fn restoreCutout(input:Vertex) -> Paint {
+  let origin=vec2i(placement.center-0.5*vec2f(textureDimensions(color)));
+  let xy=vec2i(input.pos.xy)-origin;
+  let c=textureLoad(color,xy,0);
+  let depth=textureLoad(relief,xy,0).r;
+  if (c.a==0.0 && depth==0.0) { discard; }
+  return Paint(c,depth);
 }`;
 
 export function createSelectionRenderer(device, size, colors, relief) {
-  let boundsPipeline, placePipeline, pastePipeline, module, sampler, params;
-  async function bounds(slot, rect = {x:0,y:0,width:size[0],height:size[1]}) {
+  let boundsPipeline, placePipeline, pastePipeline, restorePipeline, module, sampler, params;
+  async function bounds(slot, rect = {x:0,y:0,width:size[0],height:size[1]}, pigment=colors[slot]) {
     boundsPipeline ??= device.createComputePipeline({layout:'auto',
       compute:{module:device.createShaderModule({code:boundsCode}),entryPoint:'findBounds'}});
     const result=device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
@@ -68,7 +79,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
       device.queue.writeBuffer(region,0,new Uint32Array([rect.x,rect.y,rect.width,rect.height]));
       device.queue.writeBuffer(result,0,new Uint32Array([size[0],size[1],0,0]));
       const group=device.createBindGroup({layout:boundsPipeline.getBindGroupLayout(0),entries:[
-        {binding:0,resource:colors[slot].createView()},{binding:1,resource:{buffer:result}},{binding:2,resource:{buffer:region}}]});
+        {binding:0,resource:pigment.createView()},{binding:1,resource:{buffer:result}},{binding:2,resource:{buffer:region}}]});
       const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
       pass.setPipeline(boundsPipeline); pass.setBindGroup(0,group);
       pass.dispatchWorkgroups(Math.ceil(rect.width/64),Math.ceil(rect.height/32)); pass.end();
@@ -79,7 +90,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
       return right>x && bottom>y ? {x,y,width:right-x,height:bottom-y} : null;
     } finally {readback.destroy();result.destroy();region.destroy();}
   }
-  function pipelineFor(paste) {
+  function pipelineFor(paste,fragment='transfer') {
     module ??= device.createShaderModule({code:placementCode});
     params ??= device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     sampler ??= device.createSampler({minFilter:'linear',magFilter:'linear'});
@@ -91,12 +102,12 @@ export function createSelectionRenderer(device, size, colors, relief) {
       targets[1].blend={color:add,alpha:add};
     }
     return device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'place'},
-      fragment:{module,entryPoint:'transfer',targets}});
+      fragment:{module,entryPoint:fragment,targets}});
   }
-  function place(pipeline,textures,rect) {
+  function place(pipeline,textures,rect,filtered=true) {
     const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
       {binding:0,resource:{buffer:params}}, {binding:1,resource:textures[0].createView()},
-      {binding:2,resource:textures[1].createView()}, {binding:3,resource:sampler}]});
+      {binding:2,resource:textures[1].createView()}, ...(filtered?[{binding:3,resource:sampler}]:[])]});
     return (pass,pose,outputSize=size)=>{
       const {x,y,angle,scale,scaleY}=pose;
       const c=Math.cos(angle),s=Math.sin(angle),rx=rect.width*scale/2,ry=rect.height*scaleY/2;
@@ -104,13 +115,24 @@ export function createSelectionRenderer(device, size, colors, relief) {
       pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.draw(6);
     };
   }
+  let drawMask, lastOutline, bits;
+  function clearFreehand(rect, targets, inside) {
+    drawMask ??= createMaskRenderer(device);
+    if (lastOutline!==rect) {
+      bits=freehandMask(rect);
+      lastOutline=rect;
+    }
+    const extent=[rect.width,rect.height];
+    const shift=inside ? {a:1,b:0,tx:rect.x,ty:rect.y} : null;
+    drawMask(bits,extent,shift,targets[0].createView(),targets[1].createView(),inside?size:extent,!inside);
+  }
   function capture(slot, rect) {
     placePipeline ??= pipelineFor(false);
     const textures=[];
     const sources=[colors[slot],relief[slot]];
     const clearAttachments=sources.map(t=>({view:t.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,0]}));
     const extent=[rect.width,rect.height], origin=[rect.x,rect.y];
-    let overQuad;
+    let overQuad,restoreQuad;
     function drawOver(pose, targets=sources, outputSize=size, loadOp='load') {
       pastePipeline ??= pipelineFor(true);
       overQuad ??= place(pastePipeline,textures,rect);
@@ -136,10 +158,12 @@ export function createSelectionRenderer(device, size, colors, relief) {
       const encoder=device.createCommandEncoder();
       for (const source of sources) {
         const t=device.createTexture({size:extent,format:source.format,
-          usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC});
+          usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC|
+            (rect.path?GPUTextureUsage.RENDER_ATTACHMENT:0)});
         textures.push(t);encoder.copyTextureToTexture({texture:source,origin},{texture:t},extent);
       }
       device.queue.submit([encoder.finish()]);
+      if (rect.path) clearFreehand(rect,textures,false);
       const drawQuad=place(placePipeline,textures,rect);
       // A floating paste usually covers only a small part of a photo. Restore
       // that part by direct copy before drawing the next pointer position.
@@ -155,7 +179,17 @@ export function createSelectionRenderer(device, size, colors, relief) {
         device.queue.submit([encoder.finish()]);
         return true;
       }
-      return {dispose, restoreWithin, drawOver, copyAt, draw(pose) {
+      function restoreCutout(pose) {
+        restorePipeline ??= pipelineFor(false,'restoreCutout');
+        restoreQuad ??= place(restorePipeline,textures,rect,false);
+        const encoder=device.createCommandEncoder();
+        const pass=encoder.beginRenderPass({colorAttachments:sources.map(t=>({view:t.createView(),loadOp:'load',storeOp:'store'}))});
+        restoreQuad(pass,pose);
+        pass.end();device.queue.submit([encoder.finish()]);
+      }
+      return {dispose, restoreWithin, restoreCutout, drawOver, copyAt,
+        selectedPixels:()=>bounds(slot,{x:0,y:0,width:rect.width,height:rect.height},textures[0]),
+        draw(pose) {
         const {x,y,scale,scaleY,angle}=pose;
         const left=x-rect.width/2, top=y-rect.height/2;
         const exact=angle===0 && scale===1 && scaleY===1 && Number.isInteger(left) && Number.isInteger(top);
@@ -178,6 +212,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
   }
   let erasePipeline;
   function clearRect(slot,rect) {
+    if (rect.path) {clearFreehand(rect,[colors[slot],relief[slot]],true);return;}
     if (!erasePipeline) {
       const shader=device.createShaderModule({code:`
         @vertex fn vert(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
@@ -224,9 +259,13 @@ export function createSelectionRenderer(device, size, colors, relief) {
     function uncover() { if(last){transfer(last,false);last=null;} }
     function restore() {
       uncover();
-      if(lifted){piece.restoreWithin(sourceBox);lifted=false;}
+      if (lifted) {
+        if (rect.path) piece.restoreCutout(initial);
+        else piece.restoreWithin(sourceBox);
+        lifted=false;
+      }
     }
-    return {restore,draw(pose) {
+    return {restore,selectedPixels:piece.selectedPixels,draw(pose) {
       if(samePlacement(initial,pose)){restore();return;}
       uncover();
       if(!lifted){clearRect(slot,rect);lifted=true;}

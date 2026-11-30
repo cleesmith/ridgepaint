@@ -4,12 +4,12 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=26';
+import {createRenderer} from './gpu.js?v=27';
 import {pixelGrid} from './pixel.js?v=24';
-import {selectBackground} from './background-gpu.js?v=25';
+import {selectBackground} from './background-gpu.js?v=27';
 
 import {createNavigation} from './navigation.js?v=22.1';
-import {packPainting, closeImages} from './painting-file.js?v=26';
+import {packPainting, closeImages} from './painting-file.js?v=27';
 import {pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -734,7 +734,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       settleTimer = null;
       cancelAnimationFrame(frame);
       render();
-      const pixels=await current.contentBounds(slot,region);
+      const pixels=region?.path ? region : await current.contentBounds(slot,region);
       const rect=region ?? pixels;
       if (region && !pixels) throw new Error('No paint in that box. Drag around part of the active layer.');
       checkConnection();
@@ -742,6 +742,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
       const basePose=rect && {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scale:1,scaleY:1,angle:0};
       if (rect) {
         base=region ? await current.captureRectangle(slot,rect) : await current.captureContents(slot,rect);
+        if (region?.path && !await base.selectedPixels()) {
+          throw new Error('No paint inside that outline. Trace around part of the active layer.');
+        }
         checkConnection();
       }
       if (pasting) { stamp=await current.preparePaste(slot,clip); checkConnection(); }

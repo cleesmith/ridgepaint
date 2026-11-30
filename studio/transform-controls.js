@@ -70,7 +70,13 @@ export function TransformControls({session, name, release, finish, copySelection
   return [
     h('div',{key:'overlay',className:'transform-overlay',ref:overlay,onPointerDown:down,onPointerMove:move,
       onPointerUp:up,onPointerCancel:up,onLostPointerCapture:up,'aria-hidden':true},
-      h('div',{className:'transform-outline',ref:outline}, ...(session.locked?[]:handles).map(([sx,sy],i)=>
+      h('div',{className:'transform-outline',ref:outline},
+        session.bitmap.path && h('svg',{className:'freehand-trace',
+          viewBox:[session.bitmap.x,session.bitmap.y,session.bitmap.width,session.bitmap.height].join(' '),
+          preserveAspectRatio:'none'},
+          h('polygon',{id:'selected-freehand-line',className:'trace-edge',points:session.bitmap.path.join(' ')}),
+          h('use',{href:'#selected-freehand-line',className:'trace-dashes'})),
+        ...(session.locked?[]:handles).map(([sx,sy],i)=>
         h('span',{key:i,'data-corner':i,className:'transform-corner',
           style:{left:((sx+1)*50)+'%',top:((sy+1)*50)+'%',cursor:sx===0?'ns-resize':sy===0?'ew-resize':sx===sy?'nwse-resize':'nesw-resize'}})))),
     h('div',{key:'controls',className:'controls transform-controls',role:'group',

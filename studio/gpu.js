@@ -1,7 +1,7 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
 import {brushTip} from './brush-tip.js?v=23';
-import {createMaskRenderer, readPixels} from './background-gpu.js?v=25';
-import {createSelectionRenderer} from './selection-gpu.js?v=26';
+import {createMaskRenderer, readPixels} from './background-gpu.js?v=27';
+import {createSelectionRenderer} from './selection-gpu.js?v=27';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=23';

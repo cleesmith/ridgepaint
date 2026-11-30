@@ -1,5 +1,5 @@
 const maskShader = `
-struct Params { linear: vec2f, shift: vec2f, size: vec2f, pad: vec2f };
+struct Params { linear: vec2f, shift: vec2f, size: vec2f, targetSize: vec2f, invert: f32 };
 @group(0) @binding(0) var bits: texture_2d<u32>;
 @group(0) @binding(1) var<uniform> p: Params;
 struct Vertex { @builtin(position) position: vec4f, @location(0) source: vec2f };
@@ -7,13 +7,14 @@ struct Vertex { @builtin(position) position: vec4f, @location(0) source: vec2f }
   let corners = array<vec2f,6>(vec2f(0,0),vec2f(1,0),vec2f(0,1),vec2f(0,1),vec2f(1,0),vec2f(1,1));
   let src = corners[i]*p.size;
   let dest = p.linear*src.x + vec2f(-p.linear.y,p.linear.x)*src.y + p.shift;
-  return Vertex(vec4f(dest/p.size*vec2f(2,-2)+vec2f(-1,1),0,1),src);
+  return Vertex(vec4f(dest/p.targetSize*vec2f(2,-2)+vec2f(-1,1),0,1),src);
 }
 struct Cleared { @location(0) color:vec4f, @location(1) height:f32 };
 @fragment fn clearSelected(v:Vertex) -> Cleared {
   let xy = vec2u(clamp(floor(v.source),vec2f(0),p.size-vec2f(1)));
   let packed = textureLoad(bits,vec2i(vec2u(xy.x/8u,xy.y)),0).r;
-  if ((packed & (1u << (xy.x % 8u))) == 0u) { discard; }
+  let selected = (packed & (1u << (xy.x % 8u))) != 0u;
+  if (selected == (p.invert != 0.0)) { discard; }
   return Cleared(vec4f(0),0.0);
 }`;
 
@@ -21,9 +22,9 @@ export function createMaskRenderer(device) {
   const module=device.createShaderModule({code:maskShader});
   const pipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'position'},
     fragment:{module,entryPoint:'clearSelected',targets:[{format:'rgba8unorm'},{format:'r16float'}]}});
-  const params=device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const params=device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   let texture, group, lastMask;
-  return (mask, size, transform, color, height) => {
+  return (mask, size, transform, color, height, targetSize=size, invert=false) => {
     const [width,rows]=size, bytes=Math.ceil(width/8);
     if (texture?.width!==bytes || texture?.height!==rows) {
       texture?.destroy();
@@ -37,7 +38,7 @@ export function createMaskRenderer(device) {
       lastMask=mask;
     }
     const pose=transform ?? {a:1,b:0,tx:0,ty:0};
-    device.queue.writeBuffer(params,0,new Float32Array([pose.a,pose.b,pose.tx,pose.ty,width,rows,0,0]));
+    device.queue.writeBuffer(params,0,new Float32Array([pose.a,pose.b,pose.tx,pose.ty,width,rows,...targetSize,Number(invert),0,0,0]));
     const encoder=device.createCommandEncoder();
     const pass=encoder.beginRenderPass({colorAttachments:[color,height].map(view=>({view,loadOp:'load',storeOp:'store'}))});
     pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.draw(6);pass.end();
