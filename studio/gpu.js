@@ -1,5 +1,6 @@
 import {createMixBoard} from './mixer-gpu.js?v=17.1';
 import {brushTip} from './brush-tip.js?v=23';
+import {createThumbnailReader} from './thumbnail-gpu.js?v=28';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=27';
 import {createSelectionRenderer} from './selection-gpu.js?v=27';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
@@ -332,7 +333,12 @@ export async function createRenderer(canvas, onLoss) {
       return patch;
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
+    let thumbnailReader;
     return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
+      readThumbnail(slot) {
+        thumbnailReader ??= createThumbnailReader(device, fullScreen);
+        return thumbnailReader(colors[slot]);
+      },
       whenIdle() { return device.queue.onSubmittedWorkDone(); },
       readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
       async contentBounds(slot,region) {

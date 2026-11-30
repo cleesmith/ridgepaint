@@ -2,6 +2,7 @@ import {blendModes} from './blend-modes.js?v=15';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
 import {layerName} from './layer-stack.js?v=13.2';
+import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
   rename: 'm4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4',
@@ -38,6 +39,10 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
   const [editing, setEditing] = useState(null);
   const expanded = actionsFor === selected;
   const active = layers[selected];
+
+  useEffect(() => {
+    if (ready && studio) return showLayerThumbnails(list.current,studio);
+  },[ready,studio,order]);
 
   useEffect(() => {
     const row = selectedRow.current.getBoundingClientRect(), box = list.current.getBoundingClientRect();
@@ -134,6 +139,12 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     const layer = layers[id], label = layerName(layer, id), current = id === selected;
     const name = label + (studio?.hasImage(id) ? ' · Image' : '');
     return h('div',{key:id,ref:current ? selectedRow : null,className:'layer-row','data-current':current},
+      h('button',{type:'button',className:'layer-thumb',title:'Select '+label,
+        'aria-label':'Select '+label,'aria-pressed':current,onClick:()=>{
+          setEditing(null);
+          setActionsFor(null);
+          if (!current) updateLayers(layers,id);
+        }},h('span',{className:'thumb-frame'},h('img',{alt:'',draggable:false,'data-layer-id':id}))),
       editing === id && current
         ? h('input',{type:'text',className:'layer-name-input',ref:selectName,defaultValue:label,
             'aria-label':'Layer name',enterKeyHint:'done',autoComplete:'off',spellCheck:false,

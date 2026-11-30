@@ -102,6 +102,12 @@ canvas.pixel-tool { image-rendering: pixelated; }
 .layer-more { flex: 0 0 30px; justify-content: center; padding: 0; }
 .layer-eye { flex: 0 0 32px; justify-content: center; padding: 0; }
 .layer-eye[aria-pressed=false] { opacity: .68; }
+.layer-thumb { flex: 0 0 42px; justify-content: center; padding: 0; }
+.thumb-frame { display: block; width: 36px; height: 22px; overflow: hidden; border-radius: 2px;
+  background: repeating-conic-gradient(#e7e7e4 0 25%, #c4c5c1 0 50%) 0 0 / 8px 8px;
+  box-shadow: 0 0 0 1px #0004; }
+.thumb-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.thumb-frame img:not([src]) { opacity: 0; }
 #layers-panel .layer-row button:focus-visible { outline-offset: -2px; outline-color: #b67743; }
 .add-layer { flex: none; min-height: 30px; margin-top: 4px; }
 .layer-properties { padding: 4px 5px 5px; border-bottom: 1px solid #c9d2c6; font-size: 13px; }

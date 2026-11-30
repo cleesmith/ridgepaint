@@ -4,13 +4,13 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayInterval} from './airbrush.js?v=6.1';
-import {createRenderer} from './gpu.js?v=27';
+import {createRenderer} from './gpu.js?v=28';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=27';
 
 import {createNavigation} from './navigation.js?v=22.1';
 import {packPainting, closeImages} from './painting-file.js?v=27';
-import {pasteClip} from './clipboard.js?v=25.1';
+import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=8';
@@ -45,6 +45,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let fileOpen = false, placement = null;
   let clipboard = null, documentKey = {};
   const repaintLayers = new Set();
+  const thumbnails = new Map();
+  let thumbnailListener = null;
   let active = null, last = null, stroke = null, knifeAnchor = null;
   let penSample = null;
   let spray = null, sprayTimer = null;
@@ -121,6 +123,34 @@ export function startStudio(canvas, initialLayers, callbacks) {
   function imageOnLayer(id) {
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
   }
+  function invalidateThumbnails() {
+    if (!thumbnailListener && !thumbnails.size) return;
+    if (reset) {
+      thumbnails.clear();
+      thumbnailListener?.();
+    } else if (dirty.size || repaintLayers.size) {
+      const changed = new Set(repaintLayers);
+      for (const edit of dirty) changed.add(edit.layer);
+      for (const id of changed) thumbnails.delete(id);
+      thumbnailListener?.(changed);
+    }
+  }
+  function layerThumbnail(id) {
+    if (!renderer || disposed) return null;
+    if (redrawRequested && frame) {
+      cancelAnimationFrame(frame);
+      render();
+    }
+    const slot = order.indexOf(id);
+    if (slot < 0 || !layerArt(id).length) return null;
+    if (thumbnails.has(id)) return thumbnails.get(id);
+    const result = renderer.readThumbnail(slot).then(clipboardPng).catch(error => {
+      if (thumbnails.get(id) === result) thumbnails.delete(id);
+      throw error;
+    });
+    thumbnails.set(id,result);
+    return result;
+  }
   function gridForLayer() {
     const placed = layerArt(selectedLayer).findLast(editsPixels);
     if (placed?.tool === 'cut') return pixelGrid(null,null,brushSize);
@@ -176,6 +206,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         item.drawn = item.marks.length;
       }
     }
+    invalidateThumbnails();
     dirty.clear();
     repaintLayers.clear();
     placement?.drawPreview?.();
@@ -924,6 +955,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   connect();
   return {undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
+    layerThumbnail,
+    watchThumbnails(listener) {
+      thumbnailListener = listener;
+      return () => { if (thumbnailListener === listener) thumbnailListener = null; };
+    },
     startPaste:(source='clipboard')=>startPlacement(source),
     hasClipboard:()=>Boolean(clipboard),
     pixelFootprint(x,y) {
