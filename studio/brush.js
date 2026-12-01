@@ -5,19 +5,19 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=36';
+import {createRenderer} from './gpu.js?v=37';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
-import {createNavigation} from './navigation.js?v=32';
-import {packPainting, closeImages} from './painting-file.js?v=36';
+import {createNavigation} from './navigation.js?v=37';
+import {packPainting, closeImages} from './painting-file.js?v=37';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
-import {createCharcoal} from './charcoal.js?v=8';
-import {createPastel, isPastel} from './pastel.js?v=30';
-import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=36';
-import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=8';
+import {createCharcoal} from './charcoal.js?v=37';
+import {createPastel, isPastel} from './pastel.js?v=37';
+import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=37';
+import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
 const defaultRakeThickness = 80;
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
@@ -65,6 +65,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let redrawRequested = true, connectionAttempt = 0, reconnectTimer = null;
   let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
   let dryStroke = null, wetSurface=false;
+  let hoverGrip, hoverTool, hoverType, hoverTip;
   let pixelTip = null;
   const piledLayers = new Set(), loadedLayers = new Set();
   let brushSize = 18, inputType = '', readout = '', shown = '';
@@ -430,6 +431,19 @@ export function startStudio(canvas, initialLayers, callbacks) {
     historyState();
     if(releaseWet || releaseWater) flow();
   }
+  function makeDryStroke(emit, pointerType) {
+    if (isMediaTip(brushKind)) return createMediaStroke(emit, brushKind, pointerType);
+    if (brushKind === 'pencil') return createPencil(emit);
+    if (brushKind === 'charcoal') return createCharcoal(emit, charcoalGrip, pointerType);
+    if (isPastel(brushKind)) return createPastel(emit, brushKind, pointerType);
+    return null;
+  }
+  function sprayRadius(diameter, pressure) {
+    return Math.max(0.6, diameter * (0.42 + 0.16 * pressure));
+  }
+  function bristleMinor(minor, rake) {
+    return Math.max(0.75, minor * (rake ? 0.17 : 0.32));
+  }
   function addDryMark(mark, dose) {
     dab(mark, stroke.marks, dose);
     dirty.add(stroke);
@@ -461,7 +475,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (stroke.tool === 'airbrush') {
       // The nozzle stays round. Pressure meters the flow and gently widens the cone.
       if (inputType === 'pen' && event.type === 'pointerup' && last) point.pressure = last.pressure;
-      point.major = point.minor = Math.max(0.6, diameter * (0.42 + 0.16 * point.pressure));
+      point.major = point.minor = sprayRadius(diameter, point.pressure);
       point.angle = 0;
       last = point;
       if (spray) spray(point, time);
@@ -491,7 +505,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       point.minor = last.minor;
     } else if (stroke.tufts) {
       // A shorter footprint lets the rake teeth follow a turn without filling its channels.
-      point.minor = Math.max(0.75, point.minor * (rake ? 0.17 : 0.32));
+      point.minor = bristleMinor(point.minor, rake);
     }
     if (!last) {
       // Orient the first bristle impression from the first motion sample.
@@ -570,16 +584,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (brushKind === 'knife') stroke.wet = true;
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
-    if (isMediaTip(brushKind)) {
-      dryStroke = createMediaStroke(addDryMark, brushKind, inputType);
-    } else if (brushKind === 'pencil') {
-      stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
-      dryStroke = createPencil(addDryMark);
-    } else if (brushKind === 'charcoal') {
-      dryStroke = createCharcoal(addDryMark, charcoalGrip, inputType);
-    } else if (isPastel(brushKind)) {
-      dryStroke = createPastel(addDryMark, brushKind, inputType);
-    }
+    dryStroke = makeDryStroke(addDryMark, inputType);
+    if (brushKind === 'pencil') stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
     history.push(stroke);
     sample(event, map);
     historyState();
@@ -1021,11 +1027,46 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     startPaste:(source='clipboard')=>startPlacement(source),
     hasClipboard:()=>Boolean(clipboard),
-    pixelFootprint(x,y) {
-      const map = view.mapping(), point = map.toPaper(x,y);
-      if (point.x<0 || point.y<0 || point.x>=docSize.width || point.y>=docSize.height) return null;
-      const square = (pixelTip ?? gridForLayer()).footprint(point);
-      return {...map.toScreen(square.x,square.y), side:square.size*map.scale,height:(square.height ?? square.size)*map.scale,angle:square.angle+map.angle};
+    brushFootprint(e) {
+      if (!view.allowsBrushCursor(e) || !renderer || allocating || fileOpen || placement) return null;
+      const map = view.mapping();
+      const point = readPoint(e,map,brushSize);
+      const localX = e.clientX - map.left, localY = e.clientY - map.top;
+      if (localX < 0 || localX >= map.width || localY < 0 || localY >= map.height ||
+          point.x < 0 || point.x >= docSize.width || point.y < 0 || point.y >= docSize.height) return null;
+      const drawing = active === e.pointerId && last !== null;
+      let tip, shape = 'round';
+      if (brushKind === 'pixel') {
+        const cell = (pixelTip ?? gridForLayer()).footprint(point);
+        tip = {...cell,major:cell.size/2,minor:(cell.height ?? cell.size)/2};
+        shape = 'square';
+      } else {
+        if (!drawing && e.pointerType === 'pen' && !e.buttons && (brushKind === 'dipPen' || brushKind === 'inkPen')) point.pressure = 1;
+        if (!drawing && (hoverTool !== brushKind || hoverType !== e.pointerType || hoverGrip !== charcoalGrip)) {
+          hoverTool = brushKind;
+          hoverType = e.pointerType;
+          hoverGrip = charcoalGrip;
+          hoverTip = makeDryStroke(null,hoverType);
+        }
+        tip = drawing ? (dryStroke?.footprint ?? last) : (hoverTip?.contact(point,brushSize) ?? point);
+        if (!drawing && brushKind === 'airbrush') {
+          tip.major = tip.minor = sprayRadius(sprayDiameter(brushSize),point.pressure);
+        }
+        if (brushKind === 'flat' || brushKind === 'rake') {
+          if (!drawing) tip.minor = bristleMinor(tip.minor,brushKind === 'rake');
+          shape = 'flat';
+        } else if (brushKind === 'knife') {
+          const runs = drawing && stroke?.marks;
+          const step = runs && runs[runs.length-1];
+          const radius = Math.max(1.5,tip.major);
+          tip = {...tip,major:radius/1.18,minor:radius,angle:step ? Math.atan2(step.dy,step.dx) : 0};
+        } else if (['expressOil','wash','charcoal','chalk'].includes(brushKind)) {
+          shape = 'flat';
+        } else if (brushKind === 'oilPastel') shape = 'soft-flat';
+      }
+      const center = map.toScreen(tip.x,tip.y);
+      return {x:center.x-map.left,y:center.y-map.top,width:2*tip.major*map.scale,height:2*tip.minor*map.scale,
+        angle:tip.angle+map.angle,shape,action:brushKind === 'knife' ? 'smudge' : brushAction};
     },
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },

@@ -7,8 +7,8 @@ import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=25';
 
 import {isWaterBrush,validWaterFlow} from './watercolor.js?v=35';
-import {isMediaTip} from './media-brushes.js?v=36';
-import {isPastel} from './pastel.js?v=30';
+import {isMediaTip} from './media-brushes.js?v=37';
+import {isPastel} from './pastel.js?v=37';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
 const actionSignature = 'RIDGEPT4';

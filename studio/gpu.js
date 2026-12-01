@@ -9,7 +9,7 @@ import {createKnife} from './knife.js?v=36';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=36';
+import {mediaTips} from './media-brushes.js?v=37';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 

@@ -1,4 +1,4 @@
-import {createDryStroke} from './dry-stroke.js?v=8';
+import {createDryStroke} from './dry-stroke.js?v=37';
 
 export function createCharcoal(emit, grip, pointerType) {
   return createDryStroke(emit, (point, size) => {

@@ -1,10 +1,11 @@
+import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=36';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
 import {defaultWater, isWaterBrush} from './watercolor.js?v=35';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=36';
-import {isPastel} from './pastel.js?v=30';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=37';
+import {isPastel} from './pastel.js?v=37';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=36';
 import {freshPaint} from './pigments.js?v=36';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
@@ -14,13 +15,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=36';
-import {FilePanel} from './file-panel.js?v=36';
+import {startStudio} from './brush.js?v=37';
+import {FilePanel} from './file-panel.js?v=37';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
-import {graphiteGrades, defaultGrade} from './pencil.js?v=8';
+import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 36';
+const release = 'Stage 37';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -46,7 +47,15 @@ function App() {
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
   const [paint,setPaint]=useState(freshPaint), [tiltNotice,setTiltNotice]=useState('');
   const toolbar=useRef(null);
-  const pixelCursor=useRef(null);
+  const cursorNode=useRef(null), cursorTracker=useRef(null);
+  const [showCursor,setShowCursor]=useState(()=>{
+    try { return localStorage.getItem('ridgepaint.showBrushCursor') !== 'off'; }
+    catch { return true; }
+  });
+  function changeCursor(visible) {
+    setShowCursor(visible);
+    try { localStorage.setItem('ridgepaint.showBrushCursor',visible ? 'on' : 'off'); } catch {}
+  }
   const tilt=useRef(null), pigmentButton=useRef(null);
   const [dimensions,setDimensions] = useState(letter);
   const [sheet, setSheet] = useState(initialSheet);
@@ -77,7 +86,7 @@ function App() {
   useEffect(() => {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
-      view: text => { if (viewReadout.current) viewReadout.current.textContent = text; },
+      view: text => { if (viewReadout.current) viewReadout.current.textContent = text; cursorTracker.current?.refresh(); },
       paint:setPaint,restoreTilt:(...args)=>tilt.current?.restore(...args),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
@@ -201,17 +210,15 @@ function App() {
     }
   };
   function closeView() { setOpen(null); viewButton.current?.focus(); }
-  function showPixelCursor(e) {
-    const cursor = pixelCursor.current;
-    if (!cursor) return;
-    const p = engine.current?.pixelFootprint(e.clientX,e.clientY);
-    cursor.hidden = !p || p.side<2;
-    if (cursor.hidden) return;
-    const bounds = e.currentTarget.getBoundingClientRect();
-    Object.assign(cursor.style,{left:(p.x-bounds.left)+'px',top:(p.y-bounds.top)+'px',
-      width:p.side+'px',height:p.height+'px',transform:'translate(-50%,-50%) rotate('+p.angle+'rad)'});
-  }
-  function hidePixelCursor() { if (pixelCursor.current) pixelCursor.current.hidden=true; }
+  const drawingSurface = status.kind === 'ready' && !open && !picking && !layerBusy && !regionTool && !removing && !transform;
+  const cursorEnabled = drawingSurface && showCursor;
+  useEffect(()=>{
+    if (!cursorEnabled || !cursorNode.current) return;
+    const tracker = trackBrushCursor(canvas.current.parentElement,cursorNode.current,e=>engine.current?.brushFootprint(e));
+    cursorTracker.current = tracker;
+    return ()=>{ tracker.dispose(); cursorTracker.current = null; };
+  },[cursorEnabled]);
+  useEffect(()=>{ cursorTracker.current?.refresh(); },[brush,action,size,grip,selected,dimensions]);
   function viewAction(label, action, title) {
     return h('button', {type: 'button', title, 'aria-label': title,
       onClick: () => engine.current?.view[action]()}, label);
@@ -225,6 +232,8 @@ function App() {
       viewAction('−', 'zoomOut', 'Zoom out'), viewAction('+', 'zoomIn', 'Zoom in')),
     h('div', {className: 'view-row'}, h('span', null, 'Rotate'),
       viewAction('Left', 'turnLeft', 'Rotate left 15°'), viewAction('Right', 'turnRight', 'Rotate right 15°')),
+    h('label', {className:'cursor-choice'}, h('input',{type:'checkbox',checked:showCursor,
+      onChange:e=>changeCursor(e.target.checked)}), 'Show brush cursor'),
     h('div', {className: 'view-actions'}, viewAction('Fit canvas', 'fit', 'Fit canvas'),
       h('button', {type: 'button', onClick: closeView}, 'Done')));
 
@@ -340,14 +349,13 @@ function App() {
     onRegion:startRegion,onSelectContents:selectContents,onTransform:transformImage
   });
   return h('main', {className: 'studio'},
-    h('div', {className: 'surface',
-      onPointerMove:brush==='pixel'?showPixelCursor:undefined,onPointerDown:brush==='pixel'?showPixelCursor:undefined,
-      onPointerLeave:hidePixelCursor,onPointerCancel:hidePixelCursor,onPointerUp:e=>{if(e.pointerType!=='mouse')hidePixelCursor();}},
+    h('div', {className: 'surface'+(drawingSurface ? ' drawing-surface' : '')},
       // WebGPU owns the backing size after the first render. React sizes the displayed sheet.
       h('canvas', {ref: canvas, width: letter.width, height: letter.height,
         className:brush==='pixel'?'pixel-tool':undefined,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
-      brush==='pixel' && !open && !picking && !removing && !regionTool && !transform && h('span',{ref:pixelCursor,hidden:true,className:'pixel-cursor','aria-hidden':true}),
+      cursorEnabled && h('span',{ref:cursorNode,hidden:true,className:'brush-cursor','aria-hidden':true},
+        h('span',{className:'brush-outline'})),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();

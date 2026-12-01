@@ -6,6 +6,8 @@ export function createDryStroke(emit, contact) {
   let last = null;
   let carry = 0;
   return {
+    contact,
+    get footprint() { return last; },
     sample(point, size) {
       const next = contact(point, size);
       if (!last) {

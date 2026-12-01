@@ -14,7 +14,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
     const scale = Math.max(1e-9, fit * zoom);
     const cos = Math.cos(angle), sin = Math.sin(angle);
     const originX = centerX + panX, originY = centerY + panY;
-    return {angle, centerX, centerY, fit, scale,
+    return {angle, centerX, centerY, left:rect.left, top:rect.top, width:rect.width, height:rect.height, fit, scale,
       toScreen(x, y) {
         const dx = x - canvas.width / 2, dy = y - canvas.height / 2;
         return {x: originX + scale * (cos*dx - sin*dy), y: originY + scale * (sin*dx + cos*dy)};
@@ -182,6 +182,12 @@ export function createNavigation(canvas, paint, onChange, signal) {
   listen(document, 'visibilitychange', () => { if (document.hidden) interrupt(); });
   signal.addEventListener('abort', clearPending, {once: true});
   return {description, interrupt, mapping,
+    allowsBrushCursor(e) {
+      if (moveMode || drag || dismissed.has(e.pointerId)) return false;
+      if (penId !== null) return e.pointerId === penId;
+      if (gesture || suppressTouch) return false;
+      return e.pointerType !== 'touch' || touches.has(e.pointerId);
+    },
     snapshot() {
       const map = mapping();
       const center = map.toPaper(map.centerX, map.centerY);
