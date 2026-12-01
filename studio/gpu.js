@@ -1,3 +1,4 @@
+import {createStrokeOpacity} from './stroke-opacity.js?v=41';
 import {createMixBoard} from './mixer-gpu.js?v=34';
 import {brushTip} from './brush-tip.js?v=36';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
@@ -9,7 +10,7 @@ import {createKnife} from './knife.js?v=36';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=37';
+import {mediaTips} from './media-brushes.js?v=41';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -226,7 +227,8 @@ export async function createRenderer(canvas, onLoss) {
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const page = uniform(8), ink = uniform(80), settings = uniform(16), light = uniform(16);
     const ground = uniform(16);
-    const [paper, images] = await Promise.all([createPaperGrain(device, fullScreen), createImageRenderer(device, size)]);
+    const [paper, images, opacity] = await Promise.all([createPaperGrain(device, fullScreen),
+      createImageRenderer(device, size), createStrokeOpacity(device,fullScreen)]);
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
     let lampAngle = 0;
     let shownSheet = null;
@@ -389,7 +391,15 @@ export async function createRenderer(canvas, onLoss) {
         }
         device.queue.submit([encoder.finish()]);
       },
-      draw(stroke, start, transform = null) {
+      retainStroke:opacity.retain,
+      draw(stroke,start,transform=null,live=false) {
+        if (stroke.brushOpacity < 100) {
+          const slot=stroke.layer;
+          opacity.draw(stroke,start,transform,live,[colors[slot],relief[slot]],[views[slot],heights[slot]],
+            ()=>this.drawFull(stroke,start,transform));
+        } else this.drawFull(stroke,start,transform);
+      },
+      drawFull(stroke,start,transform) {
         if (stroke.tool === 'dryWater') return;
         if (stroke.tool === 'waterRun') {
           // The eighth float stores a palette index for runoff. Submit adjacent

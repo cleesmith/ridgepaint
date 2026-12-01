@@ -1,22 +1,22 @@
-import {defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=35';
+import {defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=41';
 import {freshPaint} from './pigments.js?v=36';
 import {mapBounds} from './impasto.js?v=29';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=37';
+import {createRenderer} from './gpu.js?v=41';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=37';
+import {packPainting, closeImages} from './painting-file.js?v=41';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=37';
 import {createPastel, isPastel} from './pastel.js?v=37';
-import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=37';
+import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=41';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
 const defaultRakeThickness = 80;
@@ -68,7 +68,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let hoverGrip, hoverTool, hoverType, hoverTip;
   let pixelTip = null;
   const piledLayers = new Set(), loadedLayers = new Set();
-  let brushSize = 18, inputType = '', readout = '', shown = '';
+  let brushOpacity = 100, brushSize = 18, inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   function brushThickness() {
     if(isWaterBrush(brushKind) || brushKind==='inkPen' || brushKind==='dipPen') return 0;
@@ -187,7 +187,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       } else {
         transform = changeOfPlacement(authored, target);
       }
-      renderer.draw({...edit, layer:slot}, 0, transform);
+      renderer.draw({...edit, layer:slot}, 0, transform, edit===stroke);
       edit.drawn = edit.marks.length;
     }
   }
@@ -211,10 +211,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       }
       for (const item of dirty) {
         if (repaintLayers.has(item.layer)) continue;
-        renderer.draw({...item, layer:order.indexOf(item.layer)}, item.drawn);
+        renderer.draw({...item, layer:order.indexOf(item.layer)}, item.drawn,null,item===stroke);
         item.drawn = item.marks.length;
       }
     }
+    renderer.retainStroke?.(stroke?.marks);
     invalidateThumbnails();
     dirty.clear();
     repaintLayers.clear();
@@ -553,7 +554,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     requestFrame();
   }
   function begin(event, map) {
-    if (fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
+    if (brushOpacity===0 || fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
     const action = brushKind === 'knife' ? 'paint' : brushAction;
     if (action === 'erase' && layers[selectedLayer].alphaLocked) return;
     if ((action !== 'paint' || layers[selectedLayer].alphaLocked) && !layerArt(selectedLayer).length) return;
@@ -567,6 +568,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
     stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
+    if (brushOpacity<100) stroke.brushOpacity=brushOpacity;
     if (isWaterBrush(brushKind)) stroke.water=paint.water ?? defaultWater;
     if (brushKind === 'dipPen') stroke.water = paint.inkWater ?? defaultInkWater;
     if (brushKind === 'airbrush') stroke.mist = true;
@@ -986,6 +988,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       history = project.history; future = project.future; palette = project.palette ?? [];
       palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
+      brushOpacity=project.brushOpacity ?? 100;
+      callbacks.brushOpacity?.(brushOpacity);
       paint=project.paint ?? {...freshPaint(),flatThickness:project.thickness};
       setColor(project.mixer?.brush ?? paint.current.color);
       gravity=[0,0];
@@ -1072,7 +1076,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas(size) {
       return replacePainting({size,layers:[blankLayer()],order:[0],selectedLayer:0,history:[],future:[],
-        sheet,lightDegrees,thickness,rakeThickness,paint,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+        sheet,lightDegrees,thickness,rakeThickness,brushOpacity,paint,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
     },
     setGravity,flow,
     hasWetWatercolor(id) {
@@ -1108,7 +1112,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     async exportFile(format) {
       if (format === 'ridgepaint') {
-        return packPainting({size:docSize,paint,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
+        return packPainting({size:docSize,brushOpacity:brushOpacity<100 ? brushOpacity : undefined,paint,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
           rakeThickness:rakeThickness === defaultRakeThickness ? undefined : rakeThickness,view:view.snapshot(),history,future});
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
@@ -1136,6 +1140,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
+    setBrushOpacity(value) { if (Number.isInteger(value) && value>=0 && value<=100) brushOpacity=value; },
     setSize(value) { brushSize = value; },
     setBrush(kind) {
       finish();

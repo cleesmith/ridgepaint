@@ -45,7 +45,8 @@ function collectPools(stroke, gx, gy) {
     }
   }
   const result = [];
-  const strength = stroke.tool === 'wash' ? 0.58 - 0.25*water : undefined;
+  const washStrength = stroke.tool === 'wash' ? 0.58 - 0.25*water : undefined;
+  const strength = stroke.brushOpacity === undefined ? washStrength : (washStrength ?? 1)*stroke.brushOpacity/100;
   for (const {line, edge, feed, variety, radius} of pools.values()) {
     const supply = Math.min(1.5,feed) * (water-0.24)/0.76;
     if (supply < 0.09 + 0.18*variety) continue;

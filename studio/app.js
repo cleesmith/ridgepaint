@@ -3,8 +3,8 @@ import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
-import {defaultWater, isWaterBrush} from './watercolor.js?v=35';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=37';
+import {defaultWater, isWaterBrush} from './watercolor.js?v=41';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=41';
 import {isPastel} from './pastel.js?v=37';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=36';
 import {freshPaint} from './pigments.js?v=36';
@@ -15,13 +15,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=37';
-import {FilePanel} from './file-panel.js?v=37';
+import {startStudio} from './brush.js?v=41';
+import {FilePanel} from './file-panel.js?v=41';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 40';
+const release = 'Stage 41';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -34,6 +34,7 @@ function App() {
   const openPanel = useRef(null), toolsButton=useRef(null);
   const tools=useRef(null), pickingRead=useRef(false), lastPick=useRef(0);
   const [picking,setPicking]=useState(false);
+  const sidebarPicker=useRef(null), pickFromSidebar=useRef(false);
   const [lists,setLists]=useState(brushLists);
   useEffect(()=>saveBrushLists(lists),[lists]);
   useEffect(()=>bindToolKeys(window,()=>tools.current),[]);
@@ -52,6 +53,15 @@ function App() {
     try { return localStorage.getItem('ridgepaint.showBrushCursor') !== 'off'; }
     catch { return true; }
   });
+  const [sidebarSide,setSidebarSide] = useState(() => {
+    try { return localStorage.getItem('ridgepaint.sidebarSide') === 'right' ? 'right' : 'left'; }
+    catch { return 'left'; }
+  });
+  const [brushOpacity,setBrushOpacity] = useState(100);
+  function changeSidebarSide(side) {
+    setSidebarSide(side);
+    try { localStorage.setItem('ridgepaint.sidebarSide',side); } catch {}
+  }
   function changeCursor(visible) {
     setShowCursor(visible);
     try { localStorage.setItem('ridgepaint.showBrushCursor',visible ? 'on' : 'off'); } catch {}
@@ -83,11 +93,23 @@ function App() {
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
 
+  const sizeText = watercolor ? size+'%' : isAirbrush ? String(size) : size+' px';
+  const sizeInput = {
+    type:'range', min:mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3,
+    max:mediaTip || isAirbrush ? 100 : pastel || brush==='flat' || brush==='rake' ? 224 : 56,
+    value:size, 'aria-valuetext':sizeText,
+    onChange:e=>{
+      const value = Number(e.target.value);
+      setSizes(previous => ({...previous,[sizeKey(brush)]:value}));
+      engine.current?.setSize(value);
+    }
+  };
+
   useEffect(() => {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; cursorTracker.current?.refresh(); },
-      paint:setPaint,restoreTilt:(...args)=>tilt.current?.restore(...args),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
+      brushOpacity:setBrushOpacity,paint:setPaint,restoreTilt:(...args)=>tilt.current?.restore(...args),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
         setLayerError('');
@@ -171,9 +193,12 @@ function App() {
   }
   function closeTools() {
     setOpen(null); setPicking(false);
-    requestAnimationFrame(()=>toolsButton.current?.focus({preventScroll:true}));
+    const trigger = pickFromSidebar.current ? sidebarPicker : toolsButton;
+    pickFromSidebar.current=false;
+    requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));
   }
-  function startPick() {
+  function startPick(fromSidebar=false) {
+    pickFromSidebar.current=fromSidebar===true;
     ++lastPick.current; setLayerError(''); setClipMessage(''); setOpen(null); setPicking(true);
   }
   function startRegion(kind) {
@@ -232,6 +257,9 @@ function App() {
       viewAction('−', 'zoomOut', 'Zoom out'), viewAction('+', 'zoomIn', 'Zoom in')),
     h('div', {className: 'view-row'}, h('span', null, 'Rotate'),
       viewAction('Left', 'turnLeft', 'Rotate left 15°'), viewAction('Right', 'turnRight', 'Rotate right 15°')),
+    h('label', {className:'property'}, 'Brush sidebar', h('select', {value:sidebarSide,
+      onChange:e=>changeSidebarSide(e.target.value)},
+      h('option',{value:'left'},'Left'), h('option',{value:'right'},'Right'))),
     h('label', {className:'cursor-choice'}, h('input',{type:'checkbox',checked:showCursor,
       onChange:e=>changeCursor(e.target.checked)}), 'Show brush cursor'),
     h('div', {className: 'view-actions'}, viewAction('Fit canvas', 'fit', 'Fit canvas'),
@@ -357,6 +385,19 @@ function App() {
       cursorEnabled && h('span',{ref:cursorNode,hidden:true,className:'brush-cursor','aria-hidden':true},
         h('span',{className:'brush-outline'})),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
+    available && !picking && h('aside',{className:'brush-sidebar '+sidebarSide,'aria-label':'Brush controls'},
+      h('label',{className:'sidebar-slider',title:'Brush size'},
+        h('input',{...sizeInput,'aria-label':'Sidebar brush size','aria-orientation':'vertical'}),
+        h('output',{'aria-hidden':true},sizeText)),
+      h('button',{type:'button',className:'sidebar-pick',title:'Pick a canvas color','aria-label':'Pick a canvas color',
+        ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':color}},h('span',{'aria-hidden':true})),
+      h('label',{className:'sidebar-slider',title:'Brush opacity'},
+        h('input',{type:'range',min:0,max:100,value:brushOpacity,'aria-label':'Brush opacity',
+          'aria-valuetext':brushOpacity+'%','aria-orientation':'vertical',onChange:e=>{
+            const value=Number(e.target.value);
+            setBrushOpacity(value); engine.current?.setBrushOpacity(value);
+          }}),
+        h('output',{'aria-hidden':true},brushOpacity+'%'))),
     picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();
     },close:closeTools}) : regionTool ? h(RegionSelect,{kind:regionTool,studio:engine.current,busy:layerBusy,error:layerError,release,cancel:()=>{
@@ -395,11 +436,8 @@ function App() {
         onChange: e => chooseAction(e.target.value)},
         h('option', {value:'paint'}, 'Paint'), h('option', {value:'erase'}, 'Erase'),
         h('option', {value:'smudge'}, 'Smudge')),
-      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3, max: mediaTip || isAirbrush ? 100 : pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
-        'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
-          setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
-          engine.current?.setSize(value); }}),
-        h('output', null, watercolor ? size+'%' : isAirbrush ? size : size + ' px')),
+      h('label', {className:'size'}, 'Size', h('input', {...sizeInput,'aria-label':'Brush size'}),
+        h('output', null, sizeText)),
       action === 'paint' && !isMonochrome && !isKnife && h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),

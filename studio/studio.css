@@ -186,3 +186,35 @@ canvas.mixing-pad { width: 100%; height: auto; aspect-ratio: 272 / 160; border-r
 .media-families { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:10px; }
 .media-families .tools-grid { display:flex; flex-wrap:wrap; }
 .media-families .tools-grid button { flex:1 0 auto; max-width:100%; }
+
+.brush-sidebar {
+  grid-area: 2 / 1; align-self: center; justify-self: start; position: relative; z-index: 1;
+  display: grid; grid-template-rows: minmax(0, 1fr) 44px minmax(0, 1fr);
+  height: min(292px, 92%); width: 44px; padding: 5px 0;
+  margin-left: env(safe-area-inset-left); border: 1px solid #565656; border-left: 0;
+  border-radius: 0 9px 9px 0; background: #303030; color: white;
+  box-shadow: 1px 1px 5px #0004; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.brush-sidebar.right {
+  justify-self: end; margin: 0 env(safe-area-inset-right) 0 0;
+  border: 1px solid #565656; border-right: 0; border-radius: 9px 0 0 9px;
+}
+.sidebar-slider { min-height: 0; position: relative; display: grid; place-items: center; }
+.sidebar-slider input[type=range] {
+  appearance: none; -webkit-appearance: none; writing-mode: vertical-lr; direction: rtl;
+  width: 100%; height: 100%; background: transparent; touch-action: none;
+}
+.sidebar-slider input::-webkit-slider-runnable-track { width: 22px; background: #535353; border-radius: 5px; }
+.sidebar-slider input::-webkit-slider-thumb {
+  appearance: none; -webkit-appearance: none; width: 22px; height: 10px; border-radius: 4px; background: #f4f4f4;
+}
+.sidebar-slider input::-moz-range-track { width: 22px; background: #535353; border-radius: 5px; }
+.sidebar-slider input::-moz-range-thumb { width: 22px; height: 10px; border: 0; border-radius: 4px; background: #f4f4f4; }
+.sidebar-slider output {
+  display: none; position: absolute; left: calc(100% + 6px); pointer-events: none;
+  width: max-content; min-width: 0; padding: 3px 7px; border-radius: 4px; color: white; background: #303030;
+}
+.brush-sidebar.right output { left: auto; right: calc(100% + 6px); }
+.sidebar-slider input:is(:active,:focus-visible) + output { display: block; }
+.sidebar-pick { display: grid; place-items: center; padding: 0; background: transparent; border: 0; }
+.sidebar-pick span { width: 19px; height: 19px; background: var(--ink); border: 2px solid white; border-radius: 5px; }
