@@ -12,6 +12,12 @@
 <body>
   <div id="studio"></div>
   <noscript>This canvas needs JavaScript to run the brush.</noscript>
-  <script type="module" src="./studio/app.js?v=37"></script>
+  <script type="module" src="./studio/app.js?v=38"></script>
+  <script>
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register('./sw.js', {updateViaCache: 'none'})
+        .catch(error => console.warn('RidgePaint offline setup:', error));
+    }
+  </script>
 </body>
 </html>
