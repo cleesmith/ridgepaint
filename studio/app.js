@@ -21,7 +21,7 @@ import {FilePanel} from './file-panel.js?v=37';
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 39';
+const release = 'Stage 40';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
@@ -375,21 +375,9 @@ function App() {
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
-      action === 'paint' && !isMonochrome && !isKnife && h('div',{className:'layers pigment-picker'},
-        h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
-          className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
-        open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel || mediaTip,update:value=>engine.current.setPaint(value),close:()=>{
-          setOpen(null);pigmentButton.current?.focus();
-        }})),
-      h('div',{className:'layers mixer-picker'},
-        h('button',{type:'button',ref:mixerButton,className:'layers-button',disabled:status.kind!=='ready',
-          'aria-expanded':open==='mixer','aria-controls':'mixer-panel',
-          onClick:()=>setOpen(open==='mixer' ? null : 'mixer')},'Mixer'),
-        open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:loadMixedColor,
-          close:()=>{setOpen(null);mixerButton.current?.focus();}})),
       h('div',{className:'layers'},h('button',{type:'button',ref:toolsButton,className:'layers-button',
         disabled:status.kind!=='ready','aria-expanded':open==='tools','aria-controls':'tools-panel',
-        title:'Tools (F3)',onClick:tools.current.toggle},'Tools · '+brushLabel(brush)),
+        title:'Tools (F3)',onClick:tools.current.toggle},'Tools - '+brushLabel(brush)),
         open==='tools' && h(ToolsPanel,{brush,action,choose:chooseBrush,changeAction:value=>{chooseAction(value);closeTools();},lists,
           favorite:()=>setLists(prev=>({...prev,favorites:prev.favorites.includes(brush)
             ? prev.favorites.filter(id=>id!==brush) : [...prev.favorites,brush]})),close:closeTools,
@@ -407,6 +395,23 @@ function App() {
         onChange: e => chooseAction(e.target.value)},
         h('option', {value:'paint'}, 'Paint'), h('option', {value:'erase'}, 'Erase'),
         h('option', {value:'smudge'}, 'Smudge')),
+      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3, max: mediaTip || isAirbrush ? 100 : pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
+        'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
+          setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
+          engine.current?.setSize(value); }}),
+        h('output', null, watercolor ? size+'%' : isAirbrush ? size : size + ' px')),
+      action === 'paint' && !isMonochrome && !isKnife && h('div',{className:'layers pigment-picker'},
+        h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
+          className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
+        open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel || mediaTip,update:value=>engine.current.setPaint(value),close:()=>{
+          setOpen(null);pigmentButton.current?.focus();
+        }})),
+      h('div',{className:'layers mixer-picker'},
+        h('button',{type:'button',ref:mixerButton,className:'layers-button',disabled:status.kind!=='ready',
+          'aria-expanded':open==='mixer','aria-controls':'mixer-panel',
+          onClick:()=>setOpen(open==='mixer' ? null : 'mixer')},'Mixer'),
+        open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:loadMixedColor,
+          close:()=>{setOpen(null);mixerButton.current?.focus();}})),
       isCharcoal && h('select', {'aria-label': 'Charcoal grip', title: 'Charcoal grip', value: grip,
         onChange: e => { setGrip(e.target.value); engine.current?.setCharcoalGrip(e.target.value); }},
         h('option', {value: 'auto'}, 'Auto (pen tilt)'), h('option', {value: 'edge'}, 'Edge'),
@@ -414,11 +419,6 @@ function App() {
       isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
         onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
         ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))),
-      h('label', {className: 'size'}, 'Size', h('input', {type: 'range', min: mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3, max: mediaTip || isAirbrush ? 100 : pastel || brush === 'flat' || brush === 'rake' ? 224 : 56, value: size,
-        'aria-label': 'Brush size', onChange: e => { const value = +e.target.value;
-          setSizes(previous => ({...previous, [sizeKey(brush)]: value}));
-          engine.current?.setSize(value); }}),
-        h('output', null, watercolor ? size+'%' : isAirbrush ? size : size + ' px')),
       h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
         'aria-label': 'Layers, painting on ' + layerName(layers[selected],selected), title:layerName(layers[selected],selected), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
         onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (layers[selected].name || (selected + 1))), panel),

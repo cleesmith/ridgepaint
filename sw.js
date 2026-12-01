@@ -1,15 +1,15 @@
 // RidgePaint caches each release separately, within this deployment's scope.
 const APP_ROOT = self.registration.scope;
 const CACHE_PREFIX = 'ridgepaint-' + encodeURIComponent(new URL(APP_ROOT).pathname) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'stage-39-42271e6e48a9';
+const CACHE_NAME = CACHE_PREFIX + 'stage-40-3f73e43dc9d9';
 const INDEX = new URL('index.html', APP_ROOT).href;
 
 // Exact URLs used by this release, including the on-demand image worker.
 const PRECACHE = new Map([
   ["favicon.ico","sha256-zGreFAUNi4S97l/EFmMIThHLZEFInUKWQk76zkFxKSM="],
-  ["index.html","sha256-cc0oH6xECnzBllxlrVKglfrQGcJDNL49vzxqgPW5wsg= sha256-21NMchmh1H1Y9N2GOv0po8nTI+ngw31bVWkhxO662qg="],
+  ["index.html","sha256-z66onueWgVjDZBv8xVrv11F1PS+go6BhmYfHPZlCrek= sha256-z8rqXnesy9bMMK+o92Db9cdQpLUFgQCTMlBIc8zj15s="],
   ["studio/airbrush.js?v=34","sha256-3PhI8QXDyg63tu2r/ssoPP1xyF3ah891+2sDqZSnPoI= sha256-UCd94DCFgYplpnCVU7x68b4AaUv1uBLCyJRCDC9NzX4="],
-  ["studio/app.js?v=39","sha256-dVuT6gGvFsQfka2h+X+FMo5S87NZp5VM37iDFsC8V6I= sha256-BwIUXWkZPoGM4+fcERRJ88H0T2cUGWH++wyGduPiW78="],
+  ["studio/app.js?v=40","sha256-C9y9/WABDgbPa/8ADf/WwzHj91V7PgJzo+Twk/o0WzU= sha256-/nh5dbLr76+nHMC/45QXlNi+JP00rEMUewlrpPBJR/s="],
   ["studio/background-controls.js?v=23","sha256-19JmJFhoy33IpZIqjr9fRmy9WAQNTwoF3QcFnAWFWGA= sha256-JbsADrU5BS+PUanR2XIV1ZeI2EBqsTUZUXOdjSd83vQ="],
   ["studio/background-gpu.js?v=34","sha256-sdxaYX8X44n4fM1pWvTO66gal++JXQlbadWZo44BpII= sha256-4HBsSAqKRSPZPxoY4A+i5u11w6m3d7jywQUjRJFHe6A="],
   ["studio/background-selection.js?v=23","sha256-a2DxgSasPsLJJqHLq2mQKzmUfR3oxPRAOa5dXzi20Tg= sha256-HvAAQQmZyj6hzxyIxnk6SvDH8KN3ijtx3JTQDCVSkgw="],
