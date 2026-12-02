@@ -1,4 +1,4 @@
-import {pngChunk} from './image-files.js?v=25';
+import {pngChunk} from './image-files.js?v=48';
 
 // Our layer stores premultiplied RGB. PNG stores straight RGB and alpha.
 export async function clipboardPng({width,height,color}) {

@@ -2,26 +2,26 @@ import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=46.2';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
-import {writeDeviceImage} from './clipboard.js?v=25.1';
+import {writeDeviceImage} from './clipboard.js?v=48';
 import {defaultWater, isWaterBrush} from './watercolor.js?v=41';
 import {defaultInkWater, isMediaTip} from './media-brushes.js?v=41';
 import {isPastel} from './pastel.js?v=37';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=36';
 import {freshPaint} from './pigments.js?v=36';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=34';
+import {LayerPanel} from './layer-panel.js?v=48';
 import {BackgroundControls} from './background-controls.js?v=23';
-import {blankLayer, layerName} from './layer-stack.js?v=13.2';
+import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=46.3';
-import {FilePanel} from './file-panel.js?v=46';
+import {startStudio} from './brush.js?v=48';
+import {FilePanel} from './file-panel.js?v=48';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 47';
+const release = 'Stage 48';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function SidebarSlider({label, input}) {

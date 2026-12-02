@@ -1,7 +1,6 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=46';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=48';
 import {NewCanvas} from './new-canvas.js?v=18';
-import {openImage} from './image-files.js?v=25';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
@@ -71,7 +70,7 @@ export function FilePanel({studio, name, setName, close, startNew}) {
     event.target.value = '';
     if (!file || locked) return;
     setBusy(true); setError('');
-    let project, image;
+    let project;
     try {
       if (await isPainting(file)) {
         project = await unpackPainting(file,studio.maxDimension);
@@ -80,9 +79,7 @@ export function FilePanel({studio, name, setName, close, startNew}) {
         project = null;
         setName(file.name.replace(/\.ridgepaint$/i,''));
       } else {
-        image = await openImage(file,studio.size);
-        await studio.addImage(image);
-        image = null;
+        await studio.importImage(file);
       }
       close();
     } catch (err) {
@@ -90,7 +87,6 @@ export function FilePanel({studio, name, setName, close, startNew}) {
         err.message || 'This file could not be imported.');
     } finally {
       if (project) { closeImages(project.history); closeImages(project.future); }
-      image?.bitmap.close();
       setBusy(false);
     }
   }

@@ -38,6 +38,12 @@ export function planLayerChange(action, order, selected, unusedId) {
 export function indexLayerArt(history) {
   const art = new Map();
   for (const edit of history) {
+    if (edit.resize && (edit.resize.before.width !== edit.resize.after.width ||
+                        edit.resize.before.height !== edit.resize.after.height)) {
+      art.clear();
+      for (const upper of edit.preserved ?? []) art.set(upper.layer,[upper]);
+    }
+    if (edit.intoBlank) art.delete(edit.layer);
     if (edit.tool === 'stack') {
       if (edit.copyFrom !== undefined) {
         art.set(edit.layout.next, [...(art.get(edit.copyFrom) || [])]);

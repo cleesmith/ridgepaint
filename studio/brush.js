@@ -2,7 +2,7 @@ import {defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} fr
 import {freshPaint} from './pigments.js?v=36';
 import {mapBounds} from './impasto.js?v=46';
 import {knifeSteps} from './knife-steps.js?v=17';
-import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
+import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=48';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=46';
@@ -10,9 +10,9 @@ import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=46';
-import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
-import {openImage, printResolution} from './image-files.js?v=25.1';
+import {packPainting, closeImages} from './painting-file.js?v=48';
+import {clipboardPng, pasteClip} from './clipboard.js?v=48';
+import {openImage, printResolution} from './image-files.js?v=48';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=37';
 import {createPastel, isPastel} from './pastel.js?v=37';
@@ -647,12 +647,17 @@ export function startStudio(canvas, initialLayers, callbacks) {
     callbacks.document(layers, selectedLayer, lightDegrees, brushThickness(), order);
   }
   // Allocate before committing to history. A failed allocation leaves Undo available.
-  async function withRoom(count, commit) {
-    if (count <= order.length) { commit(); return; }
+  async function withRoom(count, commit, size) {
+    if (!size && count <= order.length) { commit(); return; }
     allocating = true;
     callbacks.layerBusy?.(true);
     try {
-      await provision(count);
+      await provision(count, size);
+      if (size) {
+        docSize = size;
+        callbacks.size?.(docSize);
+        view.fit();
+      }
       commit();
     } finally {
       allocating = false;
@@ -698,7 +703,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       else reset = true;
       historyState();
       requestFrame();
-    }).catch(reportLayerError);
+    }, edit.resize?.[direction]).catch(reportLayerError);
   }
   const undo = () => moveEdit(history, future, 'before');
   const redo = () => moveEdit(future, history, 'after');
@@ -1139,9 +1144,52 @@ export function startStudio(canvas, initialLayers, callbacks) {
       return printResolution(blob,exportSize);
     },
     replacePainting,
-    async addImage(image) {
-      if (!renderer || allocating || placement) throw new Error('The layer is busy. Try Import again.');
-      await changeStack('import', image);
+    async importImage(file) {
+      const current = renderer;
+      if (!current || allocating || placement) throw new Error('The layer is busy. Try Import again.');
+      if (redrawRequested) { cancelAnimationFrame(frame); render(); }
+      const id = selectedLayer;
+      const blank = !layerArt(id).length || !await current.contentBounds(order.indexOf(id));
+      const base = id === 0 && blank;
+      const image = await openImage(file, base ? null : docSize);
+      try {
+        const {width,height} = image.bitmap;
+        const resize = base && (width !== docSize.width || height !== docSize.height || docSize.dpi !== letter.dpi)
+          ? {before:docSize, after:{width,height,dpi:letter.dpi}} : undefined;
+        if (resize && Math.max(width,height) > current.maxDimension)
+          throw new Error('This device supports up to '+current.maxDimension+' pixels on either side.');
+        // Preserve populated upper layers at their existing pixel coordinates.
+        const preserved = [];
+        if (resize && (width !== docSize.width || height !== docSize.height)) {
+          for (const [slot,layer] of order.entries()) {
+            if (layer === id || !layerArt(layer).length) continue;
+            const rect = await current.contentBounds(slot);
+            if (!rect) continue;
+            const clip = await current.readClip(slot,rect,events.signal);
+            clip.wet = Boolean(clip.depth && layerArt(layer).some(e => (e.load!==undefined && e.thickness>0) || e.clip?.wet));
+            clip.piled = Boolean(clip.depth && piledLayers.has(layer));
+            clip.loadedBristles = Boolean(clip.depth && loadedLayers.has(layer));
+            const pose = {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scale:1,scaleY:1,angle:0};
+            preserved.push({tool:'paste',layer,clip,pose,marks:[],drawn:0});
+          }
+        }
+        if (disposed || renderer !== current) throw new Error('The canvas is reconnecting. Try Import again.');
+        if (blank) {
+          await withRoom(order.length, () => {
+            discardFuture();
+            history.push({tool:'image',layer:id,image,intoBlank:true,resize,
+              preserved:preserved.length ? preserved : undefined,marks:[],drawn:0});
+            reset = true;
+            historyState();
+            requestFrame();
+          }, resize?.after);
+        } else {
+          await changeStack('import', image);
+        }
+      } catch (error) {
+        image.bitmap.close();
+        throw error;
+      }
     },
     setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },

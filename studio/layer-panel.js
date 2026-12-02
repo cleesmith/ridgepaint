@@ -1,7 +1,7 @@
 import {blendModes} from './blend-modes.js?v=15';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
-import {layerName} from './layer-stack.js?v=13.2';
+import {layerName} from './layer-stack.js?v=48';
 import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {

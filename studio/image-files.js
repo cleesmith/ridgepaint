@@ -14,6 +14,7 @@ export async function openImage(blob, size = letter, keepOriginalSize) {
   const type = await imageType(blob);
   const source = blob.slice(0, blob.size, type);
   let bitmap = await createImageBitmap(source);
+  if (size === null) return {blob: source, bitmap};
   // A copy from this tab may carry editable paint depth at its original resolution.
   if (bitmap.width === keepOriginalSize?.width && bitmap.height === keepOriginalSize?.height) {
     return {blob: source, bitmap};
