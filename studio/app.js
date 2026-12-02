@@ -1,5 +1,5 @@
 import {trackBrushCursor} from './brush-cursor.js?v=37';
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=36';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=46.2';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=32';
 import {writeDeviceImage} from './clipboard.js?v=25.1';
@@ -15,14 +15,68 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=44';
-import {FilePanel} from './file-panel.js?v=44';
+import {startStudio} from './brush.js?v=46.3';
+import {FilePanel} from './file-panel.js?v=46';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 45';
+const release = 'Stage 47';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
+
+function SidebarSlider({label, input}) {
+  const [pointer, setPointer] = useState(null);
+  useEffect(() => {
+    if (pointer === null) return;
+    const stop = () => setPointer(null);
+    const release = e => { if (e.pointerId === pointer) stop(); };
+    // Native range controls can finish a drag outside the slider.
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', stop);
+    return () => {
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', stop);
+    };
+  }, [pointer]);
+  return h('label', {className:'sidebar-slider', title:label},
+    h('input', {...input, 'aria-label':'Sidebar '+label.toLowerCase(), 'aria-orientation':'vertical',
+      onPointerDownCapture:e => { if (e.isPrimary && e.button === 0) setPointer(e.pointerId); }}),
+    pointer !== null && h('output', {'aria-hidden':true}, input['aria-valuetext']));
+}
+
+const historyClickGap = 300;
+
+function HistoryButtons({buttons, step}) {
+  const releasedButton = useRef(null);
+  const lastStep = useRef({action:null, time:0});
+
+  function activate(event, action) {
+    // A mouse, pen or touch release may produce compatibility clicks. Consume it once.
+    if (event.detail > 0 || event.nativeEvent.pointerType) {
+      if (releasedButton.current !== event.currentTarget) return;
+    }
+    releasedButton.current = null;
+    const now = performance.now();
+    if (lastStep.current.action === action && now - lastStep.current.time < historyClickGap) return;
+    lastStep.current = {action, time:now};
+    step(action);
+  }
+
+  return h('div', {className:'history'}, ...['Undo', 'Redo'].map((label, i) =>
+    h('button', {key:label, type:'button', title:label, disabled:!buttons[i],
+      onPointerDown:() => { releasedButton.current = null; },
+      onPointerCancel:() => { releasedButton.current = null; },
+      onPointerUp:e => {
+        if (e.isPrimary && e.button === 0) releasedButton.current = e.currentTarget;
+      },
+      onKeyDown:e => {
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+      },
+      onClick:e => activate(e,label.toLowerCase())
+    },label)));
+}
 
 function App() {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
@@ -54,7 +108,10 @@ function App() {
     catch { return true; }
   });
   const [sidebarSide,setSidebarSide] = useState(() => {
-    try { return localStorage.getItem('ridgepaint.sidebarSide') === 'right' ? 'right' : 'left'; }
+    try {
+      const side = localStorage.getItem('ridgepaint.sidebarSide');
+      return side === 'right' || side === 'none' ? side : 'left';
+    }
     catch { return 'left'; }
   });
   const [brushOpacity,setBrushOpacity] = useState(100);
@@ -93,6 +150,15 @@ function App() {
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState('#213029');
 
+  const opacityText = brushOpacity + '%';
+  const opacityInput = {
+    type:'range', min:0, max:100, value:brushOpacity, 'aria-valuetext':opacityText,
+    onChange:e=>{
+      const value = Number(e.target.value);
+      setBrushOpacity(value);
+      engine.current?.setBrushOpacity(value);
+    }
+  };
   const sizeText = watercolor ? size+'%' : isAirbrush ? String(size) : size+' px';
   const sizeInput = {
     type:'range', min:mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3,
@@ -259,7 +325,7 @@ function App() {
       viewAction('Left', 'turnLeft', 'Rotate left 15°'), viewAction('Right', 'turnRight', 'Rotate right 15°')),
     h('label', {className:'property'}, 'Brush sidebar', h('select', {value:sidebarSide,
       onChange:e=>changeSidebarSide(e.target.value)},
-      h('option',{value:'left'},'Left'), h('option',{value:'right'},'Right'))),
+      h('option',{value:'left'},'Left'), h('option',{value:'right'},'Right'), h('option',{value:'none'},'None'))),
     h('label', {className:'cursor-choice'}, h('input',{type:'checkbox',checked:showCursor,
       onChange:e=>changeCursor(e.target.checked)}), 'Show brush cursor'),
     h('div', {className: 'view-actions'}, viewAction('Fit canvas', 'fit', 'Fit canvas'),
@@ -385,19 +451,11 @@ function App() {
       cursorEnabled && h('span',{ref:cursorNode,hidden:true,className:'brush-cursor','aria-hidden':true},
         h('span',{className:'brush-outline'})),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
-    available && !picking && h('aside',{className:'brush-sidebar '+sidebarSide,'aria-label':'Brush controls'},
-      h('label',{className:'sidebar-slider',title:'Brush size'},
-        h('input',{...sizeInput,'aria-label':'Sidebar brush size','aria-orientation':'vertical'}),
-        h('output',{'aria-hidden':true},sizeText)),
+    available && !picking && sidebarSide !== 'none' && h('aside',{className:'brush-sidebar '+sidebarSide,'aria-label':'Brush controls'},
+      h(SidebarSlider,{label:'Brush size',input:sizeInput}),
       h('button',{type:'button',className:'sidebar-pick',title:'Pick a canvas color','aria-label':'Pick a canvas color',
         ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':color}},h('span',{'aria-hidden':true})),
-      h('label',{className:'sidebar-slider',title:'Brush opacity'},
-        h('input',{type:'range',min:0,max:100,value:brushOpacity,'aria-label':'Brush opacity',
-          'aria-valuetext':brushOpacity+'%','aria-orientation':'vertical',onChange:e=>{
-            const value=Number(e.target.value);
-            setBrushOpacity(value); engine.current?.setBrushOpacity(value);
-          }}),
-        h('output',{'aria-hidden':true},brushOpacity+'%'))),
+      h(SidebarSlider,{label:'Brush opacity',input:opacityInput})),
     picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();
     },close:closeTools}) : regionTool ? h(RegionSelect,{kind:regionTool,studio:engine.current,busy:layerBusy,error:layerError,release,cancel:()=>{
@@ -413,6 +471,7 @@ function App() {
       transform.end(apply); setTransform(null);setClipMessage('');
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
+      h('img', {src:'./favicon.ico', alt:'RidgePaint', title:'RidgePaint', width:16, height:16, draggable:false}),
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
@@ -432,13 +491,11 @@ function App() {
             ['Undo',()=>engine.current.undo(),undefined,!buttons[0]],
             ['Redo',()=>engine.current.redo(),undefined,!buttons[1]]
           ]})),
-      !isKnife && h('select', {'aria-label': 'Brush action', title: 'Brush action', value: action,
-        onChange: e => chooseAction(e.target.value)},
-        h('option', {value:'paint'}, 'Paint'), h('option', {value:'erase'}, 'Erase'),
-        h('option', {value:'smudge'}, 'Smudge')),
       h('label', {className:'size'}, 'Size', h('input', {...sizeInput,'aria-label':'Brush size'}),
         h('output', null, sizeText)),
-      action === 'paint' && !isMonochrome && !isKnife && h('div',{className:'layers pigment-picker'},
+      h('label', {className:'size brush-opacity'}, 'Brush Opacity',
+        h('input', {...opacityInput,'aria-label':'Brush opacity'}), h('output', null, opacityText)),
+      h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
         open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel || mediaTip,update:value=>engine.current.setPaint(value),close:()=>{
@@ -466,9 +523,7 @@ function App() {
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: viewButton, className: 'layers-button',
         'aria-expanded': open === 'view', 'aria-controls': 'view-panel',
         onClick: () => setOpen(open === 'view' ? null : 'view')}, 'View'), viewPanel),
-      h('div', {className: 'history'}, ...['undo', 'redo'].map((action, i) => h('button', {key: action,
-        type: 'button', disabled: !buttons[i], title: action === 'undo' ? 'Undo' : 'Redo',
-        onClick: () => engine.current?.[action]()}, i === 0 ? 'Undo' : 'Redo'))),
+      h(HistoryButtons, {buttons, step: action => engine.current?.[action]()}),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         clipMessage && !layerError && h('span',{role:'status'},clipMessage),

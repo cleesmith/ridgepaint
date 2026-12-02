@@ -1,6 +1,6 @@
-import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=44';
+import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=46';
 import {wetShader} from './wet-paint.js?v=17';
-import {brushTip} from './brush-tip.js?v=36';
+import {brushTip} from './brush-tip.js?v=46';
 
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
@@ -8,7 +8,7 @@ const knifeShader = `
 ${brushTip}
 ${wetShader}
 @group(0) @binding(4) var<uniform> ink: BrushPaint;
-@group(0) @binding(5) var paperSurface: texture_2d<f32>;
+@group(0) @binding(5) var paperSurface: texture_2d_array<f32>;
 struct Step {
   origin: vec2f,
   center: vec2f,
@@ -96,11 +96,7 @@ ${impastoShader}
   let offset = pixel - step.center;
   let axis = step.tip.zw;
   let local = vec2f(dot(offset, axis), dot(offset, vec2f(-axis.y, axis.x))) / step.tip.xy;
-  // Use the original sheet coordinates for paper grain, just like the painting tip.
-  let placement = ink.placement;
-  let relative = pixel - placement.zw;
-  let paperPoint = vec2f(dot(relative, placement.xy),
-    dot(relative, vec2f(-placement.y, placement.x))) / dot(placement.xy, placement.xy);
+  let paperPoint = originalPaperPoint(pixel);
   let contact = brushDab(Vertex(v.pos, local, step.deposit, step.pressure, paperPoint)).color.a;
   let edge = 1.0 - smoothstep(0.15, 1.18, max(abs(local.x), abs(local.y)));
   let amount = (1.0 - exp(-5.0 * contact)) * edge;
@@ -150,9 +146,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   }
   const brushBindings=[{binding:4,resource:{buffer:ink}},{binding:5,resource:paper}];
   const [knife,smudge,bristles,loaded,tilt]=await Promise.all([makeProgram('pushPaint',[]),
-    makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('loadedBristles',[{binding:4,resource:{buffer:ink}}],false),makeProgram('tiltPaint',[],false)]);
+    makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('loadedBristles',brushBindings,false),makeProgram('tiltPaint',[],false)]);
   const [carriedPaint, gather] = await Promise.all([
-    makeProgram('paintWithPickup',[{binding:4,resource:{buffer:ink}}],false),
+    makeProgram('paintWithPickup',brushBindings,false),
     makeProgram('gatherPigment',[],false,0)
   ]);
   const bundleCount = 24;

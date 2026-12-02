@@ -57,21 +57,25 @@ export async function createPaperGrain(device, fullScreen) {
     fragment: {module: device.createShaderModule({code: paperShader}),
       entryPoint: 'makePaper', targets: [{format: 'rgba8unorm'}]}
   });
-  const texture = device.createTexture({size: [512, 512], format: 'rgba8unorm',
+  const texture = device.createTexture({size: [512, 512, 4], format: 'rgba8unorm',
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
-  const view = texture.createView();
+  const view = texture.createView({dimension:'2d-array'});
+  const generated = new Set();
   const stock = device.createBuffer({size: 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0),
     entries: [{binding: 0, resource: {buffer: stock}}]});
   return {view, generate(code) {
+    if (generated.has(code)) return;
+    const slice = texture.createView({dimension:'2d',baseArrayLayer:code,arrayLayerCount:1});
     device.queue.writeBuffer(stock, 0, new Uint32Array([code]));
     const encoder = device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({colorAttachments: [{view, loadOp: 'clear', storeOp: 'store',
+    const pass = encoder.beginRenderPass({colorAttachments: [{view:slice, loadOp: 'clear', storeOp: 'store',
       clearValue: {r: 0, g: 0, b: 0, a: 0}}]});
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, group);
     pass.draw(3);
     pass.end();
     device.queue.submit([encoder.finish()]);
+    generated.add(code);
   }};
 }

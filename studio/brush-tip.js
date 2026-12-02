@@ -20,6 +20,8 @@ struct BrushPaint {
   bristleBody: f32,
   pixel: f32,
   optics: vec4f, // pigment coverage, metal, hue drift and lamp azimuth
+  stock: u32,
+  toothStrength: f32,
 };
 struct PaintDab {
   @location(0) color: vec4f,
@@ -31,9 +33,23 @@ fn pastelNoise(cell: vec2u) -> f32 {
   bits = (bits ^ (bits >> 16u)) * 2246822519u;
   return f32((bits ^ (bits >> 13u)) & 65535u) / 65535.0;
 }
+// Raised fibers catch the tip first. The same canvas pixel has the same tooth
+// for every impression, including after a layer is transformed or replayed.
+fn surfaceContact(point: vec2f) -> f32 {
+  if (ink.toothStrength == 0.0) { return 1.0; }
+  let xy = vec2u(max(floor(point),vec2f(0))) % textureDimensions(paperSurface);
+  let grain = textureLoad(paperSurface, vec2i(xy), ink.stock, 0);
+  let crown = smoothstep(0.23,0.71, mix(grain.b,grain.a,0.12));
+  return mix(1.0, mix(0.12,1.18,crown), ink.toothStrength);
+}
+fn originalPaperPoint(pixel: vec2f) -> vec2f {
+  let axis = ink.placement.xy;
+  let offset = pixel - ink.placement.zw;
+  return vec2f(dot(offset,axis),dot(offset,vec2f(-axis.y,axis.x))) / dot(axis,axis);
+}
 fn pastelDab(vertex: Vertex) -> PaintDab {
   let pixel = vec2u(max(floor(vertex.paperPoint), vec2f(0.0)));
-  let surface = textureLoad(paperSurface, vec2i(pixel % textureDimensions(paperSurface)), 0);
+  let surface = textureLoad(paperSurface, vec2i(pixel % textureDimensions(paperSurface)), ink.stock, 0);
   let tooth = mix(surface.a, surface.b, 0.65);
   let speck = pastelNoise(pixel);
   let clump = pastelNoise(pixel / vec2u(3u));
@@ -82,7 +98,7 @@ fn mistDab(vertex: Vertex) -> PaintDab {
   let coverage = 1.0 - exp(-0.30 * dose) * (1.0 - 0.85 * hit);
   return PaintDab(vec4f(ink.rgb, coverage), ink.thickness * dose * 0.24);
 }
-fn brushDab(vertex: Vertex) -> PaintDab {
+fn tipDab(vertex: Vertex) -> PaintDab {
   if (ink.pixel > 0.5) {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
@@ -108,7 +124,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     // A flattened brush lays a continuous glaze with a feathered perimeter.
     let feather = 1.0 - smoothstep(mix(0.57,0.28,water),1.0,distance);
     let xy = vec2u(max(floor(vertex.paperPoint),vec2f(0.0)));
-    let tooth = textureLoad(paperSurface,vec2i(xy % textureDimensions(paperSurface)),0).b;
+    let tooth = textureLoad(paperSurface,vec2i(xy % textureDimensions(paperSurface)),ink.stock,0).b;
     let pickup = mix(0.91,1.06,tooth);
     let dose = vertex.deposit*(0.48+0.75*vertex.pressure)*mix(0.92,0.49,water);
     return PaintDab(vec4f(ink.rgb,1.0-exp(-dose*feather*pickup)),0.0);
@@ -126,7 +142,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
     let fine = 0.5 + 0.5*cos(217.0*u+4.0*vertex.local.y);
     let tip = length(vec2f(u,vertex.local.y*(0.93-0.36*strand)));
     let xy = vec2u(max(floor(vertex.paperPoint),vec2f(0.0)));
-    let tooth = textureLoad(paperSurface,vec2i(xy % textureDimensions(paperSurface)),0).b;
+    let tooth = textureLoad(paperSurface,vec2i(xy % textureDimensions(paperSurface)),ink.stock,0).b;
     let speck = pastelNoise(xy);
     let follow = smoothstep(0.02,0.40,strand*0.76+fine*0.24);
     let face = 1.0-smoothstep(0.73,1.015,tip+0.055*(tooth-0.5));
@@ -139,7 +155,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
   if (ink.medium == 4.0) {
     let r = length(vertex.local);
     let xy = vec2i(floor(vertex.paperPoint)) % vec2i(textureDimensions(paperSurface));
-    let tooth = textureLoad(paperSurface, xy, 0).b;
+    let tooth = textureLoad(paperSurface, xy, ink.stock, 0).b;
     // A thin glaze settles more densely in the hollows of textured paper.
     let rim = (1.0-smoothstep(0.85,1.02,r)) * smoothstep(0.65,0.88,r);
     let wash = (1.0-smoothstep(0.58,1.03,r)) + 0.48*rim;
@@ -165,7 +181,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
   if (ink.medium >= 2.0 && ink.medium <= 3.0) { return pastelDab(vertex); }
   if (ink.medium == 1.0) {
     let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
-    let grain = textureLoad(paperSurface, xy, 0);
+    let grain = textureLoad(paperSurface, xy, ink.stock, 0);
     // Rounded flats and two chipped corners leave a broken edge on the paper.
     let square = vertex.local * vertex.local;
     let footprint = max(sqrt(sqrt(dot(square, square))), abs(vertex.local.x + 0.65 * vertex.local.y) * 0.72);
@@ -182,7 +198,7 @@ fn brushDab(vertex: Vertex) -> PaintDab {
   if (ink.graphite > 0.0) {
     let softness = (ink.graphite - 1.0) / 3.0;
     let xy = vec2i(vertex.paperPoint) % vec2i(textureDimensions(paperSurface));
-    let grain = textureLoad(paperSurface, xy, 0);
+    let grain = textureLoad(paperSurface, xy, ink.stock, 0);
     // High spots take the first pass. Valleys gain coverage more slowly.
     let surface = 0.72 * grain.b + 0.28 * grain.a;
     let reach = 0.57 - 0.14 * softness - 0.10 * vertex.pressure;
@@ -241,6 +257,16 @@ fn brushDab(vertex: Vertex) -> PaintDab {
   let alpha = (1.0 - smoothstep(1.0 - edge, 1.0 + edge, dist)) * contact;
   let profile = max(0.0, 1.0 - dist * dist);
   return PaintDab(vec4f(ink.rgb, alpha), ink.thickness * vertex.deposit * profile * profile * relief);
+}
+fn brushDab(vertex: Vertex) -> PaintDab {
+  var tip = vertex;
+  let contact = surfaceContact(tip.paperPoint);
+  // Let the contour follow the tooth as well as the amount of pigment.
+  tip.local *= 1.0 + 0.06*(1.0-contact);
+  var dab = tipDab(tip);
+  dab.color.a = min(1.0, dab.color.a * contact);
+  dab.height *= contact;
+  return dab;
 }
 fn materialColor(rgb: vec3f, local: vec2f, axis: vec2f) -> vec3f {
   if (ink.optics.y == 0.0 && ink.optics.z == 0.0) { return rgb; }

@@ -1,16 +1,16 @@
 import {defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=41';
 import {freshPaint} from './pigments.js?v=36';
-import {mapBounds} from './impasto.js?v=44';
+import {mapBounds} from './impasto.js?v=46';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=44';
+import {createRenderer} from './gpu.js?v=46';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=44';
+import {packPainting, closeImages} from './painting-file.js?v=46';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -567,7 +567,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     let tufts = 0;
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
-    stroke = {tool: brushKind, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
+    stroke = {tool: brushKind, paper: sheet.paper, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
     if (brushOpacity<100) stroke.brushOpacity=brushOpacity;
     if (isWaterBrush(brushKind)) stroke.water=paint.water ?? defaultWater;
     if (brushKind === 'dipPen') stroke.water = paint.inkWater ?? defaultInkWater;
@@ -624,8 +624,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   const view = createNavigation(canvas, {begin, move, end, reproject, cancelFinger, finish, dismissPanel:callbacks.dismissPanel, pickShortcut:callbacks.pickShortcut}, callbacks.view, events.signal);
   function showSheet(next) {
-    // Dry-media contact depends on the paper. A color fill only needs a new composite.
-    if (sheet.paper !== next.paper) reset = true;
+    // Each stroke retains the surface it touched. Only the exposed ground changes.
     sheet = next;
     callbacks.sheet(sheet);
   }
@@ -707,6 +706,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (fileOpen || placement) return;
     if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return;
     event.preventDefault();
+    if (event.repeat) return;
     if (event.shiftKey) redo(); else undo();
   });
   function retryConnection(retries) {

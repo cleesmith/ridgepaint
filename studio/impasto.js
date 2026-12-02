@@ -283,8 +283,10 @@ fn layLoadedPaint(v: PatchVertex, held: vec4f) -> Transfer {
   if (contact <= 0.0 || step.deposit <= 0.0) { return moved; }
   // Distance per impression divided by tip depth keeps deposition steady
   // across event rates. Saved deposits are measured before layer transforms.
-  let dose = step.deposit * length(ink.placement.xy) / max(0.75,step.tip.y) * pressure * contact;
   let undercoat = smoothstep(0.35,3.5,moved.height);
+  // A first pass catches the high spots. A built-up bed takes fresh paint evenly.
+  let tooth = mix(surfaceContact(originalPaperPoint(pixel)),1.0,undercoat);
+  let dose = step.deposit * length(ink.placement.xy) / max(0.75,step.tip.y) * pressure * contact * tooth;
   let channels = select(1.0,mix(0.22+0.78*strand,0.9+0.1*strand,undercoat),rake);
   let coverage = 1.0-exp(-4.4*dose*channels*ink.optics.x);
   let shoulder = 1.0-0.36*across*across;

@@ -1,13 +1,13 @@
 import {createStrokeOpacity} from './stroke-opacity.js?v=41';
 import {createMixBoard} from './mixer-gpu.js?v=34';
-import {brushTip} from './brush-tip.js?v=36';
+import {brushTip} from './brush-tip.js?v=46';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=44';
-import {createPaperGrain} from './paper.js?v=9';
+import {createKnife} from './knife.js?v=46';
+import {createPaperGrain} from './paper.js?v=46';
 import {papers, sheetColor} from './sheet.js?v=18';
 
 import {mediaTips} from './media-brushes.js?v=41';
@@ -19,7 +19,7 @@ const shader = `
 ${brushTip}
 @group(0) @binding(0) var<uniform> page: vec2f;
 @group(0) @binding(1) var<uniform> ink: BrushPaint;
-@group(0) @binding(2) var paperSurface: texture_2d<f32>;
+@group(0) @binding(2) var paperSurface: texture_2d_array<f32>;
 
 @vertex fn vertexMain(
   @builtin(vertex_index) index: u32,
@@ -61,7 +61,7 @@ const compositeShader = `
 @group(0) @binding(3) var baseHeight: texture_2d<f32>;
 @group(0) @binding(4) var upperHeight: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> light: vec4f;
-@group(0) @binding(6) var paperGrain: texture_2d<f32>;
+@group(0) @binding(6) var paperGrain: texture_2d_array<f32>;
 @group(0) @binding(7) var<uniform> ground: vec4f;
 fn elevation(xy: vec2i) -> f32 {
   let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
@@ -88,7 +88,13 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, mode: f32) -> vec3f {
 }
 struct Stack { @location(0) pigment: vec4f, @location(1) height: f32 };
 fn layerColor(xy: vec2i) -> vec3f {
-  let lower = paintOver(ground.rgb, textureLoad(base, xy, 0), settings.x, settings.y);
+  var exposed = ground.rgb;
+  let stock = i32(ground.a);
+  if (stock != 3) {
+    let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), stock, 0).rg * 2.0 - vec2f(1);
+    exposed *= 1.0 + 0.13 * dot(slope, light.xy) - 0.012;
+  }
+  let lower = paintOver(exposed, textureLoad(base, xy, 0), settings.x, settings.y);
   if (settings.z == 0.0) { return lower; }
   return paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
 }
@@ -98,11 +104,8 @@ fn layerColor(xy: vec2i) -> vec3f {
 }
 @fragment fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let xy = vec2i(pos.xy);
-  let pigment = layerColor(xy);
+  var color = layerColor(xy);
   let height = elevation(xy);
-  let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), 0).rg * 2.0 - vec2f(1.0);
-  let tooth = ground.a * (0.13 * dot(slope, light.xy) - 0.012) / (1.0 + 2.0 * height);
-  var color = pigment * (1.0 + tooth);
   if (light.z > 0.5) {
     let near = elevation(xy+vec2i(round(2.0*light.xy))) - height - 1.0;
     let far = elevation(xy+vec2i(round(5.0*light.xy))) - height - 3.0;
@@ -225,7 +228,7 @@ export async function createRenderer(canvas, onLoss) {
       return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(80), settings = uniform(16), light = uniform(16);
+    const page = uniform(8), ink = uniform(96), settings = uniform(16), light = uniform(16);
     const ground = uniform(16);
     const [paper, images, opacity] = await Promise.all([createPaperGrain(device, fullScreen),
       createImageRenderer(device, size), createStrokeOpacity(device,fullScreen)]);
@@ -258,9 +261,9 @@ export async function createRenderer(canvas, onLoss) {
       const params = upper === 1 ? settings : uniform(16);
       const entries = [
         {binding:0,resource:lower.color}, {binding:1,resource:views[upper]}, {binding:2,resource:{buffer:params}},
-        {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}}
+        {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}},
+        {binding:5,resource:{buffer:light}},{binding:6,resource:paper.view}
       ];
-      if (final) entries.push({binding:5,resource:{buffer:light}},{binding:6,resource:paper.view});
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
       const pass = {pipeline,params,group};
       passes.set(key,pass);
@@ -380,7 +383,7 @@ export async function createRenderer(canvas, onLoss) {
         if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
         const hex = sheetColor(sheet);
         const channels = hex.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255);
-        device.queue.writeBuffer(ground, 0, new Float32Array([...channels, Number(sheet.paper !== 'plain')]));
+        device.queue.writeBuffer(ground, 0, new Float32Array([...channels, papers[sheet.paper].code]));
         shownSheet = sheet;
       },
       clear(layer) {
@@ -453,7 +456,7 @@ export async function createRenderer(canvas, onLoss) {
         }
         if (stroke.tool === 'knife') { dragPaint(stroke, start, transform); return; }
         if (stroke.action === 'erase' && stroke.alphaLocked) return;
-        const paint = new Float32Array(20);
+        const paint = new Float32Array(24);
         paint.set(stroke.color);
         paint[3] = stroke.thickness / 100;
         paint[4] = stroke.tool === 'rake' ? 0 : stroke.tufts;
@@ -473,6 +476,12 @@ export async function createRenderer(canvas, onLoss) {
         paint[17]=Number(finish==='Metallic');
         paint[18]=(stroke.pigment?.drift ?? 0)*Math.PI/180;
         paint[19]=lampAngle;
+        const stock = papers[stroke.paper ?? shownSheet?.paper ?? 'cold'].code;
+        paper.generate(stock);
+        new Uint32Array(paint.buffer)[20] = stock;
+        if (stroke.paper && !stroke.legacyContact && !stroke.action && stroke.tool !== 'pixel' && stock !== 3) {
+          paint[21] = stock === 1 ? 0.15 : 1.0;
+        }
         device.queue.writeBuffer(ink, 0, paint);
         if (stroke.load !== undefined) { dragPaint(stroke,start,transform,undefined,live); return; }
         if (stroke.action === 'smudge') { dragPaint(stroke, start, transform); return; }
