@@ -6,7 +6,7 @@ import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=43';
+import {createKnife} from './knife.js?v=44';
 import {createPaperGrain} from './paper.js?v=9';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -391,15 +391,15 @@ export async function createRenderer(canvas, onLoss) {
         }
         device.queue.submit([encoder.finish()]);
       },
-      retainStroke:opacity.retain,
+      retainStroke(marks) { opacity.retain(marks); dragPaint.retain(marks); },
       draw(stroke,start,transform=null,live=false) {
         if (stroke.brushOpacity < 100) {
           const slot=stroke.layer;
           opacity.draw(stroke,start,transform,live,[colors[slot],relief[slot]],[views[slot],heights[slot]],
-            ()=>this.drawFull(stroke,start,transform));
-        } else this.drawFull(stroke,start,transform);
+            ()=>this.drawFull(stroke,start,transform,live));
+        } else this.drawFull(stroke,start,transform,live);
       },
-      drawFull(stroke,start,transform) {
+      drawFull(stroke,start,transform,live) {
         if (stroke.tool === 'dryWater') return;
         if (stroke.tool === 'waterRun') {
           // The eighth float stores a palette index for runoff. Submit adjacent
@@ -474,7 +474,7 @@ export async function createRenderer(canvas, onLoss) {
         paint[18]=(stroke.pigment?.drift ?? 0)*Math.PI/180;
         paint[19]=lampAngle;
         device.queue.writeBuffer(ink, 0, paint);
-        if (stroke.load !== undefined) { dragPaint(stroke,start,transform); return; }
+        if (stroke.load !== undefined) { dragPaint(stroke,start,transform,undefined,live); return; }
         if (stroke.action === 'smudge') { dragPaint(stroke, start, transform); return; }
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));

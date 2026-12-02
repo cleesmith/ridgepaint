@@ -1,16 +1,16 @@
 import {defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=41';
 import {freshPaint} from './pigments.js?v=36';
-import {mapBounds} from './impasto.js?v=43';
+import {mapBounds} from './impasto.js?v=44';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=13.2';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=43';
+import {createRenderer} from './gpu.js?v=44';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=43';
+import {packPainting, closeImages} from './painting-file.js?v=44';
 import {clipboardPng, pasteClip} from './clipboard.js?v=25.1';
 import {openImage, printResolution} from './image-files.js?v=25.1';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -583,6 +583,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (brushKind === 'flat' && stroke.thickness > 0) {
         stroke.carryPaint = true;
         stroke.softenRidges = true;
+        stroke.carryPigment = true;
       }
     }
     if(action==='paint' && !isPastel(brushKind) && !isMediaTip(brushKind) && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&

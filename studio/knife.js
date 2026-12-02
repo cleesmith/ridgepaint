@@ -1,4 +1,4 @@
-import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=43';
+import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=44';
 import {wetShader} from './wet-paint.js?v=17';
 import {brushTip} from './brush-tip.js?v=36';
 
@@ -133,10 +133,10 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   const params = device.createBuffer({size: batchSize * wordsPerStep * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const sampler = device.createSampler({minFilter: 'linear', magFilter: 'linear'});
-  async function makeProgram(entryPoint, extra, sample=true) {
+  async function makeProgram(entryPoint, extra, sample=true, writeMask=GPUColorWrite.ALL) {
     const pipeline = await device.createRenderPipelineAsync({
       layout:'auto', vertex:{module,entryPoint:'cover'},
-      fragment:{module,entryPoint,targets:[{format:'rgba8unorm'},{format:'r16float'}]}
+      fragment:{module,entryPoint,targets:[{format:'rgba8unorm',writeMask},{format:'r16float',writeMask}]}
     });
     const groups = new WeakMap();
     return {pipeline, groupFor(texture, height) {
@@ -151,6 +151,29 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   const brushBindings=[{binding:4,resource:{buffer:ink}},{binding:5,resource:paper}];
   const [knife,smudge,bristles,loaded,tilt]=await Promise.all([makeProgram('pushPaint',[]),
     makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('loadedBristles',[{binding:4,resource:{buffer:ink}}],false),makeProgram('tiltPaint',[],false)]);
+  const [carriedPaint, gather] = await Promise.all([
+    makeProgram('paintWithPickup',[{binding:4,resource:{buffer:ink}}],false),
+    makeProgram('gatherPigment',[],false,0)
+  ]);
+  const bundleCount = 24;
+  function makeBristleLoad() {
+    const buffers = Array.from({length:2},()=>device.createBuffer({
+      size:bundleCount*16,usage:GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+    }));
+    const pairs = buffers.map((buffer,i)=>{
+      const input = {binding:0,resource:{buffer}};
+      return {
+        paint:device.createBindGroup({layout:carriedPaint.pipeline.getBindGroupLayout(1),entries:[input]}),
+        pickup:device.createBindGroup({layout:gather.pipeline.getBindGroupLayout(1),
+          entries:[input,{binding:1,resource:{buffer:buffers[1-i]}}]})
+      };
+    });
+    return {buffers,pairs,index:0};
+  }
+  // A layer replay can run between pointer events. Keep it off the live brush.
+  const activeLoad = makeBristleLoad(), replayLoad = makeBristleLoad();
+  const emptyLoad = new Float32Array(bundleCount*4);
+  let activeMarks = null;
   let patchSize = 0, patches = [], attachments = [];
   function fitPatches(length) {
     if (length <= patchSize) return;
@@ -161,11 +184,21 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'load', storeOp: 'store'}));
   }
   const artwork = {size, colors, heights};
-  function push(stroke, start, transform, target = artwork) {
+  function push(stroke, start, transform, target = artwork, live = false) {
     const {size, colors, heights} = target;
     const dragging = stroke.action === 'smudge';
     const brush = dragging || stroke.load !== undefined;
-    const program = dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
+    let load = null;
+    if (stroke.carryPigment) {
+      const continuing = start>0 && activeMarks===stroke.marks;
+      load = live || continuing ? activeLoad : replayLoad;
+      if (live) activeMarks = stroke.marks;
+      if (start===0) {
+        load.index=0;
+        device.queue.writeBuffer(load.buffers[0],0,emptyLoad);
+      }
+    }
+    const program = load ? carriedPaint : dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
     const stride = brush ? 8 : 1;
     const marks = stroke.marks;
     const first = dragging ? Math.max(8, start) : start;
@@ -213,25 +246,37 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         largest = Math.max(largest, right-left, bottom-top);
       }
       if (!regions.length) continue;
-      submit(program,stroke.layer,colors,heights,regions,data,largest);
+      submit(program,stroke.layer,colors,heights,regions,data,largest,load);
     }
   }
-  function submit(program,index,colors,heights,regions,data,largest) {
-    fitPatches(largest);
+  function submit(program,index,colors,heights,regions,data,largest,load) {
+    fitPatches(load ? Math.max(bundleCount,largest) : largest);
     device.queue.writeBuffer(params, 0, data, 0, regions.length * wordsPerStep);
     const encoder = device.createCommandEncoder();
     for (const [i, region] of regions.entries()) {
       const pass = encoder.beginRenderPass({colorAttachments: attachments});
       pass.setPipeline(program.pipeline);
       pass.setBindGroup(0, program.groupFor(colors[index], heights[index]));
+      if (load) pass.setBindGroup(1,load.pairs[load.index].paint);
       pass.setViewport(0, 0, region.size[0], region.size[1], 0, 1);
       pass.draw(3, 1, 0, i);
+      if (load) {
+        // One fragment per bundle samples the layer before the patch is copied
+        // back. This draw only writes the next load, in the same render pass.
+        pass.setPipeline(gather.pipeline);
+        pass.setBindGroup(0,gather.groupFor(colors[index],heights[index]));
+        pass.setBindGroup(1,load.pairs[load.index].pickup);
+        pass.setViewport(0,0,bundleCount,1,0,1);
+        pass.draw(3,1,0,i);
+        load.index=1-load.index;
+      }
       pass.end();
       encoder.copyTextureToTexture({texture: patches[0]}, {texture: colors[index], origin: region.origin}, region.size);
       encoder.copyTextureToTexture({texture: patches[1]}, {texture: heights[index], origin: region.origin}, region.size);
     }
     device.queue.submit([encoder.finish()]);
   }
+  push.retain = marks => { if (marks!==activeMarks) activeMarks=null; };
   push.flow=function(stroke,start,transform) {
     const box=mapBounds(stroke.box,transform,size);
     if(box[0]>=box[2] || box[1]>=box[3]) return;

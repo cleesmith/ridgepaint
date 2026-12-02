@@ -15,13 +15,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=13.2';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=43';
-import {FilePanel} from './file-panel.js?v=43';
+import {startStudio} from './brush.js?v=44';
+import {FilePanel} from './file-panel.js?v=44';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 43';
+const release = 'Stage 44';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {

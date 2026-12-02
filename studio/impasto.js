@@ -161,7 +161,7 @@ fn flatPickup(height: f32, face: vec2f, step: Step, travel: f32) -> f32 {
 
 // A loaded flat leaves a continuous film. A rake divides the surface of
 // that film into heavier ribbons. The color and height move together.
-@fragment fn loadedBristles(v: PatchVertex) -> Transfer {
+fn layLoadedPaint(v: PatchVertex, held: vec4f) -> Transfer {
   let step = steps[v.stepIndex];
   let pixel = v.pos.xy + step.origin;
   let pos = vec2i(pixel);
@@ -323,10 +323,69 @@ fn flatPickup(height: f32, face: vec2f, step: Step, travel: f32) -> f32 {
   let upstream = paintAt(clamp(vec2i(floor(pixel-direction*reach)),vec2i(0),end-vec2i(1)));
   let carry = upstream.color.a*smoothstep(0.3,4.0,upstream.height)*min(1.0,travel)*(0.18+0.32*crest);
   tint = mixWet(vec4f(tint,1),vec4f(straight(upstream.color),1),carry).rgb;
+  if (held.a > 0.001) {
+    tint = mixWet(vec4f(tint,1),vec4f(straight(held),1),held.a*(0.85+0.15*strand)).rgb;
+  }
   let mask = select(1.0,here.color.a,locked);
   let alpha = select(coverage + moved.color.a*(1.0-coverage),here.color.a,locked);
   let color = tint*coverage*mask + moved.color.rgb*(1.0-coverage);
   return Transfer(vec4f(color,alpha),moved.height+added*mask);
+}
+
+@fragment fn loadedBristles(v: PatchVertex) -> Transfer {
+  return layLoadedPaint(v,vec4f(0));
+}
+
+// Each bundle carries its own amount of pigment, premultiplied by that amount.
+@group(1) @binding(0) var<storage,read> bristleLoad: array<vec4f>;
+@group(1) @binding(1) var<storage,read_write> nextLoad: array<vec4f>;
+fn bundleAt(index: i32) -> vec4f {
+  return bristleLoad[clamp(index,0,i32(arrayLength(&bristleLoad))-1)];
+}
+@fragment fn paintWithPickup(v: PatchVertex) -> Transfer {
+  let step = steps[v.stepIndex];
+  let across = dot(v.pos.xy+step.origin-step.center,step.tip.zw)/step.tip.x;
+  let lane = (0.5+0.5*across)*f32(arrayLength(&bristleLoad))-0.5;
+  let i = i32(floor(lane));
+  let held = mix(bundleAt(i),bundleAt(i+1),fract(lane));
+  return layLoadedPaint(v,held);
+}
+@fragment fn gatherPigment(v: PatchVertex) {
+  let step = steps[v.stepIndex];
+  let i = i32(v.pos.x);
+  let lanes = f32(arrayLength(&bristleLoad));
+  let across = 2.0*(f32(i)+0.5)/lanes-1.0;
+  let variation = 0.5+0.5*sin(2.21*f32(i)+1.7*sin(0.89*f32(i)));
+  let held = bundleAt(i);
+  let travel = length(step.delta);
+  let axis = step.tip.zw;
+  let normal = vec2f(-axis.y,axis.x);
+  let direction = step.delta/max(0.001,travel);
+  // Sample undisturbed paint just ahead of this bundle. On reversing direction
+  // this naturally becomes the part of the brush that used to trail behind.
+  let lead = select(-1.0,1.0,dot(direction,normal)>=0.0);
+  let front = step.center + across*step.tip.x*axis + lead*(1.04*step.tip.y+0.5)*normal;
+  let size = vec2i(textureDimensions(pigment));
+  var source = vec4f(0);
+  for (var j=-1; j<=1; j++) {
+    let p = vec2i(floor(front + f32(j)*(0.55*step.tip.x/lanes)*axis));
+    if (all(p>=vec2i(0)) && all(p<size)) {
+      let wet = paintAt(p);
+      let volume = wet.height*wet.color.a;
+      source += vec4f(straight(wet.color)*volume,volume);
+    }
+  }
+  let bed = source.a/3.0;
+  let supply = bed/(bed+2.8);
+  let reach = max(1.0,step.tip.x*(0.30+2.8*held.a)*(0.55+0.85*variation));
+  let remaining = held*exp(-travel/reach);
+  let distance = select(0.45*step.tip.y,travel,travel>0.0);
+  let contact = 1.0-exp(-distance*(0.55+step.pressure)/max(1.0,0.9*step.tip.y));
+  let capacity = 0.70+0.24*variation;
+  let incoming = supply*contact;
+  let amount = remaining.a*(1.0-incoming) + capacity*supply*incoming;
+  let rgb = remaining.rgb*(1.0-incoming) + straight(source)*capacity*supply*incoming;
+  nextLoad[i] = vec4f(rgb,amount);
 }
 
 @fragment fn tiltPaint(v: PatchVertex) -> Transfer {
