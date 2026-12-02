@@ -21,7 +21,7 @@ import {FilePanel} from './file-panel.js?v=44';
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 44';
+const release = 'Stage 45';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function App() {
