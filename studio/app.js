@@ -9,19 +9,19 @@ import {isPastel} from './pastel.js?v=37';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=36';
 import {freshPaint} from './pigments.js?v=36';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=48';
+import {LayerPanel} from './layer-panel.js?v=50';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=48';
-import {FilePanel} from './file-panel.js?v=48';
+import {startStudio} from './brush.js?v=50';
+import {FilePanel} from './file-panel.js?v=50';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 49';
+const release = 'Stage 50';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function SidebarSlider({label, input}) {
@@ -84,8 +84,9 @@ function App() {
   const [order, setOrder] = useState([0]);
   const [layerBusy, setLayerBusy] = useState(false), [layerError, setLayerError] = useState('');
   const [selected, setSelected] = useState(0);
-  const [open, setOpen] = useState(null), [paintingName,setPaintingName] = useState('Painting');
+  const [open, setOpen] = useState('startup'), [paintingName,setPaintingName] = useState('Painting');
   const openPanel = useRef(null), toolsButton=useRef(null);
+  const clearing = useRef(false);
   const tools=useRef(null), pickingRead=useRef(false), lastPick=useRef(0);
   const [picking,setPicking]=useState(false);
   const sidebarPicker=useRef(null), pickFromSidebar=useRef(false);
@@ -189,6 +190,7 @@ function App() {
       pickShortcut: e => tools.current.quickPick(e),
       dismissPanel: () => {
         if (!openPanel.current) return false;
+        if (openPanel.current==='startup') return true;
         openPanel.current = null;
         setOpen(null);
         return true;
@@ -286,7 +288,7 @@ function App() {
     else selectContents();
   }
   const available=status.kind==='ready' && !layerBusy && !transform && !regionTool && !removing &&
-    !['file','new-canvas'].includes(open);
+    !['startup','file','new-canvas'].includes(open);
   tools.current={
     available, picking, reading:()=>pickingRead.current, selectable,open,brush,knife:isKnife,action,
     toggle:()=>open==='tools'?closeTools():setOpen('tools'), close:closeTools, setAction:chooseAction,
@@ -300,6 +302,23 @@ function App() {
       return true;
     }
   };
+  async function clearPainting() {
+    const studio = engine.current;
+    if (!studio || clearing.current) return;
+    clearing.current = true;
+    setLayerBusy(true);
+    studio.setFileOpen(true);
+    try {
+      const hasArt = await studio.hasCanvasContents().catch(() => true);
+      if (!hasArt || window.confirm('Clear this painting? All layers and undo history will be discarded.')) {
+        window.location.reload();
+      }
+    } finally {
+      studio.setFileOpen(false);
+      setLayerBusy(false);
+      clearing.current = false;
+    }
+  }
   function closeView() { setOpen(null); viewButton.current?.focus(); }
   const drawingSurface = status.kind === 'ready' && !open && !picking && !layerBusy && !regionTool && !removing && !transform;
   const cursorEnabled = drawingSurface && showCursor;
@@ -445,7 +464,7 @@ function App() {
   return h('main', {className: 'studio'},
     h('div', {className: 'surface'+(drawingSurface ? ' drawing-surface' : '')},
       // WebGPU owns the backing size after the first render. React sizes the displayed sheet.
-      h('canvas', {ref: canvas, width: letter.width, height: letter.height,
+      h('canvas', {ref: canvas, width: 1, height: 1,
         className:brush==='pixel'?'pixel-tool':undefined,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
       cursorEnabled && h('span',{ref:cursorNode,hidden:true,className:'brush-cursor','aria-hidden':true},
@@ -470,10 +489,11 @@ function App() {
       if (copying.current) return;
       transform.end(apply); setTransform(null);setClipMessage('');
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy, 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
+    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || (open==='startup' && status.kind!=='ready'), 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
       h('img', {src:'./favicon.ico', alt:'RidgePaint', title:'RidgePaint', width:16, height:16, draggable:false}),
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
-      (open === 'file' || open === 'new-canvas') && engine.current && h(FilePanel,{startNew:open==='new-canvas',studio:engine.current,name:paintingName,setName:setPaintingName,
+      (open === 'file' || open === 'new-canvas' || (open === 'startup' && status.kind === 'ready')) && engine.current &&
+        h(FilePanel,{startup:open==='startup',startNew:open!=='file',studio:engine.current,name:paintingName,setName:setPaintingName,
         close:()=>{setOpen(null);fileButton.current?.focus();}}),
       h('div',{className:'layers'},h('button',{type:'button',ref:toolsButton,className:'layers-button',
         disabled:status.kind!=='ready','aria-expanded':open==='tools','aria-controls':'tools-panel',
@@ -525,7 +545,7 @@ function App() {
         onClick: () => setOpen(open === 'view' ? null : 'view')}, 'View'), viewPanel),
       h(HistoryButtons, {buttons, step: action => engine.current?.[action]()}),
       h('button', {type:'button', title:'Clear the painting and start over',
-        onClick:() => window.location.reload()}, 'Clear'),
+        onClick:clearPainting}, 'Clear'),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         clipMessage && !layerError && h('span',{role:'status'},clipMessage),

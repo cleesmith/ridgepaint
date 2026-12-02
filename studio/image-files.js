@@ -7,7 +7,7 @@ export async function imageType(blob) {
   const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
   if (pngSignature.every((b, i) => head[i] === b)) return 'image/png';
   if (head[0] === 255 && head[1] === 216 && head[2] === 255) return 'image/jpeg';
-  throw new Error('Choose a RidgePaint, PNG, or JPEG file.');
+  throw new Error('Choose a PNG or JPEG image.');
 }
 
 export async function openImage(blob, size = letter, keepOriginalSize) {

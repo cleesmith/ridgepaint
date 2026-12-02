@@ -1,11 +1,11 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=48';
-import {NewCanvas} from './new-canvas.js?v=18';
+import {NewCanvas} from './new-canvas.js?v=50';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
-export function FilePanel({studio, name, setName, close, startNew}) {
-  const dialog = useRef(null), picker = useRef(null);
+export function FilePanel({studio, name, setName, close, startNew, startup}) {
+  const dialog = useRef(null), picker = useRef(null), projectPicker = useRef(null);
   const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState('');
   const [creating,setCreating] = useState(Boolean(startNew));
@@ -53,33 +53,35 @@ export function FilePanel({studio, name, setName, close, startNew}) {
     }
   }
 
-  async function createCanvas(size) {
+  async function createCanvas(size, file) {
     if (locked) return;
-    if (studio.hasPainting() && !window.confirm('Start a new canvas? Export first to keep the current painting.')) return;
+    if (!startup && studio.hasPainting() && !window.confirm('Start a new canvas? Export first to keep the current painting.')) return;
     setBusy(true); setError('');
     try {
-      await studio.newCanvas(size);
-      setName('Painting'); close();
+      if (file) await studio.newCanvasFromImage(file);
+      else await studio.newCanvas(size);
+      setName(file ? file.name.replace(/\.(jpe?g|png)$/i,'') : 'Painting'); close();
     } catch (err) {
       setError(err.message || 'This canvas could not be created.');
     } finally { setBusy(false); }
   }
 
-  async function importFile(event) {
+  async function importFile(event, openProject) {
     const file = event.target.files[0];
     event.target.value = '';
     if (!file || locked) return;
     setBusy(true); setError('');
     let project;
     try {
-      if (await isPainting(file)) {
+      if (openProject) {
+        if (!await isPainting(file)) throw new Error('Choose an editable .ridgepaint painting.');
         project = await unpackPainting(file,studio.maxDimension);
         if (studio.hasPainting() && !window.confirm('Replace the current painting with “' + file.name + '”?')) return;
         await studio.replacePainting(project);
         project = null;
         setName(file.name.replace(/\.ridgepaint$/i,''));
       } else {
-        await studio.importImage(file);
+        await studio.importImageLayer(file);
       }
       close();
     } catch (err) {
@@ -93,14 +95,14 @@ export function FilePanel({studio, name, setName, close, startNew}) {
   const size = studio.size;
   return h('dialog',{ref:dialog,className:'file-panel','aria-labelledby':'file-title',
     onClick:e=>{
-      if (locked || e.target !== dialog.current) return;
+      if (startup || locked || e.target !== dialog.current) return;
       const r = dialog.current.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
     },
-    onCancel:e=>{e.preventDefault();if (!locked) close();}},
-    h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New canvas' : 'File'),
-      h('button',{type:'button',disabled:locked,onClick:close},'Done')),
-    creating ? h(NewCanvas,{studio,busy:locked,create:createCanvas,cancel:()=>{setError('');setCreating(false);}}) : h('div',null,
+    onCancel:e=>{e.preventDefault();if (!startup && !locked) close();}},
+    h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New Canvas' : 'File'),
+      !startup && h('button',{type:'button',disabled:locked,onClick:close},'Done')),
+    creating ? h(NewCanvas,{studio,busy:locked,startup,create:createCanvas,cancel:startup ? null : ()=>{setError('');setCreating(false);}}) : h('div',null,
     h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
@@ -113,9 +115,12 @@ export function FilePanel({studio, name, setName, close, startNew}) {
       ready?.format === format && !locked
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
         : h('button',{type:'button',disabled:true},'Export'),
-      canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…'),
-      h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import…'),
-      // Let Files offer custom extensions on iPad. Import identifies the format from its bytes.
-      h('input',{ref:picker,hidden:true,type:'file',onChange:importFile}))),
+      canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…')),
+    h('div',{className:'file-actions'},
+      h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import as Layer…'),
+      h('button',{type:'button',disabled:locked,onClick:()=>projectPicker.current.click()},'Open Painting…'),
+      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>importFile(e,false)}),
+      // Some iPad file pickers disable unknown extensions when accept is restricted.
+      h('input',{ref:projectPicker,hidden:true,type:'file',onChange:e=>importFile(e,true)}))),
     error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));
 }

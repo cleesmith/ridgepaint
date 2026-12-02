@@ -12,7 +12,7 @@ import {selectBackground} from './background-gpu.js?v=34';
 import {createNavigation} from './navigation.js?v=37';
 import {packPainting, closeImages} from './painting-file.js?v=48';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
-import {openImage, printResolution} from './image-files.js?v=48';
+import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=37';
 import {createPastel, isPastel} from './pastel.js?v=37';
@@ -1020,6 +1020,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       requestFrame();
     } finally { allocating = false; }
   }
+  function createCanvas(size, image) {
+    const firstMarks = image ? [{tool:'image',layer:0,image,intoBlank:true,marks:[],drawn:0}] : [];
+    return replacePainting({size,layers:[blankLayer()],order:[0],selectedLayer:0,history:firstMarks,future:[],
+      sheet,lightDegrees,thickness,rakeThickness,brushOpacity,paint,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+  }
   connect();
   return {undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
     async pickColor(clientX,clientY) {
@@ -1084,9 +1089,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
     },
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },
-    newCanvas(size) {
-      return replacePainting({size,layers:[blankLayer()],order:[0],selectedLayer:0,history:[],future:[],
-        sheet,lightDegrees,thickness,rakeThickness,brushOpacity,paint,palette,mixer:palettePrefs && {...palettePrefs,brush:brushHex}});
+    newCanvas: createCanvas,
+    async newCanvasFromImage(file) {
+      const image = await openImage(file,null);
+      const {width,height} = image.bitmap;
+      try { await createCanvas({width,height,dpi:letter.dpi},image); }
+      catch (error) { image.bitmap.close(); throw error; }
     },
     setGravity,flow,
     hasWetWatercolor(id) {
@@ -1114,6 +1122,18 @@ export function startStudio(canvas, initialLayers, callbacks) {
     setFileOpen(value) {
       if (value) { view.interrupt();stopFlow(); }
       fileOpen = value;
+    },
+    async hasCanvasContents() {
+      if (sheet.fill !== null) return true;
+      const current = renderer;
+      if (redrawRequested && current) { cancelAnimationFrame(frame); render(); }
+      for (const [slot,id] of order.entries()) {
+        if (!layerArt(id).length) continue;
+        // Include artwork on hidden and zero-opacity layers. If the GPU is
+        // reconnecting, protect any layer that still has drawing history.
+        if (!current || await current.contentBounds(slot)) return true;
+      }
+      return false;
     },
     hasPainting() {
       const layer = layers[selectedLayer];
@@ -1144,52 +1164,15 @@ export function startStudio(canvas, initialLayers, callbacks) {
       return printResolution(blob,exportSize);
     },
     replacePainting,
-    async importImage(file) {
-      const current = renderer;
+    async importImageLayer(file) {
+      const current = renderer, key = documentKey;
       if (!current || allocating || placement) throw new Error('The layer is busy. Try Import again.');
-      if (redrawRequested) { cancelAnimationFrame(frame); render(); }
-      const id = selectedLayer;
-      const blank = !layerArt(id).length || !await current.contentBounds(order.indexOf(id));
-      const base = id === 0 && blank;
-      const image = await openImage(file, base ? null : docSize);
+      const image = await openImage(file,docSize);
       try {
-        const {width,height} = image.bitmap;
-        const resize = base && (width !== docSize.width || height !== docSize.height || docSize.dpi !== letter.dpi)
-          ? {before:docSize, after:{width,height,dpi:letter.dpi}} : undefined;
-        if (resize && Math.max(width,height) > current.maxDimension)
-          throw new Error('This device supports up to '+current.maxDimension+' pixels on either side.');
-        // Preserve populated upper layers at their existing pixel coordinates.
-        const preserved = [];
-        if (resize && (width !== docSize.width || height !== docSize.height)) {
-          for (const [slot,layer] of order.entries()) {
-            if (layer === id || !layerArt(layer).length) continue;
-            const rect = await current.contentBounds(slot);
-            if (!rect) continue;
-            const clip = await current.readClip(slot,rect,events.signal);
-            clip.wet = Boolean(clip.depth && layerArt(layer).some(e => (e.load!==undefined && e.thickness>0) || e.clip?.wet));
-            clip.piled = Boolean(clip.depth && piledLayers.has(layer));
-            clip.loadedBristles = Boolean(clip.depth && loadedLayers.has(layer));
-            const pose = {x:rect.x+rect.width/2,y:rect.y+rect.height/2,scale:1,scaleY:1,angle:0};
-            preserved.push({tool:'paste',layer,clip,pose,marks:[],drawn:0});
-          }
-        }
-        if (disposed || renderer !== current) throw new Error('The canvas is reconnecting. Try Import again.');
-        if (blank) {
-          await withRoom(order.length, () => {
-            discardFuture();
-            history.push({tool:'image',layer:id,image,intoBlank:true,resize,
-              preserved:preserved.length ? preserved : undefined,marks:[],drawn:0});
-            reset = true;
-            historyState();
-            requestFrame();
-          }, resize?.after);
-        } else {
-          await changeStack('import', image);
-        }
-      } catch (error) {
-        image.bitmap.close();
-        throw error;
-      }
+        if (disposed || renderer !== current || documentKey !== key || allocating || placement)
+          throw new Error('The canvas changed. Try importing the image again.');
+        await changeStack('import',image);
+      } catch (error) { image.bitmap.close(); throw error; }
     },
     setPaper(paper) { if (Object.hasOwn(papers, paper)) editSheet({...sheet, paper}); },
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },

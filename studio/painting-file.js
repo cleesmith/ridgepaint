@@ -4,7 +4,7 @@ import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?
 import {modeIndex} from './blend-modes.js?v=15';
 import {minScale, maxScale} from './layer-placement.js?v=24';
 import {letter, papers, validSize} from './sheet.js?v=18';
-import {openImage} from './image-files.js?v=48';
+import {openImage} from './image-files.js?v=50';
 
 import {isWaterBrush,validWaterFlow} from './watercolor.js?v=41';
 import {isMediaTip} from './media-brushes.js?v=41';

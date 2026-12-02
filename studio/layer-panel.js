@@ -174,7 +174,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['freehand','Freehand Select',!active.visible || !active.opacity],
     ['paste','Paste',!active.visible || !active.opacity || active.alphaLocked],
     ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
-    ['background','Remove Background…',!active.visible || active.alphaLocked],
+    ['background','Remove Background',!active.visible || active.alphaLocked],
     ...(studio?.hasWetWatercolor?.(selected) ? [['dry','Dry Layer',!active.visible]] : []),
     ['delete','Delete',false]
   ];
