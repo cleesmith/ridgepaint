@@ -21,7 +21,7 @@ import {FilePanel} from './file-panel.js?v=48';
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 48';
+const release = 'Stage 49';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function SidebarSlider({label, input}) {
@@ -524,6 +524,8 @@ function App() {
         'aria-expanded': open === 'view', 'aria-controls': 'view-panel',
         onClick: () => setOpen(open === 'view' ? null : 'view')}, 'View'), viewPanel),
       h(HistoryButtons, {buttons, step: action => engine.current?.[action]()}),
+      h('button', {type:'button', title:'Clear the painting and start over',
+        onClick:() => window.location.reload()}, 'Clear'),
       h('div', {className: 'readout'}, status.kind === 'starting' && h('span', {role: 'status'}, status.text),
         !isKnife && action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         clipMessage && !layerError && h('span',{role:'status'},clipMessage),
