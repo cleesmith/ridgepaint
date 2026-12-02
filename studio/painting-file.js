@@ -91,7 +91,7 @@ export function packPainting(project) {
     } else data = new Float32Array(edit.marks);
     pieces.push(data);
     return {tool:edit.tool,layer:edit.layer,color:Array.from(edit.color),brushOpacity:edit.brushOpacity,thickness:edit.thickness,
-      tufts:edit.tufts,water:edit.water,mist:edit.mist,load:edit.load,piledRake:edit.piledRake,bristleBody:edit.bristleBody,loadedBristles:edit.loadedBristles,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
+      tufts:edit.tufts,water:edit.water,mist:edit.mist,load:edit.load,piledRake:edit.piledRake,bristleBody:edit.bristleBody,loadedBristles:edit.loadedBristles,carryPaint:edit.carryPaint,softenRidges:edit.softenRidges,pigment:edit.pigment,grade:edit.grade,action:edit.action,wet:edit.wet || undefined,alphaLocked:edit.alphaLocked || undefined,bytes:data.byteLength};
   });
   // Older builds must not replay an alpha-locked stroke as unrestricted paint.
   const usesAlphaLock = settings.layers.some(l => l.alphaLocked) || edits.some(e => e.alphaLocked);
@@ -344,6 +344,9 @@ export async function unpackPainting(blob, maxDimension) {
       expect(e.wet === undefined || (supportsWet && e.tool === 'knife' && e.wet === true));
       expect(e.load===undefined || (supportsImpasto && ['flat','rake'].includes(e.tool) && !e.action && integer(e.load,0,100)));
       expect(e.loadedBristles===undefined || (supportsLoaded && e.loadedBristles===true && e.load!==undefined));
+      // Older readers can replay the same marks with their original flat bristle.
+      expect(e.carryPaint===undefined || (e.carryPaint===true && e.loadedBristles && e.tool==='flat' && e.thickness>0));
+      expect(e.softenRidges===undefined || (e.softenRidges===true && e.carryPaint===true));
       expect(e.bristleBody===undefined || (supportsBody && e.bristleBody===true && e.load>0));
       expect(e.piledRake===undefined || (supportsPiled && e.piledRake===true &&
         e.tool==='rake' && e.load!==undefined && !e.action && e.thickness>0));
@@ -373,7 +376,7 @@ export async function unpackPainting(blob, maxDimension) {
           marks.push({x,y,dx,dy,radius});
         }
       }
-      edits.push({tool:e.tool,layer:e.layer,brushOpacity:e.brushOpacity,thickness:e.thickness,tufts:e.tufts,water:e.water,mist:e.mist,load:e.load,piledRake:e.piledRake,bristleBody:e.bristleBody,loadedBristles:e.loadedBristles,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
+      edits.push({tool:e.tool,layer:e.layer,brushOpacity:e.brushOpacity,thickness:e.thickness,tufts:e.tufts,water:e.water,mist:e.mist,load:e.load,piledRake:e.piledRake,bristleBody:e.bristleBody,loadedBristles:e.loadedBristles,carryPaint:e.carryPaint,softenRidges:e.softenRidges,pigment:e.pigment,grade:e.grade,action:e.action,wet:e.wet,
         alphaLocked:e.alphaLocked || undefined,color:new Float32Array(e.color),marks,drawn:0});
     }
     expect(offset === blob.size);

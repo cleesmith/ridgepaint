@@ -1,4 +1,4 @@
-import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=29';
+import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=43';
 import {wetShader} from './wet-paint.js?v=17';
 import {brushTip} from './brush-tip.js?v=36';
 
@@ -19,7 +19,7 @@ struct Step {
   deposit: f32,
   pressure: f32,
   wet: f32,
-  padding: f32,
+  carryPaint: f32, // 0 original, 1 forward carry, 2 softened ridges
 };
 @group(0) @binding(0) var pigment: texture_2d<f32>;
 @group(0) @binding(1) var heightField: texture_2d<f32>;
@@ -196,7 +196,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         const halo = stroke.loadedBristles ? 5 : stroke.piledRake ? 2 : 0;
         const spanX = brush ? halo + 1.18 * (Math.abs(axisX)*radius + Math.abs(axisY)*minor) : radius;
         const spanY = brush ? halo + 1.18 * (Math.abs(axisY)*radius + Math.abs(axisX)*minor) : radius;
-        const sweepX = brush ? 0 : dx, sweepY = brush ? 0 : dy;
+        // Both endpoints of a paint transfer must fit in the same output patch.
+        const carryReach = stroke.carryPaint ? Math.min(1, minor / Math.max(0.001, Math.hypot(dx,dy))) : 0;
+        const sweepX = brush ? -dx * carryReach : dx, sweepY = brush ? -dy * carryReach : dy;
         const left = Math.max(0, Math.floor(x + Math.min(0, sweepX) - spanX));
         const top = Math.max(0, Math.floor(y + Math.min(0, sweepY) - spanY));
         const right = Math.min(size[0], Math.ceil(x + Math.max(0, sweepX) + spanX) + 1);
@@ -205,6 +207,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         const base = regions.length * wordsPerStep;
         data.set([left,top,x,y,dx,dy,radius,Number(Boolean(stroke.alphaLocked))], base);
         data[base+14] = stroke.wet ? 1 : 0;
+        data[base+15] = stroke.softenRidges ? 2 : Number(Boolean(stroke.carryPaint));
         if (brush) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});
         largest = Math.max(largest, right-left, bottom-top);

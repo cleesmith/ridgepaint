@@ -141,6 +141,24 @@ fn rakeFrontHeight(step: Step, relative: vec2f, direction: vec2f, end: vec2i) ->
   let rgb=brushColor*covered*mask + moved.color.rgb*(1.0-covered);
   return Transfer(vec4f(rgb,alpha),moved.height+added*mask);
 }
+// Both endpoints evaluate the same donor and grip. Only the top of a mound
+// travels with the brush, leaving a colored bed. The slip per unit distance
+// lets the moving ridge settle back onto the canvas as the brush pulls away.
+fn flatPickup(height: f32, face: vec2f, step: Step, travel: f32) -> f32 {
+  let cross = dot(face,step.tip.zw) / step.tip.x;
+  let along = dot(face,vec2f(-step.tip.w,step.tip.z)) / step.tip.y;
+  let grip = (1.0-smoothstep(0.55,0.98,abs(cross))) * (1.0-smoothstep(0.55,1.0,abs(along)));
+  let film = 0.45 + 0.06*step.tip.x*ink.thickness;
+  let loose = max(0.0,height-film);
+  let hold = exp(-travel/max(2.0,0.95*step.tip.x));
+  if (step.carryPaint > 1.5) {
+    // Rolling a smaller fraction of the top film leaves gentler changes in height.
+    let belly = max(0.0,1.0-cross*cross)*max(0.0,1.0-along*along);
+    return loose * belly * hold * (0.20+0.10*step.pressure);
+  }
+  return loose * grip * hold * (0.49+0.10*step.pressure);
+}
+
 // A loaded flat leaves a continuous film. A rake divides the surface of
 // that film into heavier ribbons. The color and height move together.
 @fragment fn loadedBristles(v: PatchVertex) -> Transfer {
@@ -158,17 +176,37 @@ fn rakeFrontHeight(step: Step, relative: vec2f, direction: vec2f, end: vec2i) ->
   let travel = length(step.delta);
   let direction = step.delta / max(travel,0.001);
   let rake = ink.rakeTeeth > 0.0;
+  let useCarry = step.carryPaint > 0.5;
+  let softenRidges = step.carryPaint > 1.5;
   let count = select(max(3.0,2.4*ink.tufts),ink.rakeTeeth,rake);
   let across = abs(local.x);
   let phase = (0.5+0.5*local.x)*count + 0.10*sin(8.1*local.x)
             + 0.065*sin(dot(pixel,vec2f(0.036,0.021)));
   let strand = 0.5 + 0.5*cos(6.2831853*phase);
   let crest = strand*strand;
-  let skirt = 1.0-smoothstep(0.85,1.0,across);
+  let travelAlong = dot(pixel,along)/max(12.0,step.tip.x);
+  let fringe = 0.5+0.5*sin(12.0*local.x+0.6*sin(travelAlong));
+  var skirt = 1.0-smoothstep(0.85,1.0,across);
+  if (useCarry) {
+    let rim = across+0.035*sin(4.0*travelAlong+3.0*local.x);
+    skirt = 1.0-smoothstep(0.75,1.02,rim);
+  }
   // Distinct bristle lengths break the ends of a stroke, while adjacent
   // impressions overlap along the stroke to lay down a solid bed.
   let tip = abs(local.y) + 0.12*(1.0-crest);
-  let contact = skirt * (1.0-smoothstep(0.35,1.0,tip));
+  var contact = skirt * (1.0-smoothstep(0.35,1.0,tip));
+  if (useCarry) {
+    // Individual bundles reach different distances in the direction of travel.
+    let belly = abs(local.y + 0.16*(fringe-0.5)) + 0.22*across*across;
+    contact = skirt*(1.0-smoothstep(0.05,1.12,belly))*(0.96+0.04*crest);
+  }
+  if (softenRidges) {
+    // Keep the outside tufts distinct; the full belly of the brush overlaps them.
+    let endShape = abs(local.y+0.11*(fringe-0.5))+0.14*across*across;
+    let edge = 1.0-smoothstep(0.85,1.0,across+0.012*(fringe-0.5));
+    contact = edge*(1.0-smoothstep(0.12,1.03,endShape)) *
+              (1.0-0.12*smoothstep(0.64,0.97,across)*(1.0-crest));
+  }
   let pressure = 0.6 + 0.8*step.pressure;
   let stride = clamp(round(step.tip.x/19.0),1.0,5.0);
   let offsets = array<vec2i,4>(vec2i(1,0),vec2i(-1,0),vec2i(0,1),vec2i(0,-1));
@@ -189,12 +227,59 @@ fn rakeFrontHeight(step: Step, relative: vec2f, direction: vec2f, end: vec2i) ->
     let f = vec2f(dot(face,axis),dot(face,along))/step.tip.xy;
     let grip = (1.0-smoothstep(0.87,1.02,abs(f.x))) * (1.0-smoothstep(0.48,1.0,abs(f.y)));
     let push = 0.56*direction + 0.38*axis*clamp(f.x,-1.0,1.0);
-    let flux = grip * (1.0-exp(-pressure*travel/stride)) *
+    var flux = grip * (1.0-exp(-pressure*travel/stride)) *
       exchange(here.height,other.height,-dot(push,vec2f(offset)),0.23,0.23);
+    if (softenRidges) {
+      // Transfer color and height across the same face. Valleys receive paint
+      // from neighboring peaks, strongest under the belly on a thick bed.
+      let bed = smoothstep(0.4,4.0,0.5*(here.height+other.height));
+      let belly = max(0.0,1.0-f.x*f.x)*max(0.0,1.0-f.y*f.y);
+      let work = grip*(1.0-exp(-pressure*travel/stride));
+      let slope = other.height-here.height;
+      let squeeze = 0.08*dot(axis,vec2f(offset))*clamp(f.x,-1.0,1.0);
+      let donor = select(here.height,other.height,squeeze<0.0);
+      // Four lateral exchanges use at most 64%, leaving room for forward carry.
+      flux = work*clamp((0.08+0.13*bed*belly)*slope-squeeze*max(0.0,donor-0.7),
+                         -0.16*here.height,0.16*other.height);
+    } else if (useCarry) {
+      // Let sharp peaks relax into the surrounding bed and squeeze a little
+      // paint toward each shoulder. Four exchanges can spend at most 40%.
+      let squeeze = 0.36*dot(axis,vec2f(offset))*clamp(f.x,-1.0,1.0);
+      flux = grip*(1.0-exp(-pressure*travel/stride))*
+        exchange(here.height,other.height,-squeeze,0.22,0.10);
+    }
     incoming += vec4f(straight(other.color),1.0)*max(flux,0.0);
     outgoing += max(-flux,0.0);
   }
-  let moved = transport(here,incoming,outgoing,locked);
+  var caught = 0.0;
+  if (useCarry && travel > 0.0) {
+    let hop = vec2i(round(direction*min(travel,step.tip.y)));
+    if (any(hop != vec2i(0))) {
+      let source = pos-hop;
+      let dest = pos+hop;
+      // The previous and current brush positions enclose this transfer.
+      // At the source the face is one hop ahead, at the receiver it is local.
+      if (all(source>=vec2i(0)) && all(source<end)) {
+        let donor = paintAt(source);
+        if (!locked || donor.color.a>0.0) {
+          caught = flatPickup(donor.height,relative,step,travel);
+          incoming += vec4f(straight(donor.color),1.0)*caught;
+        }
+      }
+      if (all(dest>=vec2i(0)) && all(dest<end)) {
+        if (!locked || textureLoad(pigment,dest,0).a>0.0) {
+          outgoing += flatPickup(here.height,relative+vec2f(hop),step,travel);
+        }
+      }
+    }
+  }
+  var moved = transport(here,incoming,outgoing,locked);
+  if (useCarry && !locked && outgoing>0.0) {
+    // A thick bed still covers the paper after some surface paint has moved.
+    let retained = here.color.a*(1.0-exp(-1.8*max(0.0,here.height-outgoing)));
+    let alpha = max(moved.color.a,1.0-(1.0-retained)*exp(-2.0*incoming.a));
+    moved = Transfer(vec4f(straight(moved.color)*alpha,alpha),moved.height);
+  }
   if (contact <= 0.0 || step.deposit <= 0.0) { return moved; }
   // Distance per impression divided by tip depth keeps deposition steady
   // across event rates. Saved deposits are measured before layer transforms.
@@ -206,9 +291,31 @@ fn rakeFrontHeight(step: Step, relative: vec2f, direction: vec2f, end: vec2i) ->
   let profile = select(0.92+0.15*crest,0.64+0.62*crest,rake);
   let hollow = clamp(0.25*neighborHeight-moved.height,0.0,4.0);
   let body = clamp(step.tip.x*select(0.055,0.135,rake),0.28,18.0);
-  let added = ink.thickness*dose*(body*shoulder*profile+0.55*hollow);
+  // On an overlapping pass, groups of bristles gather paint into folds.
+  // Vary their path with the wet bed and leave the flat brush tip recognizable.
+  let carrying = select(0.0,caught/(1.0+caught),useCarry);
+  var relief = body*shoulder*profile+0.55*hollow;
+  if (softenRidges) {
+    // Old grooves merge into a low swell in the center. The sides retain the
+    // narrow tracks of a flat bristle, even on a return pass.
+    let edge = smoothstep(0.45,0.90,across);
+    let area = pixel/max(8.0,step.tip.x);
+    let bend = 0.18*sin(dot(area,vec2f(1.3,0.9)))+0.13*sin(dot(area,vec2f(-0.8,2.1)));
+    let swell = 0.5+0.5*cos(6.2831853*(1.50*local.x+bend));
+    let fine = body*shoulder*(0.94+0.23*crest);
+    let bundle = smoothstep(0.40,0.88,swell+0.17*sin(dot(area,vec2f(1.7,-0.9))));
+    let broad = body*(1.0-0.44*across*across)*(1.08+0.24*swell+0.14*bundle*crest);
+    relief = 1.16*mix(fine,broad,undercoat*(1.0-edge))+0.60*hollow;
+  } else if (useCarry) {
+    let bend = 0.18*sin(dot(pixel,along)*0.038) + 0.22*moved.height/(2.0+moved.height);
+    let folds = 0.5 + 0.5*cos(6.2831853*(1.65*local.x+bend));
+    let rounded = max(0.0,1.0-across*across);
+    let piled = body * rounded * (1.18+0.55*folds) + 0.35*hollow;
+    relief = 1.35*mix(relief,piled,undercoat)*(1.0-0.16*carrying);
+  }
+  let added = ink.thickness*dose*relief;
   let pigmentColor = materialColor(ink.rgb,local,axis);
-  let pickup = min(0.52,0.22*undercoat+0.30*incoming.a/(0.4+incoming.a));
+  let pickup = min(0.52,0.22*undercoat+0.30*incoming.a/(0.4+incoming.a)) + 0.40*carrying;
   var tint = mixWet(vec4f(pigmentColor,1),vec4f(straight(moved.color),1),pickup*moved.color.a).rgb;
   // Wet color caught between bristles trails past a color boundary. Adjacent
   // tufts carry it different distances, leaving streaks through the fresh paint.
