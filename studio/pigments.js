@@ -5,6 +5,13 @@ export const pigments = [
   ['Burnt sienna','#aa5136','Translucent'],['Rose','#c22775','Transparent'],
   ['Gold','#cba341','Metallic'],['Copper','#bd7654','Metallic'],['Silver','#b9bec6','Metallic']
 ].map(([name,color,finish])=>({name,color,finish,drift:0}));
+export const chromaPastels = [
+  ['Curl turquoise','#0090a5'], ['Deep teal','#006d7d'], ['Petrol blue','#325e66'],
+  ['Pale mint','#96d4b1'], ['Gray sage','#8ba080'], ['Warm stone','#b2ac99'],
+  ['Golden ochre','#a5733d'], ['Terra-cotta','#ae5d45'], ['Ember coral','#b56652'],
+  ['Soft charcoal','#3c3f45']
+].map(([name,color]) => ({name,color,finish:'Opaque',drift:0}));
+
 export const initialPigment = {name:'',color:'#213029',finish:'Opaque',drift:0};
 export function validPigment(p) {
   return p && typeof p.name==='string' && p.name.length<=60 && /^#[0-9a-f]{6}$/i.test(p.color) &&

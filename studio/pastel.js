@@ -2,6 +2,15 @@ import {createDryStroke} from './dry-stroke.js?v=37';
 
 export const isPastel = tool => tool === 'chalk' || tool === 'oilPastel';
 
+export const defaultRubMedium = 50;
+
+export function createThumbRub(emit) {
+  return createDryStroke(emit, (point,size) => {
+    const radius = size * (0.36 + 0.28 * point.pressure);
+    return {...point,major:radius,minor:radius * 0.86,angle:point.angle};
+  });
+}
+
 export function createPastel(emit, tool, pointerType) {
   const oil = tool === 'oilPastel';
   return createDryStroke(emit, (point, size) => {

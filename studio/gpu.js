@@ -6,9 +6,10 @@ import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=46';
-import {createWashRenderer} from './wash-gpu.js?v=53';
+import {createKnife} from './knife.js?v=54';
+import {createWashRenderer} from './wash-gpu.js?v=53.1';
 import {createPaperGrain} from './paper.js?v=46';
+import {createWaterGuide} from './water-guide.js?v=53.2';
 import {papers, sheetColor} from './sheet.js?v=18';
 
 import {mediaTips} from './media-brushes.js?v=41';
@@ -216,7 +217,7 @@ export async function createRenderer(canvas, onLoss) {
     const context = canvas.getContext('webgpu');
     if (!context) throw new Error('This browser could not open a WebGPU canvas.');
     context.configure({device, format, alphaMode: 'opaque',
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING});
     const size = [canvas.width, canvas.height];
     const colors = [], relief = [], views = [], heights = [];
     function allocatePair(dimensions, staged) {
@@ -360,8 +361,13 @@ export async function createRenderer(canvas, onLoss) {
       return patch;
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
-    let thumbnailReader;
+    let thumbnailReader,waterGuide;
     return {prepareLayers, trimLayers, maxDimension,
+      showWater(field,film) {
+        waterGuide??=createWaterGuide(device,fullScreen,format);
+        waterGuide.draw(context.getCurrentTexture(),field,film);
+      },
+      hideWater() { waterGuide?.release(); },
       drawWet(...args) { watercolor().draw(...args); },
       stepWet(...args) { return watercolor().step(...args); },
       releaseWet() { wash?.clear(); }, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,

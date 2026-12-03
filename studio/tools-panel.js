@@ -6,7 +6,7 @@ const groups = [
   ['Watercolors', {wash:'Wash Flat', waterBristle:'Bristle Soft'}],
   ['Inks', {inkPen:'Brush Pen', dipPen:'Dip Pen'}],
   ['Pencils', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick'}],
-  ['Pastels', {chalk:'Chalk Pastel', oilPastel:'Oil Pastel'}],
+  ['Pastels', {chalk:'Chalk Pastel', oilPastel:'Oil Pastel', thumbRub:'Thumb Rub'}],
   ['Markers', {round:'Bullet Marker', pixel:'Square Pixel'}],
   ['Airbrushes', {airbrush:'Airbrush'}]
 ];
@@ -35,7 +35,7 @@ export function ToolsPanel({brush, action, choose, changeAction, lists, favorite
     onKeyDown:e=>{if(e.key==='Escape'){e.stopPropagation();close();}}},
     h('div',{className:'tools-head'},h('strong',null,'Tools'),
       h('button',{type:'button',onClick:close,'aria-label':'Close Tools',title:'Close Tools (F3)'},'×')),
-    buttons('Brush actions',['paint','erase','smudge'].map((id,i)=>[
+    brush!=='thumbRub' && buttons('Brush actions',['paint','erase','smudge'].map((id,i)=>[
       ['Paint','Erase','Smudge'][i],()=>changeAction(id),brush!=='knife' && action===id,brush==='knife'])),
     h('div',{className:'media-families'},...groups.map(([title,items])=>buttons(title,brushes(Object.keys(items))))),
     h('details',{className:'brush-lists'},h('summary',null,'Favorites & recent'),

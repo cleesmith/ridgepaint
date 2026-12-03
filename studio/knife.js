@@ -90,6 +90,49 @@ ${impastoShader}
   }
   return Transfer(color * coverage, height * heightScale);
 }
+@fragment fn thumbRub(v: PatchVertex) -> Transfer {
+  let step = steps[v.stepIndex];
+  let pixel = v.pos.xy + step.origin;
+  let texel = vec2i(pixel);
+  let here = textureLoad(pigment, texel, 0);
+  let height = textureLoad(heightField, texel, 0).r;
+  let tangent = step.delta / max(length(step.delta), 0.0001);
+  let across = vec2f(-tangent.y, tangent.x);
+  let axis = step.tip.zw;
+  let offset = pixel - step.center;
+  let local = vec2f(dot(offset,axis), dot(offset,vec2f(-axis.y,axis.x))) / step.tip.xy;
+  let contact = 1.0 - smoothstep(0.10, 1.0, length(local));
+  if (contact <= 0.0 || (step.alphaLocked > 0.5 && here.a == 0.0)) {
+    return Transfer(here,height);
+  }
+  let medium = step.wet;
+  let radius = min(step.tip.x, step.tip.y);
+  let travel = min(length(step.delta),radius);
+  // A dry thumb shifts the grain a little. Medium gathers from farther back
+  // and spreads the pickup sideways as the thumb moves through it.
+  let pull = min(radius*mix(0.16,0.90,medium), travel*mix(0.58,2.85,medium));
+  let dimensions = vec2f(textureDimensions(pigment));
+  let source = (pixel - tangent*pull*contact) / dimensions;
+  let spread = max(0.6,radius*mix(0.035,0.22,medium))*contact / dimensions;
+  let side = across*spread;
+  let along = tangent*spread;
+  var carried = 0.28*textureSampleLevel(pigment,paintSampler,source,0.0);
+  carried += 0.16*textureSampleLevel(pigment,paintSampler,source+side,0.0);
+  carried += 0.16*textureSampleLevel(pigment,paintSampler,source-side,0.0);
+  carried += 0.12*textureSampleLevel(pigment,paintSampler,source+along,0.0);
+  carried += 0.12*textureSampleLevel(pigment,paintSampler,source-along,0.0);
+  carried += 0.08*textureSampleLevel(pigment,paintSampler,source+(side+along)*0.55,0.0);
+  carried += 0.08*textureSampleLevel(pigment,paintSampler,source-(side+along)*0.55,0.0);
+  let amount = contact*mix(0.40,0.94,medium)*(0.6 + 0.4*step.pressure)*
+    smoothstep(0.0,0.12,travel/max(radius,0.001));
+  // Layer colors are premultiplied, including samples straddling bare canvas.
+  if (step.alphaLocked > 0.5) {
+    if (carried.a == 0.0) { return Transfer(here,height); }
+    let rgb = mix(here.rgb,carried.rgb*(here.a/carried.a),amount*carried.a);
+    return Transfer(vec4f(rgb,here.a),height);
+  }
+  return Transfer(mix(here,carried,amount),height);
+}
 @fragment fn smudgePaint(v: PatchVertex) -> Transfer {
   let step = steps[v.stepIndex];
   let pixel = v.pos.xy + step.origin;
@@ -145,7 +188,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
     }};
   }
   const brushBindings=[{binding:4,resource:{buffer:ink}},{binding:5,resource:paper}];
-  const [knife,smudge,bristles,loaded,tilt]=await Promise.all([makeProgram('pushPaint',[]),
+  const [knife,rub,smudge,bristles,loaded,tilt]=await Promise.all([makeProgram('pushPaint',[]),makeProgram('thumbRub',[]),
     makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('loadedBristles',brushBindings,false),makeProgram('tiltPaint',[],false)]);
   const [carriedPaint, gather] = await Promise.all([
     makeProgram('paintWithPickup',brushBindings,false),
@@ -194,7 +237,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         device.queue.writeBuffer(load.buffers[0],0,emptyLoad);
       }
     }
-    const program = load ? carriedPaint : dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
+    const program = stroke.rubMedium !== undefined ? rub : load ? carriedPaint : dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
     const stride = brush ? 8 : 1;
     const marks = stroke.marks;
     const first = dragging ? Math.max(8, start) : start;
@@ -235,7 +278,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         if (right <= left || bottom <= top) continue;
         const base = regions.length * wordsPerStep;
         data.set([left,top,x,y,dx,dy,radius,Number(Boolean(stroke.alphaLocked))], base);
-        data[base+14] = stroke.wet ? 1 : 0;
+        data[base+14] = stroke.rubMedium !== undefined ? stroke.rubMedium / 100 : Number(Boolean(stroke.wet));
         data[base+15] = stroke.softenRidges ? 2 : Number(Boolean(stroke.carryPaint));
         if (brush) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});

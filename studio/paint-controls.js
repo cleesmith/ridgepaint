@@ -1,10 +1,10 @@
 import {h,useState} from './vendor/react-ui.js';
-import {pigments,finishes,downhill} from './pigments.js?v=36';
+import {pigments,chromaPastels,finishes,downhill} from './pigments.js?v=54';
 
 export function PigmentPanel({paint,update,close,colorOnly=false}) {
   const p=paint.current, [name,setName]=useState(p.name);
   function choose(value) { update({...paint,current:value}); setName(value.name); }
-  const presets=[...pigments,...paint.custom];
+  const presets=[...pigments,...paint.custom,...chromaPastels];
   const index=presets.findIndex(v=>v.name===p.name && v.color===p.color && v.drift===p.drift && v.finish===p.finish);
   function save() {
     const label=name.trim();
@@ -16,6 +16,10 @@ export function PigmentPanel({paint,update,close,colorOnly=false}) {
   return h('section',{className:'panel pigment-panel','aria-label':'Pigment',onKeyDown:e=>{if(e.key==='Escape')close();}},
     h('label',null,'Pigment',h('select',{value:index,onChange:e=>choose(presets[Number(e.target.value)])},
       h('option',{value:-1,disabled:true},'Custom color'),...presets.map((v,i)=>h('option',{key:i,value:i},v.name)))),
+    h('fieldset',{className:'chroma-pastels'},h('legend',null,'Chroma pastels'),
+      h('div',null,...chromaPastels.map(swatch=>h('button',{key:swatch.name,type:'button',
+        title:swatch.name,'aria-label':swatch.name,'aria-pressed':p.name===swatch.name && p.color===swatch.color,
+        style:{background:swatch.color},onClick:()=>choose(swatch)})))),
     h('label',null,'Color',h('input',{type:'color',value:p.color,onChange:e=>choose({...p,name:'',color:e.target.value})})),
     !colorOnly && h('label',null,'Behavior',h('select',{value:p.finish,onChange:e=>choose({...p,name:'',finish:e.target.value})},
       ...finishes.map(v=>h('option',{key:v},v)))),

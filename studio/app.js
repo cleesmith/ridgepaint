@@ -1,29 +1,27 @@
 import {trackBrushCursor} from './brush-cursor.js?v=37';
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=46.2';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=54';
 import {PickColor} from './pick-color.js?v=32';
-import {bindToolKeys} from './tool-keys.js?v=32';
+import {bindToolKeys} from './tool-keys.js?v=54';
 import {writeDeviceImage} from './clipboard.js?v=48';
 import {defaultWater, isWaterBrush} from './watercolor.js?v=41';
 import {defaultInkWater, isMediaTip} from './media-brushes.js?v=41';
-import {isPastel} from './pastel.js?v=37';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=36';
-import {freshPaint} from './pigments.js?v=36';
+import {defaultRubMedium,isPastel} from './pastel.js?v=54';
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=54';
+import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=55';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=50';
+import {LayerPanel} from './layer-panel.js?v=53.2';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=53';
-import {FilePanel} from './file-panel.js?v=53';
+import {startStudio} from './brush.js?v=55';
+import {FilePanel} from './file-panel.js?v=54.2';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
-import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
+import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 53';
-const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
-
+const release = 'Stage 55';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -78,7 +76,7 @@ function HistoryButtons({buttons, step}) {
     },label)));
 }
 
-function App() {
+function App({initialBrush}) {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
   const [layers, setLayers] = useState(() => [blankLayer()]);
   const [order, setOrder] = useState([0]);
@@ -101,7 +99,7 @@ function App() {
   const [regionTool,setRegionTool]=useState(null);
   const [removing,setRemoving] = useState(false);
   const surfaceButton = useRef(null), viewButton = useRef(null), viewReadout = useRef(null);
-  const [paint,setPaint]=useState(freshPaint), [tiltNotice,setTiltNotice]=useState('');
+  const [paint,setPaint]=useState(initialBrush.paint), [tiltNotice,setTiltNotice]=useState('');
   const toolbar=useRef(null);
   const cursorNode=useRef(null), cursorTracker=useRef(null);
   const [showCursor,setShowCursor]=useState(()=>{
@@ -115,7 +113,7 @@ function App() {
     }
     catch { return 'left'; }
   });
-  const [brushOpacity,setBrushOpacity] = useState(100);
+  const [brushOpacity,setBrushOpacity] = useState(initialBrush.opacity);
   function changeSidebarSide(side) {
     setSidebarSide(side);
     try { localStorage.setItem('ridgepaint.sidebarSide',side); } catch {}
@@ -133,24 +131,26 @@ function App() {
   const [lightAngle, setLightAngle] = useState(0);
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
   const [buttons, setButtons] = useState([false, false]);
-  const [brush, setBrush] = useState('round');
-  const [action, setAction] = useState('paint');
-  const actions = useRef({pixel:'erase',other:'paint'});
-  const [sizes, setSizes] = useState({paint: 18, wash: 80, waterBristle: 99, inkPen: 12, dipPen: 100, expressOil: 64, airbrush: 100, pencil: 5, charcoal: 32, chalk: 100, oilPastel: 100, flat: 108, rake: 144, pixel:1});
-  const [grip, setGrip] = useState('auto');
-  const [grade, setGrade] = useState(defaultGrade);
+  const [brush, setBrush] = useState(initialBrush.brush);
+  const [showWater,setShowWater]=useState(false);
+  const [action, setAction] = useState(initialBrush.action);
+  const actions = useRef({...initialBrush.actions});
+  const [sizes, setSizes] = useState(initialBrush.sizes);
+  const [grip, setGrip] = useState(initialBrush.grip);
+  const [grade, setGrade] = useState(initialBrush.grade);
   const isAirbrush = brush === 'airbrush';
   const isPencil = brush === 'pencil';
   const isCharcoal = brush === 'charcoal';
   const isKnife = brush === 'knife';
-  const pastel = isPastel(brush);
+  const isThumb = brush === 'thumbRub';
+  const pastel = isPastel(brush) || isThumb;
   const mediaTip = isMediaTip(brush);
   const watercolor = isWaterBrush(brush);
   const waterKey = brush === 'dipPen' ? 'inkWater' : 'water';
   const water = paint[waterKey] ?? (brush === 'dipPen' ? defaultInkWater : defaultWater);
   const isMonochrome = isPencil || isCharcoal;
   const size = sizes[sizeKey(brush)];
-  const [color, setColor] = useState('#213029');
+  const [color, setColor] = useState(initialBrush.paint.current.color);
 
   const opacityText = brushOpacity + '%';
   const opacityInput = {
@@ -163,8 +163,7 @@ function App() {
   };
   const sizeText = watercolor ? size+'%' : isAirbrush ? String(size) : size+' px';
   const sizeInput = {
-    type:'range', min:mediaTip || isAirbrush || isPencil || brush==='pixel' ? 1 : 3,
-    max:mediaTip || isAirbrush ? 100 : pastel || brush==='flat' || brush==='rake' ? 224 : 56,
+    type:'range', ...sizeRange(brush),
     value:size, 'aria-valuetext':sizeText,
     onChange:e=>{
       const value = Number(e.target.value);
@@ -173,6 +172,13 @@ function App() {
     }
   };
 
+  const lastBrushRecord = useRef(null), recordSignature = useRef(null);
+  const firstStrokeHere = useRef(true);
+  useEffect(() => {
+    const resume = () => { firstStrokeHere.current = true; };
+    window.addEventListener('focus',resume);
+    return () => window.removeEventListener('focus',resume);
+  }, []);
   useEffect(() => {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
@@ -188,7 +194,14 @@ function App() {
         setSheet(next);
         setFillColor(sheetColor(next));
       },
-      brushUsed:rememberBrush,
+      brushUsed:kind => {
+        // Switching tabs can make this brush the most recently used again.
+        if (firstStrokeHere.current && lastBrushRecord.current) {
+          saveBrushPreference(lastBrushRecord.current);
+          firstStrokeHere.current = false;
+        }
+        rememberBrush(kind);
+      },
       pickShortcut: e => tools.current.quickPick(e),
       dismissPanel: () => {
         if (!openPanel.current) return false;
@@ -203,12 +216,24 @@ function App() {
       },
       history: (undo, redo) => setButtons([undo, redo]),
       input: text => { if (input.current) input.current.textContent = text; }
-    });
+    }, initialBrush);
     tilt.current=tiltControl(engine.current,setTiltNotice);
     return () => { tilt.current.dispose();engine.current.dispose(); };
   }, []);
 
   useEffect(() => { engine.current?.view.setMoveMode(open === 'view'); }, [open]);
+
+  useEffect(() => {
+    const modes = {...actions.current};
+    if (brush !== 'thumbRub') modes[brush === 'pixel' ? 'pixel' : 'other'] = action;
+    const record = {brush,sizes,opacity:brushOpacity,actions:modes,grip,grade,
+      paint:brushPaintSettings(paint),...engine.current.brushDepths()};
+    // Opening the app or changing a canvas-only setting need not write a preference.
+    const signature = JSON.stringify(record);
+    if (recordSignature.current !== null && recordSignature.current !== signature) saveBrushPreference(record);
+    lastBrushRecord.current = record;
+    recordSignature.current = signature;
+  }, [brush,sizes,brushOpacity,action,grip,grade,paint,thickness]);
 
   // All popovers start below the last toolbar row, even when the tools wrap.
   useEffect(() => {
@@ -240,7 +265,9 @@ function App() {
   function loadMixedColor(hex) {
     const studio = engine.current;
     studio.setColor(hex);
-    if (isMonochrome || isKnife) {
+    if (isThumb) {
+      studio.setBrush('oilPastel'); studio.setSize(sizes.oilPastel); setBrush('oilPastel');
+    } else if (isMonochrome || isKnife) {
       studio.setBrush('round'); studio.setSize(sizes.paint); setBrush('round');
     }
     studio.setAction('paint'); setAction('paint');
@@ -249,8 +276,8 @@ function App() {
     setLists(prev=>prev.recent[0]===kind ? prev : {...prev,recent:[kind,...prev.recent.filter(id=>id!==kind)].slice(0,5)});
   }
   function chooseBrush(kind) {
-    actions.current[brush==='pixel'?'pixel':'other']=action;
-    const nextAction=actions.current[kind==='pixel'?'pixel':'other'];
+    if (!isThumb) actions.current[brush==='pixel'?'pixel':'other']=action;
+    const nextAction=kind==='thumbRub' ? 'smudge' : actions.current[kind==='pixel'?'pixel':'other'];
     engine.current.setBrush(kind);
     engine.current.setSize(sizes[sizeKey(kind)]);
     engine.current.setAction(nextAction);
@@ -292,7 +319,7 @@ function App() {
   const available=status.kind==='ready' && !layerBusy && !transform && !regionTool && !removing &&
     !['startup','file','new-canvas'].includes(open);
   tools.current={
-    available, picking, reading:()=>pickingRead.current, selectable,open,brush,knife:isKnife,action,
+    available, picking, reading:()=>pickingRead.current, selectable,open,brush,fixedAction:isKnife || isThumb,action,
     toggle:()=>open==='tools'?closeTools():setOpen('tools'), close:closeTools, setAction:chooseAction,
     select:()=>startRegion('rectangle'), transform:transformActive, pick:startPick,
     quickPick(e) {
@@ -373,6 +400,7 @@ function App() {
         h('label', {className: 'fill-picker'}, 'Color', h('span', {className: 'swatch', style: {'--ink': fillColor}},
           h('input', {type: 'color', 'aria-label': 'Canvas fill color', value: fillColor,
             onChange: e => setFillColor(e.target.value)}))),
+        h('button',{type:'button',onClick:()=>setFillColor(color),title:'Use the current pigment as the canvas fill color'},'Use pigment'),
         h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
     (watercolor || brush === 'dipPen') && h('label',{className:'property'},'Water',
       h('input',{type:'range',min:0,max:100,value:water,
@@ -463,7 +491,7 @@ function App() {
     return ()=>{document.removeEventListener('keydown',keys);document.removeEventListener('paste',nativePaste);};
   },[transform,regionTool,removing,layerBusy,open,picking]);
   const panel = open === 'layers' && h(LayerPanel,{
-    layers, order, selected, studio:engine.current, ready:status.kind === 'ready',
+    layers, order, selected, watercolor, studio:engine.current, ready:status.kind === 'ready' && !layerBusy,
     updateLayers,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
@@ -483,7 +511,7 @@ function App() {
       h(SidebarSlider,{label:'Brush size',input:sizeInput}),
       h('button',{type:'button',className:'sidebar-pick',title:'Pick a canvas color','aria-label':'Pick a canvas color',
         ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':color}},h('span',{'aria-hidden':true})),
-      h(SidebarSlider,{label:'Brush opacity',input:opacityInput})),
+      h(SidebarSlider,{label:'Opacity',input:opacityInput})),
     picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();
     },close:closeTools}) : regionTool ? h(RegionSelect,{kind:regionTool,studio:engine.current,busy:layerBusy,error:layerError,release,cancel:()=>{
@@ -522,8 +550,12 @@ function App() {
           ]})),
       h('label', {className:'size'}, 'Size', h('input', {...sizeInput,'aria-label':'Brush size'}),
         h('output', null, sizeText)),
-      h('label', {className:'size brush-opacity'}, 'Brush Opacity',
-        h('input', {...opacityInput,'aria-label':'Brush opacity'}), h('output', null, opacityText)),
+      h('label', {className:'size brush-opacity'}, 'Opacity',
+        h('input', {...opacityInput,'aria-label':'Opacity'}), h('output', null, opacityText)),
+      isThumb && h('label',{className:'size'},'Medium',h('input',{type:'range',min:0,max:100,
+        'aria-label':'Blending medium',title:'Blending medium on the thumb',value:paint.rubMedium ?? defaultRubMedium,
+        onChange:e=>engine.current.setPaint({...paint,rubMedium:Number(e.target.value)})}),
+        h('output',null,(paint.rubMedium ?? defaultRubMedium)+'%')),
       h('div',{className:'layers pigment-picker'},
         h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
           className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
@@ -546,6 +578,9 @@ function App() {
       h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
         'aria-label': 'Layers, painting on ' + layerName(layers[selected],selected), title:layerName(layers[selected],selected), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
         onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (layers[selected].name || (selected + 1))), panel),
+      watercolor && h('button',{type:'button','aria-pressed':showWater, title:'View water on the selected layer',
+        onClick:()=>{ engine.current.setWaterGuide(!showWater); setShowWater(!showWater); }},
+        showWater ? 'Hide water' : 'Show water'),
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: surfaceButton, className: 'layers-button',
         'aria-expanded': open === 'surface', 'aria-controls': 'surface-panel',
         onClick: () => setOpen(open === 'surface' ? null : 'surface')}, 'Surface'), surfacePanel),
@@ -563,6 +598,10 @@ function App() {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=53');
+  const {openBenchmark}=await import('./benchmark.js?v=54');
   openBenchmark(root,startStudio,blankLayer);
-} else createRoot(root).render(h(App));
+} else {
+  const stored = await readBrushPreference();
+  const initialBrush = brushSetup(stored,brushLists().recent[0]);
+  createRoot(root).render(h(App,{initialBrush}));
+}

@@ -1,6 +1,6 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=53';
-import {NewCanvas} from './new-canvas.js?v=50';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=54';
+import {NewCanvas} from './new-canvas.js?v=54.2';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
@@ -124,7 +124,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     onCancel:e=>{e.preventDefault();if (!startup && !locked) close();}},
     h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New Canvas' : 'File'),
       !startup && h('button',{type:'button',disabled:locked,onClick:close},'Done')),
-    creating ? h(NewCanvas,{studio,busy:locked,startup,create:createCanvas,cancel:startup ? null : ()=>{setError('');setCreating(false);}}) : h('div',null,
+    creating ? h(NewCanvas,{studio,busy:locked,startup,create:createCanvas,openPainting:choosePainting,cancel:startup ? null : ()=>{setError('');setCreating(false);}}) : h('div',null,
     h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
@@ -141,7 +141,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import as Layer…'),
       h('button',{type:'button',disabled:locked,onClick:choosePainting},'Open .ridgepaint'),
-      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>fromInput(e,false)}),
-      h('input',{ref:projectPicker,hidden:true,type:'file',accept:'.ridgepaint',onChange:e=>fromInput(e,true)}))),
+      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>fromInput(e,false)}))),
+    h('input',{ref:projectPicker,hidden:true,type:'file',accept:'.ridgepaint',onChange:e=>fromInput(e,true)}),
     error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));
 }

@@ -74,10 +74,28 @@ export function ownTile(field,edit,key) {
   edit.pending.add(key);
   return tile;
 }
-export function addWashDab(field,edit,mark,dose) {
+// Blank prewetted paper has one drying time for the whole layer. Materialize
+// water only where the brush arrives or where an exposed wash already has pigment.
+export function paperMoisture(film, now) {
+  if (!film || film.until <= now) return 0;
+  return Math.min(1,(film.until-now)/film.duration);
+}
+export function wetExistingWash(field, edit) {
+  for (const [key,source] of field.tiles) {
+    let tile;
+    for (let i=0;i<source.length;i+=4) {
+      if (!source[i+3] || waterAt(source,i)>=2600) continue;
+      tile??=ownTile(field,edit,key);
+      writeWater(tile,i,2600);
+    }
+    if (tile) field.wet.set(key,wetEdges(tile));
+  }
+}
+export function addWashDab(field,edit,mark,dose,moisture=0) {
   const {major,minor,x,y,angle,pressure}=mark;
   const c=Math.cos(angle),s=Math.sin(angle);
-  const reachX=Math.hypot(major*c,minor*s)+3, reachY=Math.hypot(major*s,minor*c)+3;
+  const halo=moisture>0 ? Math.min(18,6+.18*major) : 0;
+  const reachX=Math.hypot(major*c,minor*s)+3+halo, reachY=Math.hypot(major*s,minor*c)+3+halo;
   const loX=Math.max(0,Math.floor((x-reachX)/2)),hiX=Math.min(Math.ceil(field.size.width/2)-1,Math.ceil((x+reachX)/2));
   const loY=Math.max(0,Math.floor((y-reachY)/2)),hiY=Math.min(Math.ceil(field.size.height/2)-1,Math.ceil((y+reachY)/2));
   const water=edit.water/100, strength=(edit.opacity/100)*Math.min(1,dose*2)*(0.52+0.65*pressure);
@@ -91,6 +109,17 @@ export function addWashDab(field,edit,mark,dose) {
         for(let cx=Math.max(ox,loX);cx<=Math.min(ox+tileSide-1,hiX);cx++){
           const dx=cx*2+1-x,dy=cy*2+1-y,u=(c*dx+s*dy)/major,v=(-s*dx+c*dy)/minor;
           const radius=Math.sqrt(u*u+v*v);
+          const ix=cx-ox,iy=cy-oy,i=4*(iy*tileSide+ix);
+          if (moisture>0) {
+            const dxTip=(c*dx+s*dy)/(major+halo),dyTip=(-s*dx+c*dy)/(minor+halo);
+            const fringe=Math.min(1,Math.max(0,(1-Math.hypot(dxTip,dyTip))*5));
+            const base=Math.round(2600*moisture*fringe);
+            if (base>0) {
+              tile??=ownTile(field,edit,key);
+              if (waterAt(tile,i)<base) writeWater(tile,i,base);
+              flags |= 1 | (ix===0?2:0) | (ix===tileSide-1?4:0) | (iy===0?8:0) | (iy===tileSide-1?16:0);
+            }
+          }
           if(radius>=1.04) continue;
           const edge=Math.min(1,Math.max(0,(1.04-radius)/(bristles?.15:.29)));
           const tooth=((Math.imul(cx+17,1597334677)^Math.imul(cy+9,3812015801))>>>8&255)/255;
@@ -98,7 +127,7 @@ export function addWashDab(field,edit,mark,dose) {
           const contact=edge*edge*tuft*(.91+.09*tooth)*strength;
           if(contact<.002) continue;
           tile??=ownTile(field,edit,key);
-          const ix=cx-ox,iy=cy-oy,i=4*(iy*tileSide+ix),oldWater=waterAt(tile,i);
+          const oldWater=waterAt(tile,i);
           const w=Math.min(max,oldWater+Math.round(contact*(edit.clearWater ? water : .06+.94*water)*2100));
           const alpha=edit.clearWater?0:contact*(.62-.22*water);
           if(alpha>0){

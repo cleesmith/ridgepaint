@@ -1,7 +1,7 @@
 import {h, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, printSize, validSize} from './sheet.js?v=18';
 
-export function NewCanvas({studio, busy, startup, create, cancel}) {
+export function NewCanvas({studio, busy, startup, create, openPainting, cancel}) {
   const [preset,setPreset] = useState('letter');
   const initial = startup ? letter : studio.size;
   const [width,setWidth] = useState(String(initial.width));
@@ -33,7 +33,9 @@ export function NewCanvas({studio, busy, startup, create, cancel}) {
       : letter.width+' × '+letter.height+' px · '+letter.dpi+' DPI'),
     h('div',{className:'file-actions'},
       h('button',{type:'submit',disabled:busy},'Create'),
-      h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import Image…'),
+      h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import Image…')),
+    h('div',{className:'file-actions'},
+      h('button',{type:'button',disabled:busy,onClick:openPainting},'Open .ridgepaint'),
       cancel && h('button',{type:'button',disabled:busy,onClick:cancel},'Cancel')),
     h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>{
       const file=e.target.files[0];

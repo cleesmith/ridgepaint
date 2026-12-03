@@ -1,26 +1,26 @@
-import {openWash, addWashDab, washRuns, frozenTile} from './wash-field.js?v=53';
+import {openWash, addWashDab, washRuns, frozenTile, paperMoisture, wetExistingWash} from './wash-field.js?v=53.1';
 import {defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=41';
-import {freshPaint} from './pigments.js?v=36';
+import {freshPaint} from './pigments.js?v=54';
 import {mapBounds} from './impasto.js?v=46';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=48';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=53';
+import {createRenderer} from './gpu.js?v=54';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=53';
+import {packPainting, closeImages} from './painting-file.js?v=54';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=37';
-import {createPastel, isPastel} from './pastel.js?v=37';
+import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel.js?v=54';
 import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=41';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const defaultRakeThickness = 80;
+import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=55';
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
 
 function readPoint(event, map, size) {
@@ -40,13 +40,16 @@ function dab(mark, destination, deposit, tipValue = mark.pressure ?? 0.5) {
   destination.push(mark.x, mark.y, mark.major, mark.minor, Math.cos(mark.angle), Math.sin(mark.angle), deposit, tipValue);
 }
 
-export function startStudio(canvas, initialLayers, callbacks) {
+export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   const events = new AbortController();
   let history = [], future = [], palette = [];
   let palettePrefs = null, brushHex = '#213029';
-  let paint=freshPaint();
+  let paint=initialBrush?.paint ?? freshPaint();
   let gravity=[0,0], flowTimer=null;
   let washField = null, washTimer = null, washBusy = false;
+  let filmTimer=null, hasPaperFilm=false, nextWashLayer=0;
+  const preparedFields=new Map();
+  let showWater=false,guideDrawn=false,guideTimer=null,storedField=null;
   let fileOpen = false, placement = null;
   let clipboard = null, documentKey = {};
   const repaintLayers = new Set();
@@ -62,15 +65,17 @@ export function startStudio(canvas, initialLayers, callbacks) {
   let order = initialLayers.map((_,id) => id);
   let indexedArt = null, allocating = false;
   let brushColor = new Float32Array([33/255, 48/255, 41/255, 1]);
-  let thickness = 0, rakeThickness = defaultRakeThickness, lightDegrees = 0;
+  let thickness = initialBrush?.thickness ?? 0, rakeThickness = initialBrush?.rakeThickness ?? defaultRakeThickness, lightDegrees = 0;
   let surfaceLight = 0, pigmentLight = 0, settleTimer = null, lightInFlight = null;
   let redrawRequested = true, connectionAttempt = 0, reconnectTimer = null;
-  let brushKind = 'round', brushAction = 'paint', pencilGrade = defaultGrade, charcoalGrip = 'auto';
+  let brushKind = initialBrush?.brush ?? 'round', brushAction = initialBrush?.action ?? 'paint';
+  let pencilGrade = initialBrush?.grade ?? defaultGrade, charcoalGrip = initialBrush?.grip ?? 'auto';
   let dryStroke = null, wetSurface=false;
   let hoverGrip, hoverTool, hoverType, hoverTip;
   let pixelTip = null;
   const piledLayers = new Set(), loadedLayers = new Set();
-  let brushOpacity = 100, brushSize = 18, inputType = '', readout = '', shown = '';
+  let brushOpacity = initialBrush?.opacity ?? 100, brushSize = initialBrush?.sizes[sizeKey(brushKind)] ?? 18;
+  let inputType = '', readout = '', shown = '';
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   function brushThickness() {
     if(isWaterBrush(brushKind) || brushKind==='inkPen' || brushKind==='dipPen') return 0;
@@ -90,6 +95,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
         if (edits.some(e => (e.loadedBristles && e.load > 0 && e.thickness > 0) || e.clip?.loadedBristles)) loadedLayers.add(id);
       }
     }
+    scheduleFilmExpiry();
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
   }
   function scheduleFrame() {
@@ -132,6 +138,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     return indexedArt.get(id) || [];
   }
   function imageOnLayer(id) {
+    if (!hasPaperFilm) return null;
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
   }
   function invalidateThumbnails() {
@@ -197,7 +204,33 @@ export function startStudio(canvas, initialLayers, callbacks) {
       edit.drawn = edit.marks.length;
     }
   }
-  function render() {
+  function drawWaterGuide() {
+    const viewing=showWater && isWaterBrush(brushKind) && layers[selectedLayer].visible && !placement;
+    const art=viewing ? layerArt(selectedLayer) : null;
+    const lastEdit=art?.at(-1);
+    const film=viewing ? paperMoisture(filmOnLayer(selectedLayer),performance.now()) : 0;
+    let field;
+    if (lastEdit?.tool==='wetWash' && lastEdit.wetNow) {
+      field=washField?.layer===selectedLayer && washField.owner===lastEdit ? washField : preparedFields.get(selectedLayer);
+      if (field?.owner!==lastEdit) {
+        if (storedField?.owner!==lastEdit || storedField.layer!==selectedLayer) storedField=openWash(art,selectedLayer,docSize);
+        field=storedField;
+      } else storedField=null;
+    } else storedField=null;
+    if (field?.wet.size || film>0) {
+      renderer.showWater(field,film);
+      guideDrawn=true;
+    } else if (guideDrawn) {
+      renderer.hideWater();
+      guideDrawn=false;
+    }
+    if (film>0 && guideTimer===null) {
+      guideTimer=setTimeout(()=>{ guideTimer=null; requestFrame(); },250);
+    } else if (!film && guideTimer!==null) {
+      clearTimeout(guideTimer);guideTimer=null;
+    }
+  }
+  function render(time,clean=false) {
     frame = 0;
     if (!renderer) return;
     const lightingChanged = !lightInFlight && updateLighting();
@@ -218,6 +251,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       for (const item of dirty) {
         if (repaintLayers.has(item.layer)) continue;
         if (item.tool === 'wetWash') {
+          if (item.layer!==selectedLayer) {
+            const slot=order.indexOf(item.layer);
+            if (slot>=0) { renderer.clear(slot); replayLayer(item.layer,slot); }
+            continue;
+          }
           renderer.drawWet(item,order.indexOf(item.layer),null,item.pending,true);
           continue;
         }
@@ -225,19 +263,20 @@ export function startStudio(canvas, initialLayers, callbacks) {
         item.drawn = item.marks.length;
       }
     }
-    for (const item of dirty) item.pending?.clear();
     if (!washField || (!washField.wet.size && active===null)) {
       renderer.releaseWet?.();
-      if (washField) stopWash();
+      if (washField) { stopWash(); scheduleWash(); }
     }
     renderer.retainStroke?.(stroke?.marks);
     invalidateThumbnails();
-    dirty.clear();
-    repaintLayers.clear();
     placement?.drawPreview?.();
     const piledRake = Boolean(placement?.pasting && placement.bitmap.piled) || order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
     const loadedLight = Boolean(placement?.pasting && placement.bitmap.loadedBristles) || order.some(id => loadedLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
     renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface || Boolean(placement?.pasting && placement.bitmap.wet), piledRake, loadedLight);
+    if (!clean) drawWaterGuide();
+    for (const item of dirty) item.pending?.clear();
+    dirty.clear();
+    repaintLayers.clear();
     if (lightingChanged) {
       const submitted = renderer.whenIdle();
       lightInFlight = submitted;
@@ -359,6 +398,51 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (washField) washField.revision++;
     washField = null;
   }
+  function filmOnLayer(id) {
+    return layerArt(id).findLast(edit=>edit.paperFilm!==undefined)?.paperFilm;
+  }
+  function scheduleFilmExpiry() {
+    if (!hasPaperFilm) return;
+    clearTimeout(filmTimer);
+    filmTimer=null;
+    const now=performance.now();
+    let soonest=Infinity;
+    for (const id of order) {
+      const until=filmOnLayer(id)?.until;
+      if (until>now) soonest=Math.min(soonest,until);
+    }
+    if (Number.isFinite(soonest)) filmTimer=setTimeout(historyState,Math.ceil(soonest-now)+1);
+  }
+  function preparePaper(allVisible) {
+    if (!renderer || active!==null || allocating || fileOpen || placement) return;
+    const ids=allVisible ? order.filter(id=>layers[id].visible) : [selectedLayer].filter(id=>layers[id].visible);
+    if (!ids.length) return;
+    stopFlow();
+    stopWash();
+    hasPaperFilm=true;
+    discardFuture();
+    const now=performance.now(), speed=(paint.drying??45)/100;
+    const duration=55*.64/(.00085+.015*speed*speed);
+    const batch={};
+    for (const id of ids) {
+      const field=openWash(layerArt(id),id,docSize);
+      const edit={tool:'wetWash',tip:field.owner?.tip??'wash',paper:sheet.paper,layer:id,
+        paperFilm:{until:now+duration,duration},batch,tiles:new Map(),pending:new Set(),marks:[],drawn:0};
+      edit.group=field.first??=edit;
+      if (!layers[id].alphaLocked) wetExistingWash(field,edit);
+      field.owner=edit;
+      field.started=now;
+      edit.wetNow=field.wet.size>0;
+      history.push(edit);
+      preparedFields.delete(id);
+      if (field.wet.size) preparedFields.set(id,field);
+      if (id===selectedLayer) washField=field;
+      if (edit.tiles.size) repaintLayers.add(id);
+    }
+    historyState();
+    requestFrame();
+    scheduleWash();
+  }
   function currentWash() {
     const art=layerArt(selectedLayer);
     if (!washField || washField.layer!==selectedLayer || washField.owner!==art.at(-1)) {
@@ -369,18 +453,26 @@ export function startStudio(canvas, initialLayers, callbacks) {
     return washField;
   }
   function canFlow(field) {
-    return field && field===washField && field.owner===history.at(-1) && field.layer===selectedLayer &&
+    if (!field || !field.owner) return false;
+    const latest=history.at(-1);
+    const member=preparedFields.get(field.layer)===field && field.owner===layerArt(field.layer).at(-1);
+    const painting=field===washField && field.layer===selectedLayer && field.owner===latest;
+    return (painting || member) &&
       !future.length && !disposed && !fileOpen && !placement && !allocating && !document.hidden &&
-      layers[selectedLayer].visible && !layers[selectedLayer].alphaLocked && field.wet.size && renderer;
+      order.includes(field.layer) && layers[field.layer].visible && !layers[field.layer].alphaLocked && field.wet.size && renderer;
+  }
+  function runningFields() {
+    return [...new Set([washField,...preparedFields.values()])].filter(canFlow);
   }
   function scheduleWash() {
-    if (washTimer!==null || washBusy || !canFlow(washField)) return;
+    if (washTimer!==null || washBusy || !runningFields().length) return;
     washTimer=setTimeout(advanceWash,55);
   }
   async function advanceWash() {
     washTimer=null;
-    const field=washField, current=renderer;
-    if (!canFlow(field)) return;
+    const fields=runningFields();
+    if (!fields.length) return;
+    const field=fields[nextWashLayer++ % fields.length], current=renderer;
     const owner=field.owner, snapshot=new Map(field.tiles);
     field.reading=snapshot;
     const valid=()=>canFlow(field) && current===renderer && owner===field.owner;
@@ -401,13 +493,16 @@ export function startStudio(canvas, initialLayers, callbacks) {
         }
         if (callbacks.benchmark) field.steps=(field.steps??0)+1;
         owner.wetNow=field.wet.size>0;
-        dirty.add(owner);
+        if (field===washField && field.layer===selectedLayer) dirty.add(owner);
+        else { owner.pending.clear(); repaintLayers.add(field.layer); }
+        if (!owner.wetNow) preparedFields.delete(field.layer);
         requestFrame();
         if (!owner.wetNow) historyState();
       }
     } catch(error) {
-      if (current===renderer && field===washField) {
-        stopWash();
+      if (current===renderer && canFlow(field)) {
+        preparedFields.delete(field.layer);
+        if (field===washField) stopWash();
         reportLayerError(error);
       }
     } finally {
@@ -529,6 +624,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (isMediaTip(brushKind)) return createMediaStroke(emit, brushKind, pointerType);
     if (brushKind === 'pencil') return createPencil(emit);
     if (brushKind === 'charcoal') return createCharcoal(emit, charcoalGrip, pointerType);
+    if (brushKind === 'thumbRub') return createThumbRub(emit);
     if (isPastel(brushKind)) return createPastel(emit, brushKind, pointerType);
     return null;
   }
@@ -540,7 +636,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function addDryMark(mark, dose) {
     if (stroke.tool==='wetWash') {
-      addWashDab(washField,stroke,mark,dose);
+      addWashDab(washField,stroke,mark,dose,paperMoisture(stroke.brushFilm,performance.now()));
       stroke.wetNow=washField.wet.size>0;
       scheduleWash();
     } else dab(mark, stroke.marks, dose);
@@ -653,7 +749,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function begin(event, map) {
     if (brushOpacity===0 || fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
-    const action = brushKind === 'knife' ? 'paint' : brushAction;
+    const thumb = brushKind === 'thumbRub';
+    const action = thumb ? 'smudge' : brushKind === 'knife' ? 'paint' : brushAction;
     if (action === 'erase' && layers[selectedLayer].alphaLocked) return;
     if ((action !== 'paint' || layers[selectedLayer].alphaLocked) && !layerArt(selectedLayer).length) return;
     const {x, y} = map.toPaper(event.clientX, event.clientY);
@@ -661,6 +758,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     const useWash=isWaterBrush(brushKind) && action==='paint' && !layers[selectedLayer].alphaLocked;
     if (isWaterBrush(brushKind) && action==='paint' && paint.clearWater && !useWash) return;
     if (useWash) currentWash(); else stopWash();
+    preparedFields.delete(selectedLayer);
     stopFlow();
     callbacks.brushUsed?.(brushKind);
     inputType = event.pointerType;
@@ -668,7 +766,9 @@ export function startStudio(canvas, initialLayers, callbacks) {
     let tufts = 0;
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
-    stroke = {tool: brushKind, paper: sheet.paper, layer: selectedLayer, color: brushColor, thickness: isPastel(brushKind) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
+    const tool = thumb ? 'oilPastel' : brushKind;
+    stroke = {tool, paper: sheet.paper, layer: selectedLayer, color: brushColor, thickness: isPastel(tool) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
+    if (thumb) stroke.rubMedium = paint.rubMedium ?? defaultRubMedium;
     if (brushOpacity<100) stroke.brushOpacity=brushOpacity;
     if (isWaterBrush(brushKind)) stroke.water=paint.water ?? defaultWater;
     if (brushKind === 'dipPen') stroke.water = paint.inkWater ?? defaultInkWater;
@@ -693,7 +793,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
     if (useWash) {
-      stroke={tool:'wetWash',tip:brushKind,water:paint.water??defaultWater,opacity:brushOpacity,
+      stroke={tool:'wetWash',tip:brushKind,brushFilm:filmOnLayer(selectedLayer),water:paint.water??defaultWater,opacity:brushOpacity,
         clearWater:paint.clearWater===true,color:brushColor,paper:sheet.paper,layer:selectedLayer,
         tiles:new Map(),pending:new Set(),marks:[],drawn:0};
       stroke.group=washField.first??=stroke;
@@ -749,6 +849,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
   }
   function showOrder(next, selected) {
     stopWash();
+    preparedFields.clear();
     if (next.length < order.length) renderer?.trimLayers(next.length);
     order = next;
     selectedLayer = selected;
@@ -804,11 +905,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     if (placement || allocating || active !== null || !from.length) return;
     stopFlow();
     stopWash();
+    preparedFields.clear();
     const edit = from.at(-1), layout = edit.layout;
     const target = layout?.[direction];
     return withRoom(target?.length ?? order.length, () => {
-      from.pop();
-      to.push(edit);
+      do { to.push(from.pop()); } while (edit.batch && from.at(-1)?.batch===edit.batch);
       if (layout) showOrder(target, direction === 'before' ? layout.previous : layout.next);
       else if (edit.tool === 'sheet') showSheet(edit[direction]);
       else if (edit.tool === 'transform' || editsPixels(edit)) repaintLayers.add(edit.layer);
@@ -1110,6 +1211,8 @@ export function startStudio(canvas, initialLayers, callbacks) {
       stopWash();
       documentKey = {};
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
+      preparedFields.clear();
+      clearTimeout(filmTimer); filmTimer=null; hasPaperFilm=false;
       history = project.history; future = project.future; palette = project.palette ?? [];
       palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
       brushOpacity=project.brushOpacity ?? 100;
@@ -1155,8 +1258,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (renderer !== current || disposed) throw new Error('The graphics connection changed. Run the benchmark again.');
     }
   });
+  setColor(paint.current.color);
+  callbacks.thickness?.(brushThickness());
   connect();
-  return {undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
+  return {brushDepths:() => ({thickness,rakeThickness}), undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
     async pickColor(clientX,clientY) {
       const current=renderer, doc=documentKey;
       if (!current || disposed || allocating) throw new Error('The canvas is busy.');
@@ -1165,8 +1270,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (!(x>=0 && y>=0 && x<docSize.width && y<docSize.height)) return null;
       cancelAnimationFrame(frame);
       redrawRequested=true;
-      render();
-      const color=await current.readCanvasPixel(x,y);
+      render(0,true);
+      const reading=current.readCanvasPixel(x,y);
+      if (showWater) requestFrame();
+      const color=await reading;
       return current===renderer && doc===documentKey && !disposed ? color : null;
     },
     layerThumbnail,
@@ -1226,9 +1333,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
       try { await createCanvas({width,height,dpi:letter.dpi},image); }
       catch (error) { image.bitmap.close(); throw error; }
     },
-    setGravity,flow,
+    setGravity,flow,wetLayer:()=>preparePaper(false),wetAllVisible:()=>preparePaper(true),
     hasLiveWash:()=>layerArt(selectedLayer).at(-1)?.tool==='wetWash',
     hasWetWatercolor(id) {
+      if (paperMoisture(filmOnLayer(id),performance.now())>0) return true;
       const last=layerArt(id).at(-1);
       if (last?.tool==='wetWash') return Boolean(last.wetNow);
       return Boolean(last && (isWetStroke(last) && last.water>0 || last.tool==='waterRun' && last.drops.some(d=>d.remaining>0)));
@@ -1237,10 +1345,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (active!==null || allocating || placement || fileOpen || !layers[selectedLayer].visible || !this.hasWetWatercolor(selectedLayer)) return;
       stopFlow();
       discardFuture();
+      preparedFields.delete(selectedLayer);
       if (layerArt(selectedLayer).at(-1)?.tool==='wetWash') {
         const field=currentWash();
         const previous=field.owner;
-        const edit={tool:'wetWash',tip:previous.tip,layer:selectedLayer,paper:previous.paper,group:field.first,
+        const edit={tool:'wetWash',tip:previous.tip,layer:selectedLayer,paper:previous.paper,group:field.first,paperFilm:null,
           tiles:new Map(),pending:new Set(),marks:[],drawn:0,wetNow:false};
         for (const key of field.wet.keys()) {
           const tile=frozenTile(field.tiles.get(key));
@@ -1248,11 +1357,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
           field.tiles.set(key,tile);
         }
         field.wet.clear(); field.owner=edit; field.revision++;
-        history.push(edit); historyState(); requestFrame();
+        history.push(edit); historyState(); requestFrame(); scheduleWash();
         return;
       }
-      history.push({tool:'dryWater',layer:selectedLayer,marks:[],drawn:0});
-      historyState();
+      history.push({tool:'dryWater',layer:selectedLayer,paperFilm:null,marks:[],drawn:0});
+      historyState(); scheduleWash();
     },
     setPaint(next) {
       paint=next;setColor(next.current.color);callbacks.paint?.(paint);
@@ -1269,6 +1378,12 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (value) { view.interrupt();stopFlow(); }
       fileOpen = value;
       if (!value) scheduleWash();
+    },
+    lastLayerEdit(id) { return layerArt(id).at(-1); },
+    async hasLayerContents(id) {
+      if (!renderer || !order.includes(id) || !layerArt(id).length) return false;
+      if (redrawRequested) { cancelAnimationFrame(frame); render(); }
+      return Boolean(await renderer.contentBounds(order.indexOf(id)));
     },
     async hasCanvasContents() {
       if (sheet.fill !== null) return true;
@@ -1303,12 +1418,13 @@ export function startStudio(canvas, initialLayers, callbacks) {
       // Capture in the same task as present, before WebGPU releases its current texture.
       cancelAnimationFrame(frame);
       redrawRequested = true;
-      render();
-      const blob = await new Promise((resolve,reject) => canvas.toBlob(result => {
+      render(0,true);
+      const capture = new Promise((resolve,reject) => canvas.toBlob(result => {
         if (result?.type === mime) resolve(result);
         else reject(new Error('The browser could not export this image.'));
       },mime,0.95));
-      return printResolution(blob,exportSize);
+      if (showWater) requestFrame();
+      return printResolution(await capture,exportSize);
     },
     replacePainting,
     async importImageLayer(file) {
@@ -1325,9 +1441,11 @@ export function startStudio(canvas, initialLayers, callbacks) {
     fillCanvas(color) { if (/^#[0-9a-f]{6}$/i.test(color)) editSheet({...sheet, fill: color.toLowerCase()}); },
     setBrushOpacity(value) { if (Number.isInteger(value) && value>=0 && value<=100) brushOpacity=value; },
     setSize(value) { brushSize = value; },
+    setWaterGuide(visible) { showWater=visible; requestFrame(); },
     setBrush(kind) {
       finish();
       brushKind = kind;
+      if (showWater) requestFrame();
       callbacks.thickness?.(brushThickness());
     },
     setAction(action) {
@@ -1364,5 +1482,5 @@ export function startStudio(canvas, initialLayers, callbacks) {
       scheduleWash();
       requestFrame();
     },
-    dispose() { stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

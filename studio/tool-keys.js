@@ -8,7 +8,7 @@ export function bindToolKeys(target, getTools) {
     if (!tools.available || (tools.picking && key!=='escape')) return;
     if (!['f3','escape','e','s','i','m','t'].includes(key)) return;
     if (key==='escape' && !tools.open && !tools.picking) return;
-    if ((key==='e' || key==='s') && tools.knife) return;
+    if ((key==='e' || key==='s') && tools.fixedAction) return;
     if ((key==='m' || key==='t') && !tools.selectable) return;
     e.preventDefault();
     if (e.repeat || held) return;
