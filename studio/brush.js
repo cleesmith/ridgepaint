@@ -250,7 +250,24 @@ export function startStudio(canvas, initialLayers, callbacks) {
     // Loading measures paint delivered per canvas pixel traveled.
     dab(point,stroke.marks,distance * ((stroke.load ?? 100) / 100));
   }
-  function stopFlow() { clearTimeout(flowTimer); flowTimer=null; }
+  function stopFlow() {
+    if (flowTimer === null) return;
+    clearTimeout(flowTimer);
+    flowTimer = null;
+    callbacks.flowing?.(false);
+  }
+  function startFlowSteps(advance) {
+    function tick() {
+      let more = false;
+      try { more = advance(); }
+      finally {
+        if (!more) stopFlow();
+        else if (flowTimer !== null) flowTimer = setTimeout(tick,50);
+      }
+    }
+    flowTimer = setTimeout(tick,50);
+    callbacks.flowing?.(true);
+  }
   function wetBounds() {
     const art=layerArt(selectedLayer);
     const target=art.findLast(e=>e.tool==='transform')?.pose;
@@ -322,8 +339,7 @@ export function startStudio(canvas, initialLayers, callbacks) {
       Math.min(docSize.width,total[2]+96),Math.min(docSize.height,total[3]+96)];
   }
   function flow() {
-    stopFlow();
-    if(active!==null || fileOpen || allocating || placement || !renderer || !layers[selectedLayer].visible ||
+    if(flowTimer!==null || active!==null || fileOpen || allocating || placement || !renderer || !layers[selectedLayer].visible ||
         Math.hypot(...gravity)<0.09) return;
     const art = layerArt(selectedLayer);
     const lastEdit = art.at(-1);
@@ -337,11 +353,10 @@ export function startStudio(canvas, initialLayers, callbacks) {
       if (!run) return;
       const prior=history.at(-1);
       let committed=false;
-      function step(){
-        flowTimer=null;
+      startFlowSteps(() => {
         if (disposed || document.hidden || active!==null || fileOpen || allocating || placement ||
             !renderer || selectedLayer!==run.layer || !layers[run.layer].visible || layers[run.layer].alphaLocked ||
-            history.at(-1)!==(committed?run:prior) || Math.hypot(...gravity)<0.09) return;
+            history.at(-1)!==(committed?run:prior) || Math.hypot(...gravity)<0.09) return false;
         // Wait for the previous batch to reach the canvas before adding more.
         if (!dirty.has(run)) {
           const before=run.marks.length;
@@ -351,28 +366,25 @@ export function startStudio(canvas, initialLayers, callbacks) {
             dirty.add(run);
             requestFrame();
           }
-          if (!more) return;
+          return more;
         }
-        flowTimer=setTimeout(step,50);
-      }
-      flowTimer=setTimeout(step,50);
+        return true;
+      });
       return;
     }
     const box=wetBounds();
     if(!box) return;
     const edit={tool:'flow',layer:selectedLayer,box,marks:[],drawn:0,alphaLocked:layers[selectedLayer].alphaLocked||undefined};
-    function tick() {
-      flowTimer=null;
+    startFlowSteps(() => {
       if(document.hidden || disposed || !renderer || active!==null || fileOpen || allocating || placement ||
-         selectedLayer!==edit.layer || !layers[selectedLayer].visible || Math.hypot(...gravity)<0.09) return;
+         selectedLayer!==edit.layer || !layers[selectedLayer].visible || Math.hypot(...gravity)<0.09) return false;
       if(!edit.marks.length) { discardFuture(); history.push(edit); historyState(); }
-      if(history.at(-1)!==edit) return;
+      if(history.at(-1)!==edit) return false;
       const a=view.mapping().angle, c=Math.cos(a),s=Math.sin(a),[x,y]=gravity;
       edit.marks.push(Math.fround(x*c+y*s),Math.fround(y*c-x*s));
       dirty.add(edit);requestFrame();
-      if(edit.marks.length<96) flowTimer=setTimeout(tick,50);
-    }
-    flowTimer=setTimeout(tick,50);
+      return edit.marks.length<96;
+    });
   }
   function setGravity(x,y) {
     const magnitude=Math.max(1,Math.hypot(x,y));x/=magnitude;y/=magnitude;

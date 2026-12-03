@@ -66,15 +66,37 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     } finally { setBusy(false); }
   }
 
-  async function importFile(event, openProject) {
+  async function choosePainting() {
+    if (!window.showOpenFilePicker) {
+      projectPicker.current.click();
+      return;
+    }
+    setError('');
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        types:[{description:'RidgePaint painting',accept:{'application/octet-stream':['.ridgepaint']}}],
+        excludeAcceptAllOption:true
+      });
+      await importFile(await handle.getFile(),true);
+    } catch (err) {
+      if (err.name === 'SecurityError') projectPicker.current.click();
+      else if (err.name !== 'AbortError') setError(err.message || 'Could not open the file picker.');
+    }
+  }
+
+  function fromInput(event, openProject) {
     const file = event.target.files[0];
     event.target.value = '';
+    return importFile(file,openProject);
+  }
+
+  async function importFile(file, openProject) {
     if (!file || locked) return;
     setBusy(true); setError('');
     let project;
     try {
       if (openProject) {
-        if (!await isPainting(file)) throw new Error('Choose an editable .ridgepaint painting.');
+        if (!/\.ridgepaint$/i.test(file.name) || !await isPainting(file)) throw new Error('Choose an editable .ridgepaint painting.');
         project = await unpackPainting(file,studio.maxDimension);
         if (studio.hasPainting() && !window.confirm('Replace the current painting with “' + file.name + '”?')) return;
         await studio.replacePainting(project);
@@ -118,9 +140,8 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
       canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…')),
     h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import as Layer…'),
-      h('button',{type:'button',disabled:locked,onClick:()=>projectPicker.current.click()},'Open Painting…'),
-      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>importFile(e,false)}),
-      // Some iPad file pickers disable unknown extensions when accept is restricted.
-      h('input',{ref:projectPicker,hidden:true,type:'file',onChange:e=>importFile(e,true)}))),
+      h('button',{type:'button',disabled:locked,onClick:choosePainting},'Open .ridgepaint'),
+      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>fromInput(e,false)}),
+      h('input',{ref:projectPicker,hidden:true,type:'file',accept:'.ridgepaint',onChange:e=>fromInput(e,true)}))),
     error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));
 }

@@ -15,13 +15,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=50';
-import {FilePanel} from './file-panel.js?v=50';
+import {startStudio} from './brush.js?v=51';
+import {FilePanel} from './file-panel.js?v=51';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 50';
+const release = 'Stage 51';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function SidebarSlider({label, input}) {
@@ -129,6 +129,7 @@ function App() {
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
   const [thickness, setThickness] = useState(0);
+  const [flowing, setFlowing] = useState(false);
   const [lightAngle, setLightAngle] = useState(0);
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
   const [buttons, setButtons] = useState([false, false]);
@@ -176,6 +177,7 @@ function App() {
     const surface = canvas.current;
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; cursorTracker.current?.refresh(); },
+      flowing: setFlowing,
       brushOpacity:setBrushOpacity,paint:setPaint,restoreTilt:(...args)=>tilt.current?.restore(...args),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
@@ -396,7 +398,7 @@ function App() {
           onChange:e=>chooseTilt(paint.tilt,Number(e.target.value))}),h('output',null,(paint.tiltAmount ?? 100)+'%')),
     paint.tilt==='Device' && tiltNotice && h('p',{role:'status'},tiltNotice),
     paint.tilt==='Device' && tiltNotice && h('button',{onClick:()=>tilt.current.enable()},'Enable device tilt'),
-    paint.tilt!=='Level' && h('button',{onClick:()=>engine.current.flow()},'Flow again'),
+    paint.tilt!=='Level' && h('button',{type:'button',disabled:flowing,onClick:()=>engine.current.flow()},'Flow again'),
     h('label', {className: 'property'}, 'Light angle', h('input', {type: 'range', min: 0, max: 360,
       'aria-label': 'Light angle', value: lightAngle, onChange: e => {
         const value = +e.target.value;
