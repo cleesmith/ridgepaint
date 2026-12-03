@@ -7,6 +7,7 @@ import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=15';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=46';
+import {createWashRenderer} from './wash-gpu.js?v=53';
 import {createPaperGrain} from './paper.js?v=46';
 import {papers, sheetColor} from './sheet.js?v=18';
 
@@ -232,6 +233,8 @@ export async function createRenderer(canvas, onLoss) {
     const ground = uniform(16);
     const [paper, images, opacity] = await Promise.all([createPaperGrain(device, fullScreen),
       createImageRenderer(device, size), createStrokeOpacity(device,fullScreen)]);
+    let wash;
+    const watercolor = () => wash ??= createWashRenderer(device,size,colors,paper);
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
     let lampAngle = 0;
     let shownSheet = null;
@@ -313,6 +316,7 @@ export async function createRenderer(canvas, onLoss) {
         throw error;
       }
       if (resized) {
+        wash?.clear();
         for (const pass of passes.values()) if (pass.params !== settings) pass.params.destroy();
         passes.clear();
         for (const texture of [...colors,...relief]) texture.destroy();
@@ -357,7 +361,10 @@ export async function createRenderer(canvas, onLoss) {
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
     let thumbnailReader;
-    return {prepareLayers, trimLayers, maxDimension, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
+    return {prepareLayers, trimLayers, maxDimension,
+      drawWet(...args) { watercolor().draw(...args); },
+      stepWet(...args) { return watercolor().step(...args); },
+      releaseWet() { wash?.clear(); }, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       readThumbnail(slot) {
         thumbnailReader ??= createThumbnailReader(device, fullScreen);
         return thumbnailReader(colors[slot]);
@@ -387,6 +394,7 @@ export async function createRenderer(canvas, onLoss) {
         shownSheet = sheet;
       },
       clear(layer) {
+        wash?.clear(layer);
         const encoder = device.createCommandEncoder();
         for (const view of layer === undefined ? [...views, ...heights] : [views[layer], heights[layer]]) {
           encoder.beginRenderPass({colorAttachments: [{view, loadOp: 'clear', storeOp: 'store',

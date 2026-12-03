@@ -15,13 +15,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=51';
-import {FilePanel} from './file-panel.js?v=51';
+import {startStudio} from './brush.js?v=53';
+import {FilePanel} from './file-panel.js?v=53';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-const release = 'Stage 51';
+const release = 'Stage 53';
 const sizeKey = tool => isMediaTip(tool) || ['airbrush', 'pencil', 'charcoal', 'chalk', 'oilPastel', 'flat', 'rake', 'pixel'].includes(tool) ? tool : 'paint';
 
 function SidebarSlider({label, input}) {
@@ -378,6 +378,13 @@ function App() {
       h('input',{type:'range',min:0,max:100,value:water,
         onChange:e=>engine.current.setPaint({...paint,[waterKey]:Number(e.target.value)})}),
       h('output',null,water+'%')),
+    watercolor && h('label',{className:'property'},'Clear water',
+      h('input',{type:'checkbox',checked:paint.clearWater===true,
+        onChange:e=>engine.current.setPaint({...paint,clearWater:e.target.checked})})),
+    watercolor && h('label',{className:'property'},'Drying speed',
+      h('input',{type:'range',min:1,max:100,value:paint.drying??45,
+        onChange:e=>engine.current.setPaint({...paint,drying:Number(e.target.value)})}),
+      h('output',null,(paint.drying??45)+'%')),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
     !isMonochrome && !pastel && !mediaTip && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
@@ -398,7 +405,7 @@ function App() {
           onChange:e=>chooseTilt(paint.tilt,Number(e.target.value))}),h('output',null,(paint.tiltAmount ?? 100)+'%')),
     paint.tilt==='Device' && tiltNotice && h('p',{role:'status'},tiltNotice),
     paint.tilt==='Device' && tiltNotice && h('button',{onClick:()=>tilt.current.enable()},'Enable device tilt'),
-    paint.tilt!=='Level' && h('button',{type:'button',disabled:flowing,onClick:()=>engine.current.flow()},'Flow again'),
+    paint.tilt!=='Level' && !(watercolor && engine.current?.hasLiveWash?.()) && h('button',{type:'button',disabled:flowing,onClick:()=>engine.current.flow()},'Flow again'),
     h('label', {className: 'property'}, 'Light angle', h('input', {type: 'range', min: 0, max: 360,
       'aria-label': 'Light angle', value: lightAngle, onChange: e => {
         const value = +e.target.value;
@@ -554,4 +561,8 @@ function App() {
         layerError && h('span',{role:'alert'}, layerError),
         h('span', {ref: input, className: 'input-status'}),h('span',null,release))));
 }
-createRoot(document.getElementById('studio')).render(h(App));
+const root=document.getElementById('studio');
+if (new URLSearchParams(location.search).has('bench')) {
+  const {openBenchmark}=await import('./benchmark.js?v=53');
+  openBenchmark(root,startStudio,blankLayer);
+} else createRoot(root).render(h(App));

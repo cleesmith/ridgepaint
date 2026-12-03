@@ -1,5 +1,5 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=48';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=53';
 import {NewCanvas} from './new-canvas.js?v=50';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};

@@ -238,3 +238,14 @@ canvas.mixing-pad { width: 100%; height: auto; aspect-ratio: 272 / 160; border-r
 .brush-sidebar.right output { left: auto; right: calc(100% + 6px); }
 .sidebar-pick { display: grid; place-items: center; min-height: 0; padding: 0; background: transparent; border: 0; }
 .sidebar-pick span { width: calc(var(--rail-width) - 7px); aspect-ratio: 1; background: var(--ink); border: 1px solid white; border-radius: 3px; }
+
+.bench-page { height:100vh; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr); }
+.bench-panel { background:#f6f6f3; color:#232a25; padding:10px 16px; max-height:65dvh; overflow:auto; }
+.bench-panel h1 { margin:0; font-size:1.2rem; }
+.bench-panel small { font-size:.8rem; font-weight:500; }
+.bench-panel p { margin:6px 0; }
+.bench-actions { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.bench-actions a { color:#354e3c; }
+.bench-panel textarea { display:block; width:100%; font:12px/1.4 ui-monospace,monospace; }
+.bench-panel textarea[hidden] { display:none; }
+.bench-surface { pointer-events:none; }

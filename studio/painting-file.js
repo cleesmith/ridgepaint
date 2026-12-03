@@ -1,3 +1,4 @@
+import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=53';
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=36';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
@@ -22,7 +23,8 @@ const pastelSignature='RIDGEPTH', mistSignature='RIDGEPTI', mediaSignature='RIDG
 const opacitySignature='RIDGEPTN';
 const surfaceSignature='RIDGEPTO';
 const importSizeSignature = 'RIDGEPTP';
-const signatures = [importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
+const wetWashSignature = 'RIDGEPTQ';
+const signatures = [wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -66,6 +68,29 @@ export function packPainting(project) {
     return entry;
   }
   const edits = [...history, ...future.toReversed()].map(edit => {
+    if (edit.tool === 'wetWash') {
+      const regions=[];
+      let bytes=0;
+      for (const [key,tile] of edit.tiles) {
+        let left=tileSide,top=tileSide,right=0,bottom=0;
+        for (let y=0;y<tileSide;y++) for (let x=0;x<tileSide;x++) {
+          if (!tile[(y*tileSide+x)*4+3]) continue;
+          left=Math.min(left,x); top=Math.min(top,y);
+          right=Math.max(right,x+1); bottom=Math.max(bottom,y+1);
+        }
+        if (right===0) { regions.push([key,0,0,0,0]); continue; }
+        const w=right-left,h=bottom-top;
+        const dry=new Uint16Array(w*h*4);
+        for (let row=0;row<h;row++) {
+          const start=4*((row+top)*tileSide+left);
+          for (let i=0;i<w*4;i++) dry[row*w*4+i]=tile[start+i]&4095;
+        }
+        pieces.push(dry);
+        bytes+=dry.byteLength;
+        regions.push([key,left,top,w,h]);
+      }
+      return {tool:edit.tool,layer:edit.layer,tip:edit.tip,paper:edit.paper,regions,bytes};
+    }
     if (edit.tool === 'dryWater') return {tool:edit.tool,layer:edit.layer};
     if (edit.tool === 'waterRun') {
       const data=new Float32Array(edit.marks);
@@ -115,13 +140,14 @@ export function packPainting(project) {
   const usesMediaTips = edits.some(e => isMediaTip(e.tool));
   const usesMist = edits.some(e => e.mist);
   const usesPastels = edits.some(e => isPastel(e.tool));
-  if ((usesSurface || usesBrushOpacity || usesDipPen || usesWatercolor || usesMediaTips || usesMist || usesPastels || usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
+  const usesWash = edits.some(e=>e.tool==='wetWash') || settings.paint?.drying!==undefined || settings.paint?.clearWater!==undefined;
+  if ((usesWash || usesSurface || usesBrushOpacity || usesDipPen || usesWatercolor || usesMediaTips || usesMist || usesPastels || usesClipboard || usesSelection || usesPixels || impasto || usesRake || hasPalette || usesWet || usesActions || usesAlphaLock) && !settings.order) settings.order = settings.layers.map((_,id) => id);
   const index = text.encode(JSON.stringify({...settings,size:{width,height,dpi},edits,cursor:history.length}));
   const header = new Uint8Array(12);
   const usesRectangle=edits.some(e=>(e.tool==='contents' && e.partial) || (e.tool==='cut' && e.rect));
   const usesFreehand=edits.some(e=>(e.tool==='contents' || e.tool==='cut') && e.rect?.path);
   const usesLoadedBristles = edits.some(e => e.loadedBristles || e.bitmap?.loadedBristles);
-  const signature = edits.some(e => e.intoBlank) ? importSizeSignature : usesSurface ? surfaceSignature : usesBrushOpacity ? opacitySignature : usesDipPen ? dipPenSignature : usesFlatWash ? flatWashSignature : usesWatercolor ? watercolorSignature : usesMediaTips ? mediaSignature : usesMist ? mistSignature : usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const signature = usesWash ? wetWashSignature : edits.some(e => e.intoBlank) ? importSizeSignature : usesSurface ? surfaceSignature : usesBrushOpacity ? opacitySignature : usesDipPen ? dipPenSignature : usesFlatWash ? flatWashSignature : usesWatercolor ? watercolorSignature : usesMediaTips ? mediaSignature : usesMist ? mistSignature : usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -179,7 +205,11 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsSurface = header === surfaceSignature || header === importSizeSignature;
+  const supportsWash = header === wetWashSignature;
+  expect(p.paint?.drying===undefined || (supportsWash && integer(p.paint.drying,1,100)));
+  expect(p.paint?.clearWater===undefined || (supportsWash && typeof p.paint.clearWater==='boolean'));
+  const supportsImportSize = header === importSizeSignature || supportsWash;
+  const supportsSurface = header === surfaceSignature || supportsImportSize;
   const supportsBrushOpacity = supportsSurface || header === opacitySignature;
   expect(p.brushOpacity===undefined || (supportsBrushOpacity && integer(p.brushOpacity,0,100)));
   const supportsDipPen = header === dipPenSignature || supportsBrushOpacity;
@@ -255,13 +285,14 @@ export async function unpackPainting(blob, maxDimension) {
     expect(integer(e.asset,0,clips.length-1));
     return clips[e.asset];
   }
+  const emptyTile=newTile();
   const imageLayers = new Set(), selectedContents = new Set();
   try {
     for (const e of p.edits) {
       expect(e);
       if (edits.length === p.cursor) expect(sameSize(editSize,p.size));
       if (e.resize !== undefined) {
-        expect(header === importSizeSignature && e.tool === 'image' && e.intoBlank === true && e.layer === 0 && e.resize &&
+        expect(supportsImportSize && e.tool === 'image' && e.intoBlank === true && e.layer === 0 && e.resize &&
           validSize(e.resize.before) && sameSize(e.resize.before,editSize) &&
           validSize(e.resize.after) && e.resize.after.dpi === letter.dpi);
         editSize = e.resize.after;
@@ -324,6 +355,30 @@ export async function unpackPainting(blob, maxDimension) {
       expect(integer(e.bytes,0,blob.size-offset));
       const part = blob.slice(offset,offset+e.bytes);
       offset += e.bytes;
+      if (e.tool==='wetWash') {
+        expect(supportsWash && isWaterBrush(e.tip) && Object.hasOwn(papers,e.paper) && Array.isArray(e.regions));
+        const cols=Math.ceil(editSize.width/tileSpan),rows=Math.ceil(editSize.height/tileSpan);
+        expect(e.regions.length<=cols*rows && e.bytes%8===0);
+        const packed=new Uint16Array(await part.arrayBuffer()), tiles=new Map();
+        let word=0;
+        for (const region of e.regions) {
+          expect(Array.isArray(region) && region.length===5);
+          const [key,x,y,w,h]=region;
+          expect(Number.isSafeInteger(key) && key>=0 && tileX(key)<cols && tileY(key)<rows && !tiles.has(key) &&
+            integer(x,0,tileSide-1) && integer(y,0,tileSide-1) && integer(w,0,tileSide-x) &&
+            integer(h,0,tileSide-y) && (w===0)===(h===0) && word+4*w*h<=packed.length);
+          // A shared transparent tile also keeps empty changes cheap to reopen.
+          const tile=w ? newTile() : emptyTile;
+          for (let row=0;row<h;row++) {
+            const values=packed.subarray(word,word+w*4);
+            expect(values.every(v=>v<=4095)); tile.set(values,4*((y+row)*tileSide+x)); word+=w*4;
+          }
+          tiles.set(key,tile);
+        }
+        expect(word===packed.length);
+        edits.push({tool:e.tool,tip:e.tip,layer:e.layer,paper:e.paper,tiles,pending:new Set(),wetNow:false,marks:[],drawn:0});
+        continue;
+      }
       if (e.tool === 'waterRun') {
         expect(supportsWater && e.bytes>0 && e.bytes%32===0);
         const marks=new Float32Array(await part.arrayBuffer());
@@ -338,7 +393,7 @@ export async function unpackPainting(blob, maxDimension) {
         continue;
       }
       if (e.tool === 'image') {
-        expect(e.intoBlank===undefined || (header===importSizeSignature && e.intoBlank===true && !e.layout));
+        expect(e.intoBlank===undefined || (supportsImportSize && e.intoBlank===true && !e.layout));
         let preserved;
         if (e.resize && (e.resize.before.width!==editSize.width || e.resize.before.height!==editSize.height)) {
           imageLayers.clear();
