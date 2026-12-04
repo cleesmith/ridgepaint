@@ -4,7 +4,7 @@ import {brushTip} from './brush-tip.js?v=46';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
-import {blendShader, modeIndex} from './blend-modes.js?v=15';
+import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=54';
 import {createWashRenderer} from './wash-gpu.js?v=53.1';
@@ -162,7 +162,7 @@ fn layerColor(xy: vec2i) -> vec3f {
 }`;
 
 export async function createRenderer(canvas, onLoss) {
-  if (!isSecureContext) throw new Error('Open RidgePaint through HTTPS or localhost to use WebGPU.');
+  if (!isSecureContext) throw new Error('Open Painter through HTTPS or localhost to use WebGPU.');
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw new Error('WebGPU is unavailable in this browser on this device.');
   const adapterLimit = adapter.limits?.maxTextureDimension2D;

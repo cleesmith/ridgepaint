@@ -60,7 +60,7 @@ fn setLum(c: vec3f, value: f32) -> vec3f {
   if (hi > 1.0) { scale = min(scale, (1.0 - value) / (hi - value)); }
   return clamp(center + chroma * scale, black, white);
 }
-// RidgePaint's approximation of Shade limits backdrop brightness and keeps its hue.
+// Painter's approximation of Shade limits backdrop brightness and keeps its hue.
 fn shade(b: vec3f, s: vec3f) -> vec3f {
   let brightness = lum(b);
   if (brightness == 0.0) { return black; }

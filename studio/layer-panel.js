@@ -1,4 +1,4 @@
-import {blendModes} from './blend-modes.js?v=15';
+import {blendModes} from './blend-modes.js?v=56';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
 import {layerName} from './layer-stack.js?v=48';

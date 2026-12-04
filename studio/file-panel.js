@@ -1,5 +1,5 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=54';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=56';
 import {NewCanvas} from './new-canvas.js?v=54.2';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
@@ -74,7 +74,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     setError('');
     try {
       const [handle] = await window.showOpenFilePicker({
-        types:[{description:'RidgePaint painting',accept:{'application/octet-stream':['.ridgepaint']}}],
+        types:[{description:'Painter painting',accept:{'application/octet-stream':['.ridgepaint']}}],
         excludeAcceptAllOption:true
       });
       await importFile(await handle.getFile(),true);

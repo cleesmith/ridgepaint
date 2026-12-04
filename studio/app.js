@@ -9,19 +9,19 @@ import {defaultRubMedium,isPastel} from './pastel.js?v=54';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=54';
 import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=55';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=53.2';
+import {LayerPanel} from './layer-panel.js?v=56';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=55';
-import {FilePanel} from './file-panel.js?v=54.2';
+import {startStudio} from './brush.js?v=56';
+import {FilePanel} from './file-panel.js?v=56';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 55';
+const release = 'Stage 56';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -460,9 +460,9 @@ function App({initialBrush}) {
       setTransform(null);
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
       const verb=cut?'Cut':'Copied';
-      setClipMessage(verb+' to RidgePaint.');
+      setClipMessage(verb+' to Painter.');
       device.then(shared=>{
-        if (number===copyNumber.current) setClipMessage(shared ? verb+'.' : verb+' in RidgePaint only.');
+        if (number===copyNumber.current) setClipMessage(shared ? verb+'.' : verb+' in Painter only.');
       });
     } catch(error) { setClipMessage(error.message || 'Could not copy this selection.'); }
     finally { copying.current=false; setClipBusy(false); }
@@ -527,7 +527,7 @@ function App({initialBrush}) {
       transform.end(apply); setTransform(null);setClipMessage('');
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || (open==='startup' && status.kind!=='ready'), 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
-      h('img', {src:'./favicon.ico', alt:'RidgePaint', title:'RidgePaint', width:16, height:16, draggable:false}),
+      h('img', {src:'./favicon.ico', alt:'Painter', title:'Painter', width:16, height:16, draggable:false}),
       h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
       (open === 'file' || open === 'new-canvas' || (open === 'startup' && status.kind === 'ready')) && engine.current &&
         h(FilePanel,{startup:open==='startup',startNew:open!=='file',studio:engine.current,name:paintingName,setName:setPaintingName,
@@ -598,7 +598,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=54');
+  const {openBenchmark}=await import('./benchmark.js?v=56');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

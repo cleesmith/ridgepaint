@@ -2,7 +2,7 @@ import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=53.1'
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=54';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
-import {modeIndex} from './blend-modes.js?v=15';
+import {modeIndex} from './blend-modes.js?v=56';
 import {minScale, maxScale} from './layer-placement.js?v=24';
 import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=50';
@@ -32,7 +32,7 @@ const knifeKeys = ['x','y','dx','dy','radius'];
 const tools = ['round','flat','rake','airbrush','knife','pencil','charcoal','pixel','chalk','oilPastel'];
 const within = (value,min,max) => Number.isFinite(value) && value >= min && value <= max;
 const integer = (value,min,max) => Number.isInteger(value) && within(value,min,max);
-function expect(condition) { if (!condition) throw new Error('This RidgePaint file is damaged or incompatible.'); }
+function expect(condition) { if (!condition) throw new Error('This Painter file is damaged or incompatible.'); }
 const validSheet = sheet => sheet && Object.hasOwn(papers,sheet.paper) &&
   (sheet.fill === null || (typeof sheet.fill === 'string' && /^#[0-9a-f]{6}$/i.test(sheet.fill)));
 
