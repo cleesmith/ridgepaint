@@ -1,4 +1,4 @@
-import {openWash, addWashDab, washRuns, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=57';
+import {openWash, addWashDab, dryWashDab, washRuns, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=64';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
 import {freshPaint} from './pigments.js?v=54';
 import {mapBounds} from './impasto.js?v=46';
@@ -6,12 +6,12 @@ import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=48';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=57';
+import {createRenderer} from './gpu.js?v=64';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=57';
+import {packPainting, closeImages} from './painting-file.js?v=64';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -20,7 +20,7 @@ import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel
 import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=57';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=57';
+import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=64';
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
 
 function readPoint(event, map, size) {
@@ -211,7 +211,8 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       const layer=layers[id];
       if (!layer.visible || !layer.opacity) continue;
       const last=layerArt(id).at(-1);
-      const film=hasPaperFilm ? paperMoisture(filmOnLayer(id),now) : 0;
+      const paperFilm=hasPaperFilm ? filmOnLayer(id) : null;
+      const film=paperMoisture(paperFilm,now);
       let field=preparedFields.get(id);
       if (last?.tool==='wetWash' && last.wetNow && field?.owner!==last) {
         field=openWash(layerArt(id),id,docSize);
@@ -219,7 +220,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         preparedFields.set(id,field);
       }
       if (field?.wet.size || film || (stack.length && last)) {
-        stack.push({slot,field,film,opacity:layer.opacity/100});
+        stack.push({slot,field,film,excluded:film ? paperFilm.excluded : null,opacity:layer.opacity/100});
         fadingFilm ||= film>0;
       }
     }
@@ -644,10 +645,24 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   function addDryMark(mark, dose) {
     if (stroke.tool==='wetWash') {
-      addWashDab(washField,stroke,mark,dose,paperMoisture(stroke.brushFilm,performance.now()));
+      if (stroke.spotDry) {
+        if (!dryWashDab(washField,stroke,mark,performance.now())) return;
+        if (washField.owner!==stroke) {
+          history.push(stroke);
+          washField.owner=stroke;
+          preparedFields.set(selectedLayer,washField);
+          historyState();
+        }
+      } else {
+        addWashDab(washField,stroke,mark,dose,paperMoisture(stroke.brushFilm,performance.now()));
+      }
       stroke.wetNow=washField.wet.size>0;
       scheduleWash();
-    } else dab(mark, stroke.marks, dose);
+    } else {
+      // Alpha-locked watercolors replay stored dabs on existing paint.
+      const deposit = stroke.opaqueWatercolor ? Math.min(1, dose * (4 - 1.5 * stroke.water/100)) : dose;
+      dab(mark, stroke.marks, deposit);
+    }
     dirty.add(stroke);
     requestFrame();
   }
@@ -748,7 +763,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (active === null || inputType !== 'touch') return;
     // The first contact of a two-finger gesture may already have drawn. Remove only
     // that in-progress stroke and preserve the user's redo stack.
-    history.pop();
+    if (history.at(-1)===stroke) history.pop();
     if (stroke.tool==='wetWash') { preparedFields.delete(selectedLayer); stopWash(); }
     dirty.delete(stroke);
     finish();
@@ -764,7 +779,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const {x, y} = map.toPaper(event.clientX, event.clientY);
     if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) return;
     const useWash=isWaterBrush(brushKind) && action==='paint' && !layers[selectedLayer].alphaLocked;
-    if (isWaterBrush(brushKind) && action==='paint' && paint.clearWater && !useWash) return;
+    const spotDry=useWash && paint.spotDry===true;
+    if (isWaterBrush(brushKind) && action==='paint' && (paint.clearWater || paint.spotDry) && !useWash) return;
+    if (spotDry && !layerArt(selectedLayer).at(-1)?.wetNow &&
+        !paperMoisture(filmOnLayer(selectedLayer),performance.now())) return;
     if (useWash) currentWash(); else stopWash();
     stopFlow();
     callbacks.brushUsed?.(brushKind);
@@ -777,7 +795,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     stroke = {tool, paper: sheet.paper, layer: selectedLayer, color: brushColor, thickness: isPastel(tool) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
     if (thumb) stroke.rubMedium = paint.rubMedium ?? defaultRubMedium;
     if (brushOpacity<100) stroke.brushOpacity=brushOpacity;
-    if (isWaterBrush(brushKind)) stroke.water=paint.water ?? defaultWater;
+    if (isWaterBrush(brushKind)) {
+      stroke.water=paint.water ?? defaultWater;
+      if (action==='paint' && paint.opaqueWatercolor) stroke.opaqueWatercolor=true;
+    }
     if (brushKind === 'dipPen') stroke.water = paint.inkWater ?? defaultInkWater;
     if (brushKind === 'airbrush') stroke.mist = true;
     if (brushKind === 'pixel') {
@@ -801,18 +822,20 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
     if (useWash) {
       stroke={tool:'wetWash',tip:brushKind,brushFilm:filmOnLayer(selectedLayer),water:paint.water??defaultWater,opacity:brushOpacity,
-        clearWater:paint.clearWater===true,color:brushColor,paper:sheet.paper,layer:selectedLayer,
+        opaqueWatercolor:stroke.opaqueWatercolor,spotDry,clearWater:paint.clearWater===true,color:brushColor,paper:sheet.paper,layer:selectedLayer,
         tiles:new Map(),pending:new Set(),marks:[],drawn:0};
       stroke.group=washField.first??=stroke;
-      if (!washField.wet.size || washField.started===undefined) washField.started=performance.now();
-      washField.lastStep=performance.now();
-      preparedFields.set(selectedLayer,washField);
-      washField.owner=stroke;
-      washField.revision++;
+      if (!spotDry) {
+        if (!washField.wet.size || washField.started===undefined) washField.started=performance.now();
+        washField.lastStep=performance.now();
+        preparedFields.set(selectedLayer,washField);
+        washField.owner=stroke;
+        washField.revision++;
+      }
     }
     dryStroke = makeDryStroke(addDryMark, inputType);
     if (brushKind === 'pencil') stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
-    history.push(stroke);
+    if (!spotDry) history.push(stroke);
     sample(event, map);
     historyState();
     requestFrame();

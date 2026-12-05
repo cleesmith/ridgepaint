@@ -21,8 +21,8 @@ const actionOr = (v,fallback) => ['paint','erase','smudge'].includes(v) ? v : fa
 
 // A painting owns its custom palette, layers, paper and tilt. Only keep paint on the tool.
 export function brushPaintSettings(paint) {
-  const {current, load, flatThickness, water, inkWater, clearWater, drying, rubMedium} = paint;
-  return {current, load, flatThickness, water, inkWater, clearWater, drying, rubMedium};
+  const {current, load, flatThickness, water, inkWater, clearWater, spotDry, drying, rubMedium, opaqueWatercolor} = paint;
+  return {current, load, flatThickness, water, inkWater, clearWater, spotDry, drying, rubMedium, opaqueWatercolor};
 }
 
 export function brushSetup(record, recentBrush) {
@@ -45,6 +45,8 @@ export function brushSetup(record, recentBrush) {
   }
   if (within(saved?.drying,1,100)) paint.drying = saved.drying;
   if (typeof saved?.clearWater === 'boolean') paint.clearWater = saved.clearWater;
+  if (saved?.opaqueWatercolor === true) paint.opaqueWatercolor = true;
+  if (saved?.spotDry === true) paint.spotDry = true;
   const actions = {pixel:actionOr(record?.actions?.pixel,'erase'),other:actionOr(record?.actions?.other,'paint')};
   const action = brush === 'thumbRub' ? 'smudge' : actions[brush === 'pixel' ? 'pixel' : 'other'];
   return {brush, sizes, paint, actions, action, opacity:percent(record?.opacity,100),

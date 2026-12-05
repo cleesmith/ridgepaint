@@ -1,4 +1,4 @@
-import {newTile,tileKey,tileSpan} from './wash-field.js?v=57';
+import {newTile,tileKey,tileSpan} from './wash-field.js?v=64';
 import {freshPaint} from './pigments.js?v=54';
 // The fixture and measurement definitions stay fixed across releases for comparison.
 const canvasSize = 2048;
@@ -120,7 +120,7 @@ export function openBenchmark(root, startStudio, blankLayer) {
   root.innerHTML = `
     <main class="bench-page">
       <section class="bench-panel" aria-labelledby="bench-heading">
-        <h1 id="bench-heading">Painter benchmark <small>Stage 57</small></h1>
+        <h1 id="bench-heading">Painter benchmark <small>Stage 65</small></h1>
         <p>Keep this tab in front while Painter paints.</p>
         <div class="bench-actions"><label>Test <select data-case><option value="water">Watercolor</option><option value="baseline">Stage 52 baseline</option></select></label>
           <button type="button" data-run>Run Benchmark</button>
@@ -163,8 +163,8 @@ export function openBenchmark(root, startStudio, blankLayer) {
     const water=panel.querySelector('[data-case]').value==='water';
     const display = navigator.userAgent;
     output.hidden = false;
-    output.value = water ? ['Painter Stage 57 | Watercolor benchmark v1 | Wash Flat | Level tilt',
-      display,'Canvas | Wet area | Brush frame avg / worst | Completed water steps | Dry Layer | Water field / underpaint / compute scratch (MiB, calculated)'].join('\n') : ['Painter Stage 57 | Benchmark v1 | Seed ' + seed,
+    output.value = water ? ['Painter Stage 65 | Watercolor benchmark v1 | Wash Flat | Level tilt',
+      display,'Canvas | Wet area | Brush frame avg / worst | Completed water steps | Dry Layer | Water field / underpaint / compute scratch (MiB, calculated)'].join('\n') : ['Painter Stage 65 | Benchmark v1 | Seed ' + seed,
       canvasSize + ' × ' + canvasSize + ' px | 3 layers | 96 px Bristle Flat | 64 frame intervals',
       display, 'Strokes | Undo to GPU completion | Brush frame interval (average / worst)'].join('\n');
     progress('Preparing the test canvas…');

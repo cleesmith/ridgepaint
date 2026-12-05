@@ -81,7 +81,7 @@ export function evaporationRate(speed) {
   return (.0005 + .009 * (speed / 100) ** 2) / 55;
 }
 export function paperMoisture(film, now) {
-  if (!film || film.until <= now) return 0;
+  if (!film || film.until <= now || (film.cells && film.dryCells===film.cells)) return 0;
   return Math.min(1,(film.until-now)/film.duration);
 }
 export function wetExistingWash(field, edit) {
@@ -95,6 +95,58 @@ export function wetExistingWash(field, edit) {
     if (tile) field.wet.set(key,wetEdges(tile));
   }
 }
+// Dry the liquid channel with the same oriented tip used to deposit water.
+export function dryWashDab(field,edit,mark,now) {
+  const {x,y,major,minor,angle}=mark, c=Math.cos(angle), s=Math.sin(angle);
+  const rx=Math.hypot(major*c,minor*s), ry=Math.hypot(major*s,minor*c);
+  const width=Math.ceil(field.size.width/2),height=Math.ceil(field.size.height/2);
+  const left=Math.max(0,Math.floor((x-rx)/2)),right=Math.min(width-1,Math.floor((x+rx)/2));
+  const top=Math.max(0,Math.floor((y-ry)/2)),bottom=Math.min(height-1,Math.floor((y+ry)/2));
+  const film=edit.paperFilm ?? edit.brushFilm;
+  const onFilm=paperMoisture(film,now)>0;
+  let changed=false;
+  for (let ty=Math.floor(top/tileSide);ty<=Math.floor(bottom/tileSide);ty++) {
+    for (let tx=Math.floor(left/tileSide);tx<=Math.floor(right/tileSide);tx++) {
+      const key=tileKey(tx,ty), source=field.tiles.get(key);
+      if (!field.wet.has(key) && !onFilm) continue;
+      const ox=tx*tileSide,oy=ty*tileSide;
+      const priorMask=film?.excluded?.get(key);
+      let tile,mask;
+      for (let cy=Math.max(top,oy);cy<=Math.min(bottom,oy+tileSide-1);cy++) {
+        for (let cx=Math.max(left,ox);cx<=Math.min(right,ox+tileSide-1);cx++) {
+          const dx=cx*2+1-x,dy=cy*2+1-y;
+          const radius=Math.hypot((c*dx+s*dy)/major,(-s*dx+c*dy)/minor);
+          if (radius>=1) continue;
+          const keep=1-Math.min(1,(1-radius)*7)*edit.opacity/100;
+          const cell=(cy-oy)*tileSide+cx-ox,i=cell*4;
+          if (source) {
+            const old=waterAt(source,i), next=Math.round(old*keep);
+            if (next<old) {
+              tile??=ownTile(field,edit,key);
+              writeWater(tile,i,next);
+            }
+          }
+          if (onFilm) {
+            const old=priorMask?.[cell] ?? 0, next=255-Math.round((255-old)*keep);
+            if (next>old) {
+              edit.paperFilm??={...film,cells:width*height,dryCells:film.dryCells??0,excluded:new Map(film.excluded)};
+              mask??=priorMask?.slice() ?? new Uint8Array(tileSide*tileSide);
+              mask[cell]=next;
+              if (next===255) edit.paperFilm.dryCells++;
+            }
+          }
+        }
+      }
+      if (mask) edit.paperFilm.excluded.set(key,mask);
+      if (tile) {
+        const flags=wetEdges(tile);
+        if (flags) field.wet.set(key,flags); else field.wet.delete(key);
+      }
+      if (tile || mask) changed=true;
+    }
+  }
+  return changed;
+}
 export function addWashDab(field,edit,mark,dose,moisture=0) {
   const {major,minor,x,y,angle,pressure}=mark;
   const c=Math.cos(angle),s=Math.sin(angle);
@@ -103,11 +155,14 @@ export function addWashDab(field,edit,mark,dose,moisture=0) {
   const loX=Math.max(0,Math.floor((x-reachX)/2)),hiX=Math.min(Math.ceil(field.size.width/2)-1,Math.ceil((x+reachX)/2));
   const loY=Math.max(0,Math.floor((y-reachY)/2)),hiY=Math.min(Math.ceil(field.size.height/2)-1,Math.ceil((y+reachY)/2));
   const water=edit.water/100, strength=(edit.opacity/100)*Math.min(1,dose*2)*(0.52+0.65*pressure);
+  // Gouache lays down more pigment at the same water load.
+  const pigmentLoad = edit.opaqueWatercolor ? 2.35 - 1.45*water*water : .62 - .22*water;
   // A soft wash and a bristle wash share water physics but retain different tip contact.
   const bristles=edit.tip==='waterBristle';
   for(let ty=Math.floor(loY/tileSide);ty<=Math.floor(hiY/tileSide);ty++){
     for(let tx=Math.floor(loX/tileSide);tx<=Math.floor(hiX/tileSide);tx++){
       const key=tileKey(tx,ty),ox=tx*tileSide,oy=ty*tileSide;
+      const excluded=edit.brushFilm?.excluded?.get(key);
       let tile,flags=field.wet.get(key)??0;
       for(let cy=Math.max(oy,loY);cy<=Math.min(oy+tileSide-1,hiY);cy++){
         for(let cx=Math.max(ox,loX);cx<=Math.min(ox+tileSide-1,hiX);cx++){
@@ -117,7 +172,7 @@ export function addWashDab(field,edit,mark,dose,moisture=0) {
           if (moisture>0) {
             const dxTip=(c*dx+s*dy)/(major+halo),dyTip=(-s*dx+c*dy)/(minor+halo);
             const fringe=Math.min(1,Math.max(0,(1-Math.hypot(dxTip,dyTip))*5));
-            const base=Math.round(2600*moisture*fringe);
+            const base=Math.round(2600*moisture*fringe*(1-(excluded?.[i/4]??0)/255));
             if (base>0) {
               tile??=ownTile(field,edit,key);
               if (waterAt(tile,i)<base) writeWater(tile,i,base);
@@ -133,7 +188,7 @@ export function addWashDab(field,edit,mark,dose,moisture=0) {
           tile??=ownTile(field,edit,key);
           const oldWater=waterAt(tile,i);
           const w=Math.min(max,oldWater+Math.round(contact*(edit.clearWater ? water : .06+.94*water)*2100));
-          const alpha=edit.clearWater?0:contact*(.62-.22*water);
+          const alpha=edit.clearWater ? 0 : Math.min(1, contact*pigmentLoad);
           if(alpha>0){
             const keep=1-alpha;
             for(let j=0;j<3;j++) tile[i+j]=Math.round((tile[i+j]&max)*keep+edit.color[j]*alpha*max);

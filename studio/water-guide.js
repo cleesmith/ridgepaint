@@ -1,4 +1,4 @@
-import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=57';
+import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=64';
 
 // Wetness is composited for display only. Paint textures are read-only here.
 const shader = `
@@ -19,13 +19,15 @@ struct Guide { size:vec2f, film:f32, opacity:f32 };
 fn water(pixel:vec2f)->f32 {
   if(any(pixel<vec2f(0)) || any(pixel>=guide.size)){return 0.;}
   let uv=pixel/(2.*vec2f(textureDimensions(moisture)));
-  return max(guide.film,textureSampleLevel(moisture,linearSampler,uv,0).r)*guide.opacity;
+  let mask=textureSampleLevel(moisture,linearSampler,uv,0).rg;
+  return max(guide.film*(1.-mask.g),mask.r)*guide.opacity;
 }
 
 // A dry upper layer covers moisture below in proportion to its painted coverage.
 @fragment fn layerWetness(@builtin(position) p:vec4f)->@location(0) vec4f {
   let uv=p.xy/vec2f(textureDimensions(moisture));
-  let wet=select(max(guide.film,textureLoad(moisture,vec2i(p.xy),0).r),0.,guide.film<0.);
+  let mask=textureLoad(moisture,vec2i(p.xy),0).rg;
+  let wet=select(max(guide.film*(1.-mask.g),mask.r),0.,guide.film<0.);
   let paint=textureSampleLevel(source,linearSampler,uv,0).a;
   return vec4f(wet*guide.opacity,0.,0.,max(wet,paint)*guide.opacity);
 }
@@ -58,7 +60,7 @@ export function createWaterGuide(device,vertex,format) {
     color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'zero'}}});
   const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
   const params=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
-  const cache=new Map(),bytes=new Uint8Array(tileSide*tileSide);
+  const cache=new Map(),bytes=new Uint8Array(tileSide*tileSide*2);
   const empty=bytes.slice();
   let mask,combined,soft,directGroup,stackGroup,width,height;
   function bindings(source) {
@@ -72,7 +74,7 @@ export function createWaterGuide(device,vertex,format) {
   function upload(key,data) {
     const x=tileX(key)*tileSide,y=tileY(key)*tileSide;
     const w=Math.min(tileSide,mask.width-x),h=Math.min(tileSide,mask.height-y);
-    if(w>0 && h>0)device.queue.writeTexture({texture:mask,origin:[x,y]}, data,{bytesPerRow:tileSide},[w,h]);
+    if(w>0 && h>0)device.queue.writeTexture({texture:mask,origin:[x,y]}, data,{bytesPerRow:tileSide*2},[w,h]);
   }
   function pass(encoder,pipeline,target,group,loadOp) {
     const p=encoder.beginRenderPass({colorAttachments:[{view:target,loadOp,storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});
@@ -81,7 +83,7 @@ export function createWaterGuide(device,vertex,format) {
   function resize(screen) {
     release();width=screen.width;height=screen.height;
     const size=[Math.ceil(width/2),Math.ceil(height/2)];
-    mask=device.createTexture({size,format:'r8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+    mask=device.createTexture({size,format:'rg8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
     soft=device.createTexture({size:[Math.ceil(width/4),Math.ceil(height/4)],format:'rgba8unorm',
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
     directGroup=displayGroup(mask);
@@ -90,21 +92,31 @@ export function createWaterGuide(device,vertex,format) {
     return device.createBindGroup({layout:show.getBindGroupLayout(0),entries:[
       ...bindings(soft.createView()),{binding:3,resource:texture.createView()}]});
   }
-  function uploadField(field) {
-    for(const key of cache.keys()) if(!field?.wet.has(key)) { upload(key,empty);cache.delete(key); }
-    if(field) for(const key of field.wet.keys()){
-      const tile=field.tiles.get(key);
-      if(cache.get(key)===tile && !field.owner?.pending?.has(key)) continue;
-      for(let i=0;i<bytes.length;i++) bytes[i]=Math.round(waterAt(tile,i*4)*255/4095);
-      upload(key,bytes);cache.set(key,tile);
+  function uploadField(field,excluded) {
+    // Red carries local water. Green suppresses the whole-layer film where the brush dried it.
+    for (const key of cache.keys()) {
+      if (!field?.wet.has(key) && !excluded?.has(key)) { upload(key,empty);cache.delete(key); }
     }
+    function update(key) {
+      const tile=field?.wet.has(key) ? field.tiles.get(key) : null;
+      const mask=excluded?.get(key);
+      const cached=cache.get(key);
+      if (cached && cached.tile===tile && cached.mask===mask && !field?.owner?.pending?.has(key)) return;
+      for (let i=0;i<tileSide*tileSide;i++) {
+        bytes[2*i]=tile ? Math.round(waterAt(tile,i*4)*255/4095) : 0;
+        bytes[2*i+1]=mask?.[i]??0;
+      }
+      upload(key,bytes);cache.set(key,{tile,mask});
+    }
+    if (field) for (const key of field.wet.keys()) update(key);
+    if (excluded) for (const key of excluded.keys()) if (!field?.wet.has(key)) update(key);
   }
   function draw(screen,stack,views) {
     if (!mask || width!==screen.width || height!==screen.height) resize(screen);
     let overlayGroup=directGroup;
     if (stack.length===1) {
-      const {field,film,opacity}=stack[0];
-      uploadField(field);
+      const {field,film,excluded,opacity}=stack[0];
+      uploadField(field,excluded);
       device.queue.writeBuffer(params,0,new Float32Array([width,height,film,opacity]));
     } else {
       if (!combined) {
@@ -113,9 +125,9 @@ export function createWaterGuide(device,vertex,format) {
         stackGroup=displayGroup(combined);
       }
       const target=combined.createView(), raw=mask.createView();
-      for (const [i,{slot,field,film,opacity}] of stack.entries()) {
+      for (const [i,{slot,field,film,excluded,opacity}] of stack.entries()) {
         const wet=Boolean(field?.wet.size || film);
-        if (wet) uploadField(field);
+        if (wet) uploadField(field,excluded);
         device.queue.writeBuffer(params,0,new Float32Array([width,height,wet?film:-1,opacity]));
         const group=device.createBindGroup({layout:mixWater.getBindGroupLayout(0),entries:[
           ...bindings(views[slot]),{binding:3,resource:raw}]});
