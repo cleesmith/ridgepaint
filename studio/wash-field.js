@@ -155,10 +155,17 @@ export function addWashDab(field,edit,mark,dose,moisture=0) {
   const loX=Math.max(0,Math.floor((x-reachX)/2)),hiX=Math.min(Math.ceil(field.size.width/2)-1,Math.ceil((x+reachX)/2));
   const loY=Math.max(0,Math.floor((y-reachY)/2)),hiY=Math.min(Math.ceil(field.size.height/2)-1,Math.ceil((y+reachY)/2));
   const water=edit.water/100, strength=(edit.opacity/100)*Math.min(1,dose*2)*(0.52+0.65*pressure);
-  // Gouache lays down more pigment at the same water load.
-  const pigmentLoad = edit.opaqueWatercolor ? 2.35 - 1.45*water*water : .62 - .22*water;
+  // Most water in a loaded gouache brush stays in the paint. Strong dilution
+  // releases more free water; pre-wet paper and the Water brush supply their own.
+  const gouache = edit.opaqueWatercolor && !edit.clearWater;
+  const freeWater = gouache ? .025 + .33 * water**6 : 1;
+  const waterLimit = Math.round(max * freeWater);
+  const waterDose = (edit.clearWater ? water : .06+.94*water) * 2100 * freeWater;
+  const dilution = water**5;
+  const pigmentLoad = gouache ? 3.5 - 2.1*dilution : .62 - .22*water;
   // A soft wash and a bristle wash share water physics but retain different tip contact.
   const bristles=edit.tip==='waterBristle';
+  const edgeWidth = (bristles ? .15 : .29) * (gouache ? .34+.45*dilution : 1);
   for(let ty=Math.floor(loY/tileSide);ty<=Math.floor(hiY/tileSide);ty++){
     for(let tx=Math.floor(loX/tileSide);tx<=Math.floor(hiX/tileSide);tx++){
       const key=tileKey(tx,ty),ox=tx*tileSide,oy=ty*tileSide;
@@ -180,18 +187,28 @@ export function addWashDab(field,edit,mark,dose,moisture=0) {
             }
           }
           if(radius>=1.04) continue;
-          const edge=Math.min(1,Math.max(0,(1.04-radius)/(bristles?.15:.29)));
+          const edge=Math.min(1,Math.max(0,(1.04-radius)/edgeWidth));
           const tooth=((Math.imul(cx+17,1597334677)^Math.imul(cy+9,3812015801))>>>8&255)/255;
           const tuft=bristles ? 0.83+0.17*Math.sin(u*major*.91+0.65*Math.sin(v*3))*Math.min(1,radius+.25) : 1;
           const contact=edge*edge*tuft*(.91+.09*tooth)*strength;
           if(contact<.002) continue;
           tile??=ownTile(field,edit,key);
           const oldWater=waterAt(tile,i);
-          const w=Math.min(max,oldWater+Math.round(contact*(edit.clearWater ? water : .06+.94*water)*2100));
+          // Saturating a dry stroke with more gouache must never dry a pre-wet cell.
+          const addedWater = Math.min(Math.max(0,waterLimit-oldWater), Math.round(contact*waterDose));
+          const w=oldWater+addedWater;
           const alpha=edit.clearWater ? 0 : Math.min(1, contact*pigmentLoad);
           if(alpha>0){
             const keep=1-alpha;
-            for(let j=0;j<3;j++) tile[i+j]=Math.round((tile[i+j]&max)*keep+edit.color[j]*alpha*max);
+            // Fine tooth stays fixed to the paper. A slower variation across the
+            // wide axis leaves a faint trace of bristle direction within the fill.
+            let tone = 1;
+            if (gouache) {
+              const across = u*major;
+              const band = .5 + .5*Math.sin(.43*across + .9*Math.sin(.16*across));
+              tone -= .014*(1-tooth) + (bristles ? .026 : .012)*band;
+            }
+            for(let j=0;j<3;j++) tile[i+j]=Math.round((tile[i+j]&max)*keep+edit.color[j]*tone*alpha*max);
             tile[i+3]=Math.round(tile[i+3]*keep+max*alpha);
           }
           writeWater(tile,i,w);

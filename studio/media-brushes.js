@@ -2,8 +2,9 @@
 import {isWaterBrush} from './watercolor.js?v=57';
 import {createDryStroke} from './dry-stroke.js?v=37';
 
-export const mediaTips = {wash:4, inkPen:5, expressOil:6, waterBristle:7, dipPen:10};
+export const mediaTips = {wash:4, inkPen:5, expressOil:6, waterBristle:7, dipPen:10, roundOil:11};
 export const defaultInkWater = 50;
+export const isFlatOil = tool => tool === 'expressOil' || tool === 'roundOil';
 export const isMediaTip = tool => Object.hasOwn(mediaTips,tool);
 
 export function createMediaStroke(emit, tool, inputType) {
@@ -33,8 +34,9 @@ export function createMediaStroke(emit, tool, inputType) {
       const radius=Math.max(0.55,size*(0.10+0.90*p)/2);
       return {...point,major:radius,minor:radius,angle:0};
     }
-    // The flat oil tip has a diagonal working edge on a trackpad or upright pen.
     const radius=Math.max(0.9,size*(0.68+0.55*p)/2);
+    if (tool === 'roundOil') return {...point,major:radius,minor:radius,angle:0};
+    // The flat oil tip has a diagonal working edge on a trackpad or upright pen.
     const angle=point.tiltDegrees>6 ? point.angle : -Math.PI/4;
     return {...point,major:radius,minor:Math.max(0.65,radius*0.56),angle};
   });

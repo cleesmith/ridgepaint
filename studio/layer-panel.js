@@ -1,7 +1,7 @@
 import {blendModes} from './blend-modes.js?v=56';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
-import {layerName} from './layer-stack.js?v=48';
+import {layerName} from './layer-stack.js?v=69';
 import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
@@ -10,6 +10,7 @@ const paths = {
   down: 'M12 4v16m-7-7 7 7 7-7',
   duplicate: 'M8 8h12v12H8zM16 5V3H3v13h2',
   delete: 'M4 6h16m-12 0V3h8v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  clear: 'm4 13 10-10 7 7-10 10H8l-4-4a2 2 0 0 1 0-3Zm4-4 7 7m-5 4h11',
   paste:'M8 5H4v16h16V5h-4 M8 3h8v4H8z',
   freehand:'M6 16c-4-3-3-8 2-10 4-3 11-2 12 2 2 5-3 10-9 10-4 0-6-2-5-4 1-2 5-2 5 1 0 3-2 5-5 6',
   rectangle:'M3 5h18v14H3z',
@@ -124,6 +125,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     else if (name === 'contents') onSelectContents();
     else if (name === 'transform') onTransform();
     else if (name === 'background') onBackground();
+    else if (name === 'clear') studio.clearLayer();
     else studio.changeLayer(name);
   }
   function close(e) {
@@ -173,7 +175,8 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['paste','Paste',!active.visible || !active.opacity || active.alphaLocked],
     ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
     ['background','Remove Background',!active.visible || active.alphaLocked],
-    ['delete','Delete',false]
+    ['delete','Delete',false],
+    ['clear','Clear',false]
   ];
   return h('section',{ref:panel,id:'layers-panel',className:'panel','aria-label':'Layers',onKeyDown:close},
     h('div',{ref:list,className:'layer-list',role:'group','aria-label':'Layer list, '+order.length+' layers'},...rows),

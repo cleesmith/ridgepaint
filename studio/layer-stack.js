@@ -43,6 +43,10 @@ export function indexLayerArt(history) {
       art.clear();
       for (const upper of edit.preserved ?? []) art.set(upper.layer,[upper]);
     }
+    if (edit.tool === 'clearLayer') {
+      art.delete(edit.layer);
+      continue;
+    }
     if (edit.intoBlank) art.delete(edit.layer);
     if (edit.tool === 'stack') {
       if (edit.copyFrom !== undefined) {

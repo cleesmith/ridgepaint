@@ -168,9 +168,9 @@ fn tipDab(vertex: Vertex) -> PaintDab {
     let aa = clamp(0.5*fwidth(r),0.02,0.48);
     return PaintDab(vec4f(ink.rgb,1.0-smoothstep(0.94-aa,0.94+aa,r)),0.0);
   }
-  if (ink.medium == 6.0) {
+  if (ink.medium == 6.0 || ink.medium == 11.0) {
     let p2 = vertex.local*vertex.local;
-    let r = sqrt(sqrt(dot(p2,p2)));
+    let r = select(sqrt(sqrt(dot(p2,p2))), length(vertex.local), ink.medium == 11.0);
     let aa = clamp(0.5*fwidth(r),0.018,0.32);
     let edge = 1.0-smoothstep(0.90-aa,0.99+aa,r);
     let crown = max(0.0,1.0-r*r);

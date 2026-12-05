@@ -1,4 +1,4 @@
-import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=64';
+import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=66';
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=54';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
@@ -8,7 +8,7 @@ import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=50';
 
 import {isWaterBrush,validWaterFlow} from './watercolor.js?v=57';
-import {isMediaTip} from './media-brushes.js?v=57';
+import {isFlatOil, isMediaTip} from './media-brushes.js?v=6802';
 import {isPastel} from './pastel.js?v=54';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
@@ -26,7 +26,9 @@ const importSizeSignature = 'RIDGEPTP';
 const wetWashSignature = 'RIDGEPTQ';
 const thumbRubSignature = 'RIDGEPTR';
 const opaqueWatercolorSignature = 'RIDGEPTS';
-const signatures = [opaqueWatercolorSignature, thumbRubSignature, wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
+const roundOilSignature = 'RIDGEPTT';
+const clearLayerSignature = 'RIDGEPTU';
+const signatures = [clearLayerSignature, roundOilSignature, opaqueWatercolorSignature, thumbRubSignature, wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
 const text = new TextEncoder();
 
 const knifeKeys = ['x','y','dx','dy','radius'];
@@ -93,7 +95,7 @@ export function packPainting(project) {
       }
       return {tool:edit.tool,layer:edit.layer,tip:edit.tip,paper:edit.paper,regions,bytes};
     }
-    if (edit.tool === 'dryWater') return {tool:edit.tool,layer:edit.layer};
+    if (edit.tool === 'clearLayer' || edit.tool === 'dryWater') return {tool:edit.tool,layer:edit.layer};
     if (edit.tool === 'waterRun') {
       const data=new Float32Array(edit.marks);
       pieces.push(data);
@@ -151,7 +153,9 @@ export function packPainting(project) {
   const usesFreehand=edits.some(e=>(e.tool==='contents' || e.tool==='cut') && e.rect?.path);
   const usesLoadedBristles = edits.some(e => e.loadedBristles || e.bitmap?.loadedBristles);
   const usesRub = settings.paint?.rubMedium !== undefined || edits.some(e => e.rubMedium !== undefined);
-  const signature = usesOpaqueWatercolor ? opaqueWatercolorSignature : usesRub ? thumbRubSignature : usesWash ? wetWashSignature : edits.some(e => e.intoBlank) ? importSizeSignature : usesSurface ? surfaceSignature : usesBrushOpacity ? opacitySignature : usesDipPen ? dipPenSignature : usesFlatWash ? flatWashSignature : usesWatercolor ? watercolorSignature : usesMediaTips ? mediaSignature : usesMist ? mistSignature : usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
+  const usesRoundOil = edits.some(e => e.tool === 'roundOil');
+  const usesLayerClear = edits.some(e => e.tool === 'clearLayer');
+  const signature = usesLayerClear ? clearLayerSignature : usesRoundOil ? roundOilSignature : usesOpaqueWatercolor ? opaqueWatercolorSignature : usesRub ? thumbRubSignature : usesWash ? wetWashSignature : edits.some(e => e.intoBlank) ? importSizeSignature : usesSurface ? surfaceSignature : usesBrushOpacity ? opacitySignature : usesDipPen ? dipPenSignature : usesFlatWash ? flatWashSignature : usesWatercolor ? watercolorSignature : usesMediaTips ? mediaSignature : usesMist ? mistSignature : usesPastels ? pastelSignature : usesLoadedBristles ? loadedSignature : usesFreehand ? freehandSignature : usesRectangle ? rectangleSignature : usesClipboard ? clipboardSignature : usesSelection ? selectionSignature : usesPixels ? pixelSignature : edits.some(e => e.bristleBody) ? bodySignature : edits.some(e => e.piledRake) ? piledSignature : impasto ? impastoSignature : usesRake ? rakeSignature : hasPalette ? paletteSignature : usesWet ? wetSignature : usesActions ? actionSignature : usesAlphaLock ? alphaSignature : (project.order ? stackSignature : originalSignature);
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,index.length,true);
   return new Blob([header,index,...pieces],{type:'application/octet-stream'});
@@ -209,7 +213,9 @@ export async function unpackPainting(blob, maxDimension) {
   expect(p.paint===undefined || validStudioPaint(p.paint));
   expect(p.rakeThickness === undefined || within(p.rakeThickness,0,100));
   expect(Array.isArray(p.edits) && integer(p.cursor,0,p.edits.length));
-  const supportsOpaqueWatercolor = header === opaqueWatercolorSignature;
+  const supportsLayerClear = header === clearLayerSignature;
+  const supportsRoundOil = header === roundOilSignature || supportsLayerClear;
+  const supportsOpaqueWatercolor = header === opaqueWatercolorSignature || supportsRoundOil;
   expect(p.paint?.opaqueWatercolor===undefined || (supportsOpaqueWatercolor && p.paint.opaqueWatercolor===true));
   const supportsRub = header === thumbRubSignature || supportsOpaqueWatercolor;
   expect(p.paint?.rubMedium===undefined || (supportsRub && integer(p.paint.rubMedium,0,100)));
@@ -318,6 +324,13 @@ export async function unpackPainting(blob, maxDimension) {
         edits.push({tool:'sheet',before:e.before,after:e.after}); continue;
       }
       expect(integer(e.layer,0,p.layers.length-1));
+      if (e.tool === 'clearLayer') {
+        expect(supportsLayerClear);
+        imageLayers.delete(e.layer);
+        selectedContents.delete(e.layer);
+        edits.push({tool:e.tool,layer:e.layer});
+        continue;
+      }
       if (e.tool==='dryWater') {
         expect(supportsWater);
         edits.push({tool:e.tool,layer:e.layer,marks:[],drawn:0}); continue;
@@ -425,6 +438,7 @@ export async function unpackPainting(blob, maxDimension) {
       }
       expect(e.alphaLocked === undefined || typeof e.alphaLocked === 'boolean');
       expect((tools.includes(e.tool) || (supportsMedia && isMediaTip(e.tool))) && Array.isArray(e.color) && e.color.length===4 && e.color.every(c=>within(c,0,1)));
+      expect(e.tool !== 'roundOil' || supportsRoundOil);
       expect(e.mist === undefined || (supportsMist && e.tool==='airbrush' && e.mist===true && e.tufts===0));
       const hasWater = e.water!==undefined;
       if (e.tool === 'dipPen') {
@@ -435,7 +449,7 @@ export async function unpackPainting(blob, maxDimension) {
           (e.tool!=='wash' || supportsFlatWash) && integer(e.water,0,100));
       }
       if (isMediaTip(e.tool)) expect(e.tufts===0 && e.pigment===undefined &&
-        (e.tool==='expressOil' || e.thickness===0));
+        (isFlatOil(e.tool) || e.thickness===0));
       expect(e.rubMedium===undefined || (supportsRub && e.tool==='oilPastel' && e.action==='smudge' && integer(e.rubMedium,0,100)));
       if (isPastel(e.tool)) expect(supportsPastels && e.thickness===0 && e.tufts===0 && e.pigment===undefined);
       if (e.tool === 'pixel') expect(supportsPixels && e.tufts === 0 && e.thickness === 0);

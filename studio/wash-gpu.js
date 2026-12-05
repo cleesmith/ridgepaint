@@ -1,4 +1,4 @@
-import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges,evaporationRate} from './wash-field.js?v=64';
+import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges,evaporationRate} from './wash-field.js?v=66';
 
 const solver = `
 struct Params { gravity:vec2f, size:vec2u, paper:i32, drying:f32, pad:vec2f };

@@ -1,18 +1,18 @@
 import {createStrokeOpacity} from './stroke-opacity.js?v=41';
 import {createMixBoard} from './mixer-gpu.js?v=34';
-import {brushTip} from './brush-tip.js?v=46';
+import {brushTip} from './brush-tip.js?v=6802';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=54';
-import {createWashRenderer} from './wash-gpu.js?v=64';
+import {createKnife} from './knife.js?v=6802';
+import {createWashRenderer} from './wash-gpu.js?v=66';
 import {createPaperGrain} from './paper.js?v=46';
-import {createWaterGuide} from './water-guide.js?v=64';
+import {createWaterGuide} from './water-guide.js?v=66';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=57';
+import {mediaTips} from './media-brushes.js?v=6802';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 

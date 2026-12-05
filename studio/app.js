@@ -1,27 +1,27 @@
 import {trackBrushCursor} from './brush-cursor.js?v=37';
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=63';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=6802';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=54';
 import {writeDeviceImage} from './clipboard.js?v=48';
 import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=57';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=57';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=6802';
 import {defaultRubMedium,isPastel} from './pastel.js?v=54';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=54';
-import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=64';
+import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=6802';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
-import {LayerPanel} from './layer-panel.js?v=61';
+import {LayerPanel} from './layer-panel.js?v=69';
 import {BackgroundControls} from './background-controls.js?v=23';
-import {blankLayer, layerName} from './layer-stack.js?v=48';
+import {blankLayer, layerName} from './layer-stack.js?v=69';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=64';
-import {FilePanel} from './file-panel.js?v=64';
+import {startStudio} from './brush.js?v=69';
+import {FilePanel} from './file-panel.js?v=69';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 65';
+const release = 'Stage 69';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -631,7 +631,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=65');
+  const {openBenchmark}=await import('./benchmark.js?v=69');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

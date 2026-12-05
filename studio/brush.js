@@ -1,26 +1,26 @@
-import {openWash, addWashDab, dryWashDab, washRuns, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=64';
+import {openWash, addWashDab, dryWashDab, washRuns, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=66';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
 import {freshPaint} from './pigments.js?v=54';
 import {mapBounds} from './impasto.js?v=46';
 import {knifeSteps} from './knife-steps.js?v=17';
-import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=48';
+import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=69';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=64';
+import {createRenderer} from './gpu.js?v=6802';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=64';
+import {packPainting, closeImages} from './painting-file.js?v=69';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=37';
 import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel.js?v=54';
-import {createMediaStroke,defaultInkWater,isMediaTip} from './media-brushes.js?v=57';
+import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=6802';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=64';
+import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=6802';
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
 
 function readPoint(event, map, size) {
@@ -79,7 +79,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   const listen = (target, name, action) => target.addEventListener(name, action, {signal: events.signal});
   function brushThickness() {
     if(isWaterBrush(brushKind) || brushKind==='inkPen' || brushKind==='dipPen') return 0;
-    if(brushKind==='expressOil') return 42;
+    if(isFlatOil(brushKind)) return 42;
     if(brushKind==='flat') return paint.flatThickness ?? 70;
     return brushKind==='rake' ? rakeThickness : thickness;
   }
@@ -215,8 +215,12 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       const film=paperMoisture(paperFilm,now);
       let field=preparedFields.get(id);
       if (last?.tool==='wetWash' && last.wetNow && field?.owner!==last) {
-        field=openWash(layerArt(id),id,docSize);
-        field.started=field.lastStep=now;
+        if (washField?.layer===id && washField.owner===last) {
+          field=washField;
+        } else {
+          field=openWash(layerArt(id),id,docSize);
+          field.started=field.lastStep=now;
+        }
         preparedFields.set(id,field);
       }
       if (field?.wet.size || film || (stack.length && last)) {
@@ -654,7 +658,15 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
           historyState();
         }
       } else {
-        addWashDab(washField,stroke,mark,dose,paperMoisture(stroke.brushFilm,performance.now()));
+        const now=performance.now();
+        const wasDry=washField.wet.size===0;
+        addWashDab(washField,stroke,mark,dose,paperMoisture(stroke.brushFilm,now));
+        if (wasDry && washField.wet.size) {
+          // A held brush can outlast the water in its first dab. Resume the
+          // same field so later drying steps see every mark in this stroke.
+          washField.started=washField.lastStep=now;
+          preparedFields.set(selectedLayer,washField);
+        }
       }
       stroke.wetNow=washField.wet.size>0;
       scheduleWash();
@@ -965,7 +977,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       do { to.push(from.pop()); } while (edit.batch && from.at(-1)?.batch===edit.batch);
       if (layout) showOrder(target, direction === 'before' ? layout.previous : layout.next);
       else if (edit.tool === 'sheet') showSheet(edit[direction]);
-      else if (edit.tool === 'transform' || editsPixels(edit)) repaintLayers.add(edit.layer);
+      else if (edit.tool === 'transform' || edit.tool === 'clearLayer' || editsPixels(edit)) repaintLayers.add(edit.layer);
       else reset = true;
       historyState();
       requestFrame();
@@ -1424,6 +1436,18 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     openMixer(canvas) {
       if (!renderer) throw new Error('The mixer is still starting.');
       return renderer.openMixer(canvas, palette);
+    },
+    clearLayer() {
+      if (!renderer || allocating || placement || fileOpen || active !== null || !layerArt(selectedLayer).length) return;
+      stopFlow();
+      if (washField?.layer === selectedLayer) stopWash();
+      preparedFields.delete(selectedLayer);
+      discardFuture();
+      history.push({tool:'clearLayer',layer:selectedLayer});
+      repaintLayers.add(selectedLayer);
+      historyState();
+      requestFrame();
+      scheduleWash();
     },
     changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
     hasImage(layer) { return Boolean(imageOnLayer(layer)); },
