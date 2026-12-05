@@ -1,27 +1,28 @@
 import {trackBrushCursor} from './brush-cursor.js?v=37';
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=6802';
+import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=70';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=54';
 import {writeDeviceImage} from './clipboard.js?v=48';
 import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=57';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=6802';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=70';
 import {defaultRubMedium,isPastel} from './pastel.js?v=54';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=54';
-import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=6802';
-import {MixerPanel} from './mixer-panel.js?v=17.1';
+import {ivoryBlack} from './pigments.js?v=71';
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=71';
+import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=71';
+import {MixerPanel} from './mixer-panel.js?v=71';
 import {LayerPanel} from './layer-panel.js?v=69';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=69';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=69';
-import {FilePanel} from './file-panel.js?v=69';
+import {startStudio} from './brush.js?v=71';
+import {FilePanel} from './file-panel.js?v=71';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 69';
+const release = 'Stage 72';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -158,10 +159,13 @@ function App({initialBrush}) {
   const watercolorMode = paint.spotDry === true ? 'dry' : paint.clearWater ? 'water' : 'paint';
   const waterKey = brush === 'dipPen' ? 'inkWater' : 'water';
   const water = paint[waterKey] ?? (brush === 'dipPen' ? defaultInkWater : defaultWater);
+  const isChinaMarker = brush === 'chinaMarker';
   const isMonochrome = isPencil || isCharcoal;
   const size = sizes[sizeKey(brush)];
   const [color, setColor] = useState(initialBrush.paint.current.color);
 
+  const swatchColor = isChinaMarker ? ivoryBlack : color;
+  const fixedColorHint = 'China Marker uses Ivory black';
   const opacityText = brushOpacity + '%';
   const opacityInput = {
     type:'range', min:0, max:100, value:brushOpacity, 'aria-valuetext':opacityText,
@@ -288,6 +292,7 @@ function App({initialBrush}) {
   function chooseBrush(kind) {
     if (!isThumb) actions.current[brush==='pixel'?'pixel':'other']=action;
     const nextAction=kind==='thumbRub' ? 'smudge' : actions.current[kind==='pixel'?'pixel':'other'];
+    ++lastPick.current;
     engine.current.setBrush(kind);
     engine.current.setSize(sizes[sizeKey(kind)]);
     engine.current.setAction(nextAction);
@@ -311,6 +316,7 @@ function App({initialBrush}) {
     requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}));
   }
   function startPick(fromSidebar=false) {
+    if (isChinaMarker) return;
     pickFromSidebar.current=fromSidebar===true;
     ++lastPick.current; setLayerError(''); setClipMessage(''); setOpen(null); setPicking(true);
   }
@@ -340,6 +346,7 @@ function App({initialBrush}) {
     select:()=>startRegion('rectangle'), transform:transformActive, pick:startPick,
     quickPick(e) {
       if (!available || picking || open) return false;
+      if (isChinaMarker) return true;
       const version=++lastPick.current;
       engine.current.pickColor(e.clientX,e.clientY).then(hex=>{
         if (hex && version===lastPick.current && tools.current.available) engine.current.setColor(hex);
@@ -522,8 +529,8 @@ function App({initialBrush}) {
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
     available && !picking && sidebarSide !== 'none' && h('aside',{className:'brush-sidebar '+sidebarSide,'aria-label':'Brush controls'},
       h(SidebarSlider,{label:'Brush size',input:sizeInput}),
-      h('button',{type:'button',className:'sidebar-pick',title:'Pick a canvas color','aria-label':'Pick a canvas color',
-        ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':color}},h('span',{'aria-hidden':true})),
+      h('button',{type:'button',className:'sidebar-pick',disabled:isChinaMarker,title:isChinaMarker?fixedColorHint:'Pick a canvas color','aria-label':'Pick a canvas color',
+        ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':swatchColor}},h('span',{'aria-hidden':true})),
       h(SidebarSlider,{label:'Opacity',input:opacityInput})),
     picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();
@@ -560,7 +567,7 @@ function App({initialBrush}) {
             favorite:()=>setLists(prev=>({...prev,favorites:prev.favorites.includes(brush)
               ? prev.favorites.filter(id=>id!==brush) : [...prev.favorites,brush]})),close:closeTools,
             commands:[
-              ['Pick Color',startPick,undefined,false,'Pick a canvas color (I)'],
+              ['Pick Color',startPick,undefined,isChinaMarker,isChinaMarker?fixedColorHint:'Pick a canvas color (I)'],
               ['Rectangle Select',()=>startRegion('rectangle'),undefined,!selectable,'Rectangle Select (M)'],
               ['Freehand Select',()=>startRegion('freehand'),undefined,!selectable],
               ['Select Contents',selectContents,undefined,!selectable],
@@ -598,8 +605,8 @@ function App({initialBrush}) {
           ...graphiteGrades.map(name => h('option', {key: name, value: name}, name)))),
       h('div',{className:'toolbar-group bar-color',role:'group','aria-label':'Color'},
         h('div',{className:'layers pigment-picker'},
-          h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',title:'Pigment','aria-expanded':open==='pigment',
-            className:'pigment-button',style:{'--ink':color},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
+          h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',disabled:isChinaMarker,title:isChinaMarker?fixedColorHint:'Pigment','aria-expanded':open==='pigment',
+            className:'pigment-button',style:{'--ink':swatchColor},onClick:()=>setOpen(open==='pigment'?null:'pigment')},'Pigment'),
           open==='pigment' && h(PigmentPanel,{paint,colorOnly:pastel || mediaTip,update:value=>engine.current.setPaint(value),close:()=>{
             setOpen(null);pigmentButton.current?.focus();
           }})),
@@ -607,7 +614,7 @@ function App({initialBrush}) {
           h('button',{type:'button',ref:mixerButton,className:'layers-button',disabled:status.kind!=='ready',
             'aria-expanded':open==='mixer','aria-controls':'mixer-panel',
             onClick:()=>setOpen(open==='mixer' ? null : 'mixer')},'Mixer'),
-          open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:loadMixedColor,
+          open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:isChinaMarker?null:loadMixedColor,
             close:()=>{setOpen(null);mixerButton.current?.focus();}}))),
       h('div',{className:'toolbar-group bar-canvas',role:'group','aria-label':'Canvas and layers'},
         h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
@@ -631,7 +638,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=69');
+  const {openBenchmark}=await import('./benchmark.js?v=72');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

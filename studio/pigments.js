@@ -1,6 +1,7 @@
 export const finishes = ['Opaque','Translucent','Transparent','Metallic'];
+export const ivoryBlack = '#29282b';
 export const pigments = [
-  ['Titanium white','#f9f7ef','Opaque'],['Ivory black','#29282b','Opaque'],
+  ['Titanium white','#f9f7ef','Opaque'],['Ivory black',ivoryBlack,'Opaque'],
   ['Yellow ochre','#c89639','Opaque'],['Ultramarine','#38378e','Translucent'],
   ['Burnt sienna','#aa5136','Translucent'],['Rose','#c22775','Transparent'],
   ['Gold','#cba341','Metallic'],['Copper','#bd7654','Metallic'],['Silver','#b9bec6','Metallic']

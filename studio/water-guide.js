@@ -1,4 +1,4 @@
-import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=66';
+import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=70';
 
 // Wetness is composited for display only. Paint textures are read-only here.
 const shader = `
@@ -8,26 +8,42 @@ struct Guide { size:vec2f, film:f32, opacity:f32 };
 @group(0) @binding(2) var<uniform> guide:Guide;
 @group(0) @binding(3) var moisture:texture_2d<f32>;
 
+@group(0) @binding(4) var wax:texture_2d<f32>;
+fn exposed(pixel:vec2f)->f32 {
+  return 1.-textureLoad(wax,clamp(vec2i(pixel),vec2i(0),vec2i(textureDimensions(wax))-1),0).a;
+}
+
 @fragment fn soften(@builtin(position) p:vec4f)->@location(0) vec4f {
   let scale=ceil(guide.size/4.);
   let uv=p.xy/scale;
   let d=1.5/guide.size;
-  return .25*(textureSampleLevel(source,linearSampler,uv+d,0)+textureSampleLevel(source,linearSampler,uv-d,0)
+  var barrier=0.;
+  if (textureDimensions(wax).x>1u || textureDimensions(wax).y>1u) {
+    // Include hairlines in the downsampled footprint. The display blur must
+    // never pick up a black wax pixel and turn it into a gray fringe.
+    let origin=vec2i(p.xy)*4;
+    for (var y=-1;y<5;y++) { for (var x=-1;x<5;x++) {
+      let xy=clamp(origin+vec2i(x,y),vec2i(0),vec2i(textureDimensions(wax))-1);
+      barrier=max(barrier,textureLoad(wax,xy,0).a);
+    } }
+  }
+  let color=.25*(textureSampleLevel(source,linearSampler,uv+d,0)+textureSampleLevel(source,linearSampler,uv-d,0)
     +textureSampleLevel(source,linearSampler,uv+vec2f(d.x,-d.y),0)+textureSampleLevel(source,linearSampler,uv+vec2f(-d.x,d.y),0));
+  return vec4f(color.rgb,barrier);
 }
 
 fn water(pixel:vec2f)->f32 {
   if(any(pixel<vec2f(0)) || any(pixel>=guide.size)){return 0.;}
   let uv=pixel/(2.*vec2f(textureDimensions(moisture)));
   let mask=textureSampleLevel(moisture,linearSampler,uv,0).rg;
-  return max(guide.film*(1.-mask.g),mask.r)*guide.opacity;
+  return max(guide.film*(1.-mask.g),mask.r)*guide.opacity*exposed(pixel);
 }
 
 // A dry upper layer covers moisture below in proportion to its painted coverage.
 @fragment fn layerWetness(@builtin(position) p:vec4f)->@location(0) vec4f {
   let uv=p.xy/vec2f(textureDimensions(moisture));
   let mask=textureLoad(moisture,vec2i(p.xy),0).rg;
-  let wet=select(max(guide.film*(1.-mask.g),mask.r),0.,guide.film<0.);
+  let wet=select(max(guide.film*(1.-mask.g),mask.r)*exposed(p.xy*2.),0.,guide.film<0.);
   let paint=textureSampleLevel(source,linearSampler,uv,0).a;
   return vec4f(wet*guide.opacity,0.,0.,max(wet,paint)*guide.opacity);
 }
@@ -38,18 +54,19 @@ fn water(pixel:vec2f)->f32 {
   let coverage=sqrt(wet);
   let uv=p.xy/guide.size;
   let stepUV=(1.75+2.*coverage)/guide.size;
-  let base=textureSampleLevel(source,linearSampler,uv,0).rgb*.4;
-  let sides=textureSampleLevel(source,linearSampler,uv+stepUV,0).rgb+textureSampleLevel(source,linearSampler,uv-stepUV,0).rgb
-    +textureSampleLevel(source,linearSampler,uv+vec2f(stepUV.x,-stepUV.y),0).rgb
-    +textureSampleLevel(source,linearSampler,uv+vec2f(-stepUV.x,stepUV.y),0).rgb;
+  let base=textureSampleLevel(source,linearSampler,uv,0)*.4;
+  let sides=textureSampleLevel(source,linearSampler,uv+stepUV,0)+textureSampleLevel(source,linearSampler,uv-stepUV,0)
+    +textureSampleLevel(source,linearSampler,uv+vec2f(stepUV.x,-stepUV.y),0)
+    +textureSampleLevel(source,linearSampler,uv+vec2f(-stepUV.x,stepUV.y),0);
+  if (base.a+sides.a>0.) {discard;}
   // A neutral light and shadow at the meniscus mark clear water even on white.
   let edge=sqrt(water(p.xy-vec2f(3.,4.)))-sqrt(water(p.xy+vec2f(3.,4.)));
   let sheen=clamp(.18*edge,-.16,.16);
-  let color=(base+sides*.15)*(.96+min(sheen,0.))+vec3f(max(sheen,0.));
+  let color=(base.rgb+sides.rgb*.15)*(.96+min(sheen,0.))+vec3f(max(sheen,0.));
   return vec4f(color,coverage*.88);
 }`;
 
-export function createWaterGuide(device,vertex,format) {
+export function createWaterGuide(device,vertex,format,waxLayers) {
   const module=device.createShaderModule({code:shader});
   const blend={color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},
     alpha:{srcFactor:'zero',dstFactor:'one'}};
@@ -88,9 +105,9 @@ export function createWaterGuide(device,vertex,format) {
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
     directGroup=displayGroup(mask);
   }
-  function displayGroup(texture) {
+  function displayGroup(texture,wax= waxLayers.empty) {
     return device.createBindGroup({layout:show.getBindGroupLayout(0),entries:[
-      ...bindings(soft.createView()),{binding:3,resource:texture.createView()}]});
+      ...bindings(soft.createView()),{binding:3,resource:texture.createView()},{binding:4,resource:wax}]});
   }
   function uploadField(field,excluded) {
     // Red carries local water. Green suppresses the whole-layer film where the brush dried it.
@@ -115,7 +132,8 @@ export function createWaterGuide(device,vertex,format) {
     if (!mask || width!==screen.width || height!==screen.height) resize(screen);
     let overlayGroup=directGroup;
     if (stack.length===1) {
-      const {field,film,excluded,opacity}=stack[0];
+      const {slot,field,film,excluded,opacity}=stack[0];
+      if (waxLayers.has(slot)) overlayGroup=displayGroup(mask,waxLayers.view(slot));
       uploadField(field,excluded);
       device.queue.writeBuffer(params,0,new Float32Array([width,height,film,opacity]));
     } else {
@@ -130,7 +148,7 @@ export function createWaterGuide(device,vertex,format) {
         if (wet) uploadField(field,excluded);
         device.queue.writeBuffer(params,0,new Float32Array([width,height,wet?film:-1,opacity]));
         const group=device.createBindGroup({layout:mixWater.getBindGroupLayout(0),entries:[
-          ...bindings(views[slot]),{binding:3,resource:raw}]});
+          ...bindings(views[slot]),{binding:3,resource:raw},{binding:4,resource:waxLayers.view(slot)}]});
         const encoder=device.createCommandEncoder();
         pass(encoder,mixWater,target,group,i===0?'clear':'load');
         device.queue.submit([encoder.finish()]);
@@ -139,7 +157,7 @@ export function createWaterGuide(device,vertex,format) {
       overlayGroup=stackGroup;
     }
     const screenView=screen.createView(),encoder=device.createCommandEncoder();
-    const clean=device.createBindGroup({layout:soften.getBindGroupLayout(0),entries:bindings(screenView)});
+    const clean=device.createBindGroup({layout:soften.getBindGroupLayout(0),entries:[...bindings(screenView),{binding:4,resource:stack.length===1 ? waxLayers.view(stack[0].slot) : waxLayers.empty}]});
     pass(encoder,soften,soft.createView(),clean,'clear');
     pass(encoder,show,screenView,overlayGroup,'load');
     device.queue.submit([encoder.finish()]);

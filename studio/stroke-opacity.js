@@ -40,6 +40,10 @@ function affectedTiles(stroke,start,placement,width,height) {
 export async function createStrokeOpacity(device,vertex) {
   const pipeline=await device.createRenderPipelineAsync({layout:'auto',vertex,
     fragment:{module:device.createShaderModule({code:shader}),entryPoint:'fadeStroke',targets:formats.map(format=>({format}))}});
+  return makeOpacityCache(device,pipeline);
+}
+
+function makeOpacityCache(device,pipeline) {
   const weight=device.createBuffer({size:4,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   let active=null;
   function disposeTiles(tiles) {
@@ -111,5 +115,5 @@ export async function createStrokeOpacity(device,vertex) {
       }
     }
   }
-  return {draw,retain};
+  return {draw,retain,fork:()=>makeOpacityCache(device,pipeline)};
 }

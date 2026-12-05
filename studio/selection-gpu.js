@@ -314,5 +314,26 @@ export function createSelectionRenderer(device, size, colors, relief) {
       }};
     } catch(error) { dispose(); throw error; }
   }
-  return {bounds,capture,rectangle,clearRect,paste,readClip,bitmapClip};
+  let coverPipeline;
+  function coverWithImage(slot,image,pose) {
+    const extent=[image.width,image.height],usage=GPUTextureUsage;
+    const source=device.createTexture({size:extent,format:'rgba8unorm',usage:usage.TEXTURE_BINDING|usage.COPY_DST|usage.RENDER_ATTACHMENT});
+    const blank=device.createTexture({size:[1,1],format:'r16float',usage:usage.TEXTURE_BINDING});
+    try {
+      if(image.color) device.queue.writeTexture({texture:source},image.color,{bytesPerRow:image.width*4},extent);
+      else device.queue.copyExternalImageToTexture({source:image},{texture:source,premultipliedAlpha:true},extent);
+      if(!coverPipeline) {
+        // Initialize the shared vertex parameters and filtering sampler.
+        placePipeline??=pipelineFor(false);
+        const remove={srcFactor:'zero',dstFactor:'one-minus-src-alpha'};
+        coverPipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'place'},
+          fragment:{module,entryPoint:'transfer',targets:[{format:'rgba8unorm',blend:{color:remove,alpha:remove}},{format:'r16float',writeMask:0}]}});
+      }
+      const quad=place(coverPipeline,[source,blank],image);
+      const encoder=device.createCommandEncoder();
+      const pass=encoder.beginRenderPass({colorAttachments:[colors[slot],relief[slot]].map(t=>({view:t.createView(),loadOp:'load',storeOp:'store'}))});
+      quad(pass,pose);pass.end();device.queue.submit([encoder.finish()]);
+    } finally { source.destroy();blank.destroy(); }
+  }
+  return {bounds,capture,rectangle,clearRect,paste,readClip,bitmapClip,coverWithImage};
 }

@@ -103,6 +103,18 @@ fn tipDab(vertex: Vertex) -> PaintDab {
     let inside = all(vertex.local >= vec2f(-1)) && all(vertex.local < vec2f(1));
     return PaintDab(vec4f(ink.rgb,select(0.0,1.0,inside)),0.0);
   }
+  if (ink.medium == 12.0) {
+    let pixel = vec2u(max(floor(vertex.paperPoint),vec2f(0)));
+    let stock = textureLoad(paperSurface,vec2i(pixel % textureDimensions(paperSurface)),ink.stock,0);
+    let tooth = mix(0.55,stock.b,ink.toothStrength);
+    let grain = 0.46*tooth + 0.38*pastelNoise(pixel) + 0.16*pastelNoise(pixel/3u);
+    let r = length(vertex.local);
+    let aa = clamp(0.5*fwidth(r),0.015,0.62);
+    let edge = 1.0-smoothstep(0.92-aa,1.0+aa,r + (0.5-grain)*0.15);
+    let grip = smoothstep(0.29-0.14*vertex.pressure,0.50-0.13*vertex.pressure,grain);
+    let coverage = edge*(1.0-exp(-vertex.deposit*(2.4+5.8*vertex.pressure)*mix(0.035,1.0,grip)));
+    return PaintDab(vec4f(ink.rgb,coverage),0.0);
+  }
   if (ink.medium == 10.0) {
     let water = ink.graphite;
     let radius = length(vertex.local);

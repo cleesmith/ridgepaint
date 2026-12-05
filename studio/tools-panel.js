@@ -5,7 +5,7 @@ const groups = [
   ['Flat Oils', {expressOil:'Flat', roundOil:'Round'}, '#d3e2c3'],
   ['Watercolors', {wash:'Wash Flat', waterBristle:'Bristle Soft'}, '#cbdff2'],
   ['Inks', {inkPen:'Brush Pen', dipPen:'Dip Pen'}, '#dcd1e9'],
-  ['Pencils', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick'}, '#ded8ce'],
+  ['Pencils', {pencil:'Graphite Pencil', charcoal:'Charcoal Stick', chinaMarker:'China Marker'}, '#ded8ce'],
   ['Pastels', {chalk:'Chalk Pastel', oilPastel:'Oil Pastel', thumbRub:'Thumb Rub'}, '#f1cfda'],
   ['Markers', {round:'Bullet Marker', pixel:'Square Pixel'}, '#eee1b4'],
   ['Airbrushes', {airbrush:'Airbrush'}, '#c5e4df']

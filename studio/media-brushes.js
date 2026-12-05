@@ -2,7 +2,7 @@
 import {isWaterBrush} from './watercolor.js?v=57';
 import {createDryStroke} from './dry-stroke.js?v=37';
 
-export const mediaTips = {wash:4, inkPen:5, expressOil:6, waterBristle:7, dipPen:10, roundOil:11};
+export const mediaTips = {wash:4, inkPen:5, expressOil:6, waterBristle:7, dipPen:10, roundOil:11, chinaMarker:12};
 export const defaultInkWater = 50;
 export const isFlatOil = tool => tool === 'expressOil' || tool === 'roundOil';
 export const isMediaTip = tool => Object.hasOwn(mediaTips,tool);
@@ -24,6 +24,11 @@ export function createMediaStroke(emit, tool, inputType) {
   }
   return createDryStroke(emit,(point,size)=>{
     const p=point.pressure;
+    if (tool === 'chinaMarker') {
+      const width = inputType === 'pen' ? 0.32 + 0.68*p : 1;
+      const radius = Math.max(0.5, size*width/2);
+      return {...point,major:radius,minor:radius,angle:0};
+    }
     if (tool === 'dipPen') {
       // A mouse or finger gets the selected width. A pen can flex from a fine line to that width.
       const flex = inputType === 'pen' ? 0.06 + 0.94*p : 1;

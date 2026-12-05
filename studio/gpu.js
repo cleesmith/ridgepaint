@@ -1,18 +1,19 @@
-import {createStrokeOpacity} from './stroke-opacity.js?v=41';
+import {createStrokeOpacity} from './stroke-opacity.js?v=70';
 import {createMixBoard} from './mixer-gpu.js?v=34';
-import {brushTip} from './brush-tip.js?v=6802';
+import {brushTip} from './brush-tip.js?v=70';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
-import {createSelectionRenderer} from './selection-gpu.js?v=34';
+import {createSelectionRenderer} from './selection-gpu.js?v=70';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=6802';
-import {createWashRenderer} from './wash-gpu.js?v=66';
+import {createKnife} from './knife.js?v=70';
+import {createWaxLayers} from './wax-layer.js?v=70';
+import {createWashRenderer} from './wash-gpu.js?v=70';
 import {createPaperGrain} from './paper.js?v=46';
-import {createWaterGuide} from './water-guide.js?v=66';
+import {createWaterGuide} from './water-guide.js?v=70';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=6802';
+import {mediaTips} from './media-brushes.js?v=70';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -50,6 +51,10 @@ ${brushTip}
   return vec4f(color.rgb * color.a, color.a);
 }
 @group(0) @binding(3) var layerPigment: texture_2d<f32>;
+@fragment fn waxWithinLayer(vertex: Vertex) -> @location(0) vec4f {
+  let dab=brushDab(vertex).color;
+  return vec4f(dab.rgb,dab.a*textureLoad(layerPigment,vec2i(vertex.position.xy),0).a);
+}
 @fragment fn lockedHeight(vertex: Vertex) -> @location(0) f32 {
   let coverage = textureLoad(layerPigment, vec2i(vertex.position.xy), 0).a;
   return brushDab(vertex).height * coverage;
@@ -220,6 +225,7 @@ export async function createRenderer(canvas, onLoss) {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING});
     const size = [canvas.width, canvas.height];
     const colors = [], relief = [], views = [], heights = [];
+    const wax=createWaxLayers(device,fullScreen,size,colors,relief,views,heights);
     function allocatePair(dimensions, staged) {
       const textures = [];
       staged.push(textures); // Keep both handles reachable if the second allocation fails.
@@ -234,7 +240,7 @@ export async function createRenderer(canvas, onLoss) {
     const ground = uniform(16);
     const [paper, images, opacity] = await Promise.all([createPaperGrain(device, fullScreen),
       createImageRenderer(device, size), createStrokeOpacity(device,fullScreen)]);
-    let wash;
+    let wash, waxOpacity;
     const watercolor = () => wash ??= createWashRenderer(device,size,colors,paper);
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
     let lampAngle = 0;
@@ -246,6 +252,14 @@ export async function createRenderer(canvas, onLoss) {
     const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0), entries:brushEntries});
     const lockedColorGroup = device.createBindGroup({layout:lockedColorPipeline.getBindGroupLayout(0), entries:brushEntries});
     const eraseGroup = device.createBindGroup({layout:erasePipeline.getBindGroupLayout(0), entries:brushEntries});
+    const maskedWax=await brushPipeline('waxWithinLayer',[{format:'rgba8unorm',blend:{
+      color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}}]);
+    const waxGroups=new WeakMap();
+    function lockedWaxGroup(view) {
+      if (!waxGroups.has(view)) waxGroups.set(view,device.createBindGroup({layout:maskedWax.getBindGroupLayout(0),
+        entries:[...brushEntries,{binding:3,resource:view}]}));
+      return waxGroups.get(view);
+    }
     const heightGroups = new WeakMap();
     function lockedHeightGroup(view) {
       if (!heightGroups.has(view)) heightGroups.set(view, device.createBindGroup({
@@ -282,6 +296,7 @@ export async function createRenderer(canvas, onLoss) {
         }
       }
       while (colors.length > keep) {
+        wax.drop(colors.length-1);
         colors.pop().destroy(); relief.pop().destroy(); views.pop(); heights.pop();
       }
       while (scratch.length > Math.min(2,keep-2)) {
@@ -317,6 +332,7 @@ export async function createRenderer(canvas, onLoss) {
         throw error;
       }
       if (resized) {
+        wax.drop();
         wash?.clear();
         for (const pass of passes.values()) if (pass.params !== settings) pass.params.destroy();
         passes.clear();
@@ -362,13 +378,16 @@ export async function createRenderer(canvas, onLoss) {
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
     let thumbnailReader,waterGuide;
-    return {prepareLayers, trimLayers, maxDimension,
+    return {prepareLayers, trimLayers, maxDimension, hasWax:wax.has,
       showWater(stack) {
-        waterGuide??=createWaterGuide(device,fullScreen,format);
+        waterGuide??=createWaterGuide(device,fullScreen,format,wax);
         waterGuide.draw(context.getCurrentTexture(),stack,views);
       },
       hideWater() { waterGuide?.release(); },
-      drawWet(...args) { watercolor().draw(...args); },
+      drawWet(edit,slot,...args) {
+        wax.into(slot,false,()=>watercolor().draw(edit,slot,...args));
+        wax.combine(slot);
+      },
       stepWet(...args) { return watercolor().step(...args); },
       releaseWet() { wash?.clear(); }, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       readThumbnail(slot) {
@@ -400,6 +419,7 @@ export async function createRenderer(canvas, onLoss) {
         shownSheet = sheet;
       },
       clear(layer) {
+        wax.drop(layer);
         wash?.clear(layer);
         const encoder = device.createCommandEncoder();
         for (const view of layer === undefined ? [...views, ...heights] : [views[layer], heights[layer]]) {
@@ -408,11 +428,50 @@ export async function createRenderer(canvas, onLoss) {
         }
         device.queue.submit([encoder.finish()]);
       },
-      retainStroke(marks) { opacity.retain(marks); dragPaint.retain(marks); },
+      retainStroke(marks) { opacity.retain(marks); waxOpacity?.retain(marks); dragPaint.retain(marks); },
       draw(stroke,start,transform=null,live=false) {
+        const slot=stroke.layer, pencil=stroke.tool==='chinaMarker' && !stroke.action;
+        if (pencil) wax.ensure(slot);
+        if (!wax.has(slot)) return this.drawStroke(stroke,start,transform,live,opacity);
+        if (stroke.tool==='cut' && !stroke.rect) return this.clear(slot);
+        const paintPlane=(isWax,edit)=>{
+          if (isWax && edit.brushOpacity<100) waxOpacity??=opacity.fork();
+          wax.into(slot,isWax,()=>this.drawStroke(edit,start,transform,live,isWax?waxOpacity:opacity));
+        };
+        if (pencil) {
+          // For a locked layer, use its combined silhouette, including fresh wax.
+          paintPlane(true,stroke.alphaLocked ? {...stroke,alphaLocked:false,lockView:views[slot]} : stroke);
+        } else {
+          paintPlane(false,stroke);
+          if (stroke.action || ['contents','cut','background'].includes(stroke.tool)) {
+            paintPlane(true,stroke);
+          } else if (stroke.tool==='paste' || stroke.tool==='image') {
+            // Bitmap pixels contain color, with no material information.
+            this.coverWaxWithImage(stroke,transform);
+          } else if (stroke.tool!=='knife' && stroke.tool!=='flow' && stroke.tool!=='dryWater' &&
+                     stroke.tool!=='waterRun' && !['wash','waterBristle','dipPen','inkPen','expressOil','roundOil','flat','rake'].includes(stroke.tool)) {
+            // A dry color painted over wax also colors the exposed wax surface.
+            paintPlane(true,{...stroke,alphaLocked:true});
+          }
+        }
+        wax.combine(slot);
+      },
+      coverWaxWithImage(stroke,transform) {
+        let bitmap,pose;
+        if (stroke.tool==='paste') {
+          bitmap=stroke.clip; pose=stroke.pose;
+        } else {
+          bitmap=stroke.image.bitmap;
+          const center={x:Math.floor((size[0]-bitmap.width)/2)+bitmap.width/2,
+            y:Math.floor((size[1]-bitmap.height)/2)+bitmap.height/2,scale:1,scaleY:1,angle:0};
+          pose=transform ? {...center,...transform,scaleY:transform.scale} : center;
+        }
+        wax.into(stroke.layer,true,()=>selection.coverWithImage(stroke.layer,bitmap,pose));
+      },
+      drawStroke(stroke,start,transform,live,opacityStage) {
         if (stroke.brushOpacity < 100) {
           const slot=stroke.layer;
-          opacity.draw(stroke,start,transform,live,[colors[slot],relief[slot]],[views[slot],heights[slot]],
+          opacityStage.draw(stroke,start,transform,live,[colors[slot],relief[slot]],[views[slot],heights[slot]],
             ()=>this.drawFull(stroke,start,transform,live));
         } else this.drawFull(stroke,start,transform,live);
       },
@@ -425,7 +484,7 @@ export async function createRenderer(canvas, onLoss) {
             const color = stroke.marks[i+7];
             let end=i+8;
             while (end<stroke.marks.length && stroke.marks[end+7]===color) end+=8;
-            this.draw({tool:'waterTrail',layer:stroke.layer,color:stroke.colors[color],
+            this.drawFull({tool:'waterTrail',layer:stroke.layer,color:stroke.colors[color],
               tufts:0,thickness:0,marks:stroke.marks.slice(i,end)},0,transform);
             i=end;
           }
@@ -494,7 +553,7 @@ export async function createRenderer(canvas, onLoss) {
         paper.generate(stock);
         new Uint32Array(paint.buffer)[20] = stock;
         if (stroke.paper && !stroke.legacyContact && !stroke.action && stroke.tool !== 'pixel' && stock !== 3) {
-          paint[21] = stock === 1 ? 0.15 : 1.0;
+          paint[21] = (stock === 1 ? 0.15 : 1.0) * (stroke.tool === 'chinaMarker' ? 0.55 : 1.0);
         }
         device.queue.writeBuffer(ink, 0, paint);
         if (stroke.load !== undefined) { dragPaint(stroke,start,transform,undefined,live); return; }
@@ -506,7 +565,9 @@ export async function createRenderer(canvas, onLoss) {
           const color = {view:views[stroke.layer], loadOp:'load', storeOp:'store'};
           const height = {view:heights[stroke.layer], loadOp:'load', storeOp:'store'};
           const count = data.length / floatsPerDab;
-          if (stroke.action === 'erase') {
+          if (stroke.lockView) {
+            drawDabs(encoder,maskedWax,lockedWaxGroup(stroke.lockView),[color],count);
+          } else if (stroke.action === 'erase') {
             drawDabs(encoder, erasePipeline, eraseGroup, [color,height], count);
           } else if (stroke.alphaLocked) {
             drawDabs(encoder, lockedColorPipeline, lockedColorGroup, [color], count);

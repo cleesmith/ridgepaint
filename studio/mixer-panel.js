@@ -4,7 +4,7 @@ import {boardWidth, boardHeight} from './mixer-data.js?v=17';
 export function MixerPanel({studio, loadColor, close}) {
   const pad = useRef(null), board = useRef(null), active = useRef(null), pickToken = useRef(0);
   const prefs = studio.mixerSettings();
-  const [mode,setMode] = useState(prefs.mode), [paint,setPaint] = useState(prefs.paint);
+  const [mode,setMode] = useState(!loadColor && prefs.mode==='pick' ? 'dab' : prefs.mode), [paint,setPaint] = useState(prefs.paint);
   const [ready,setReady] = useState(false), [message,setMessage] = useState('');
   const [hasPaint,setHasPaint] = useState(false), [confirmClear,setConfirmClear] = useState(false);
   useEffect(()=>{
@@ -86,6 +86,6 @@ export function MixerPanel({studio, loadColor, close}) {
         h('input',{type:'color',value:paint,'aria-label':'Dab color',
           onChange:e=>{ paintChange(e.target.value); modeChange('dab'); }})),
       ...[['dab','Dab'],['knife','Knife'],['pick','Pick up']].map(([key,label])=>
-        h('button',{key,type:'button',disabled:!ready,'aria-pressed':mode===key,onClick:()=>modeChange(key)},label))),
+        h('button',{key,type:'button',disabled:!ready || (key==='pick' && !loadColor),'aria-pressed':mode===key,onClick:()=>modeChange(key)},label))),
     h('div',{className:'mixer-hint',role:'status'},message || (ready ? hints[mode] : 'Preparing palette…')));
 }

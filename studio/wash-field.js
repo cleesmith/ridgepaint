@@ -35,12 +35,24 @@ export function frozenTile(tile) {
 
 // One translucent watercolor film per consecutive run on a layer. A new pass
 // replaces the older version of each changed tile rather than overprinting it.
+// Wax is carried by its own fixed pigment plane. It can be added to a live
+// wash without splitting the wash into two films or ending its drying clock.
+export function waxOnWash(edit) {
+  return edit.tool==='chinaMarker' && !edit.action && !edit.alphaLocked;
+}
+export function washTail(art) {
+  return art.findLast(edit=>!waxOnWash(edit));
+}
 export function washRuns(art) {
   if (!art.some(e=>e.tool==='wetWash')) return art;
   const result=[];
+  let run;
   for (const edit of art) {
-    if (edit.tool!=='wetWash') { result.push(edit); continue; }
-    let run=result.at(-1);
+    if (edit.tool!=='wetWash') {
+      result.push(edit);
+      if (!waxOnWash(edit)) run=null;
+      continue;
+    }
     if (run?.tool!=='wetWash') {
       run={tool:'wetWash',group:edit,tiles:new Map(),marks:[]};
       result.push(run);
@@ -50,10 +62,12 @@ export function washRuns(art) {
   return result;
 }
 export function openWash(art,layer,size) {
-  const last=art.at(-1);
+  const last=washTail(art);
   const tiles=new Map(), wet=new Map();
   let first;
-  for (let i=art.length-1;i>=0 && art[i].tool==='wetWash';i--) {
+  for (let i=art.length-1;i>=0;i--) {
+    if (waxOnWash(art[i])) continue;
+    if (art[i].tool!=='wetWash') break;
     first=art[i];
     for (const [key,tile] of first.tiles) {
       if (tiles.has(key)) continue;

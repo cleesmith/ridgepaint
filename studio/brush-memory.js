@@ -1,10 +1,10 @@
-import {isMediaTip} from './media-brushes.js?v=6802';
+import {isMediaTip} from './media-brushes.js?v=70';
 import {isPastel} from './pastel.js?v=54';
-import {freshPaint, validPigment} from './pigments.js?v=54';
+import {freshPaint, validPigment} from './pigments.js?v=71';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
 const defaultSizes = {paint:18, wash:80, waterBristle:99, inkPen:12, dipPen:100,
-  expressOil:64, roundOil:64, airbrush:100, pencil:5, charcoal:32, chalk:100, oilPastel:100,
+  expressOil:64, roundOil:64, airbrush:100, pencil:5, chinaMarker:12, charcoal:32, chalk:100, oilPastel:100,
   thumbRub:100, flat:108, rake:144, pixel:1};
 export const sizeKey = brush => Object.hasOwn(defaultSizes, brush) ? brush : 'paint';
 
