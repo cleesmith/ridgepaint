@@ -3,11 +3,11 @@ import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=54';
 import {writeDeviceImage} from './clipboard.js?v=48';
-import {defaultWater, isWaterBrush} from './watercolor.js?v=41';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=41';
+import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=57';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=57';
 import {defaultRubMedium,isPastel} from './pastel.js?v=54';
 import {PigmentPanel,tiltControl} from './paint-controls.js?v=54';
-import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=55';
+import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=57';
 import {MixerPanel} from './mixer-panel.js?v=17.1';
 import {LayerPanel} from './layer-panel.js?v=56';
 import {BackgroundControls} from './background-controls.js?v=23';
@@ -15,13 +15,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=48';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=27';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=56';
-import {FilePanel} from './file-panel.js?v=56';
+import {startStudio} from './brush.js?v=57';
+import {FilePanel} from './file-panel.js?v=57';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 56';
+const release = 'Stage 57';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -132,7 +132,6 @@ function App({initialBrush}) {
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState(initialBrush.brush);
-  const [showWater,setShowWater]=useState(false);
   const [action, setAction] = useState(initialBrush.action);
   const actions = useRef({...initialBrush.actions});
   const [sizes, setSizes] = useState(initialBrush.sizes);
@@ -410,9 +409,9 @@ function App({initialBrush}) {
       h('input',{type:'checkbox',checked:paint.clearWater===true,
         onChange:e=>engine.current.setPaint({...paint,clearWater:e.target.checked})})),
     watercolor && h('label',{className:'property'},'Drying speed',
-      h('input',{type:'range',min:1,max:100,value:paint.drying??45,
+      h('input',{type:'range',min:1,max:100,value:paint.drying??defaultDrying,
         onChange:e=>engine.current.setPaint({...paint,drying:Number(e.target.value)})}),
-      h('output',null,(paint.drying??45)+'%')),
+      h('output',null,(paint.drying??defaultDrying)+'%')),
     (brush==='flat' || brush==='rake') && h('label',{className:'property'},'Brush load',
       h('input',{type:'range',min:0,max:100,value:paint.load,onChange:e=>engine.current.setPaint({...paint,load:Number(e.target.value)})}),h('output',null,paint.load+'%')),
     !isMonochrome && !pastel && !mediaTip && brush!=='pixel' && h('label', {className: 'property'}, 'Thickness', h('input', {type: 'range', min: 0, max: 100,
@@ -578,9 +577,6 @@ function App({initialBrush}) {
       h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
         'aria-label': 'Layers, painting on ' + layerName(layers[selected],selected), title:layerName(layers[selected],selected), 'aria-expanded': open === 'layers', 'aria-controls': 'layers-panel',
         onClick: () => setOpen(open === 'layers' ? null : 'layers')}, 'Layers · ' + (layers[selected].name || (selected + 1))), panel),
-      watercolor && h('button',{type:'button','aria-pressed':showWater, title:'View water on the selected layer',
-        onClick:()=>{ engine.current.setWaterGuide(!showWater); setShowWater(!showWater); }},
-        showWater ? 'Hide water' : 'Show water'),
       h('div', {className: 'layers'}, h('button', {type: 'button', ref: surfaceButton, className: 'layers-button',
         'aria-expanded': open === 'surface', 'aria-controls': 'surface-panel',
         onClick: () => setOpen(open === 'surface' ? null : 'surface')}, 'Surface'), surfacePanel),
@@ -598,7 +594,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=56');
+  const {openBenchmark}=await import('./benchmark.js?v=57');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

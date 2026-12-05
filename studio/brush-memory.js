@@ -1,4 +1,4 @@
-import {isMediaTip} from './media-brushes.js?v=41';
+import {isMediaTip} from './media-brushes.js?v=57';
 import {isPastel} from './pastel.js?v=54';
 import {freshPaint, validPigment} from './pigments.js?v=54';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';

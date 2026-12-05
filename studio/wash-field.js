@@ -76,6 +76,10 @@ export function ownTile(field,edit,key) {
 }
 // Blank prewetted paper has one drying time for the whole layer. Materialize
 // water only where the brush arrives or where an exposed wash already has pigment.
+// Fraction lost per millisecond on paper of average absorbency.
+export function evaporationRate(speed) {
+  return (.0005 + .009 * (speed / 100) ** 2) / 55;
+}
 export function paperMoisture(film, now) {
   if (!film || film.until <= now) return 0;
   return Math.min(1,(film.until-now)/film.duration);

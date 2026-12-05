@@ -1,8 +1,8 @@
-import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=53.1';
+import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=57';
 
-// Both passes target display textures. Neither has a binding to a paint layer.
+// Wetness is composited for display only. Paint textures are read-only here.
 const shader = `
-struct Guide { size:vec2f, film:f32, pad:f32 };
+struct Guide { size:vec2f, film:f32, opacity:f32 };
 @group(0) @binding(0) var source:texture_2d<f32>;
 @group(0) @binding(1) var linearSampler:sampler;
 @group(0) @binding(2) var<uniform> guide:Guide;
@@ -19,7 +19,15 @@ struct Guide { size:vec2f, film:f32, pad:f32 };
 fn water(pixel:vec2f)->f32 {
   if(any(pixel<vec2f(0)) || any(pixel>=guide.size)){return 0.;}
   let uv=pixel/(2.*vec2f(textureDimensions(moisture)));
-  return max(guide.film,textureSampleLevel(moisture,linearSampler,uv,0).r);
+  return max(guide.film,textureSampleLevel(moisture,linearSampler,uv,0).r)*guide.opacity;
+}
+
+// A dry upper layer covers moisture below in proportion to its painted coverage.
+@fragment fn layerWetness(@builtin(position) p:vec4f)->@location(0) vec4f {
+  let uv=p.xy/vec2f(textureDimensions(moisture));
+  let wet=select(max(guide.film,textureLoad(moisture,vec2i(p.xy),0).r),0.,guide.film<0.);
+  let paint=textureSampleLevel(source,linearSampler,uv,0).a;
+  return vec4f(wet*guide.opacity,0.,0.,max(wet,paint)*guide.opacity);
 }
 
 @fragment fn show(@builtin(position) p:vec4f)->@location(0) vec4f {
@@ -46,17 +54,19 @@ export function createWaterGuide(device,vertex,format) {
   const pipeline=(entryPoint,target)=>device.createRenderPipeline({layout:'auto',vertex,
     fragment:{module,entryPoint,targets:[target]}});
   const soften=pipeline('soften',{format:'rgba8unorm'}), show=pipeline('show',{format,blend});
+  const mixWater=pipeline('layerWetness',{format:'r8unorm',blend:{
+    color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'zero'}}});
   const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
   const params=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const cache=new Map(),bytes=new Uint8Array(tileSide*tileSide);
   const empty=bytes.slice();
-  let mask,soft,overlayGroup,width,height;
+  let mask,combined,soft,directGroup,stackGroup,width,height;
   function bindings(source) {
     return [{binding:0,resource:source},{binding:1,resource:sampler},{binding:2,resource:{buffer:params}}];
   }
   function release() {
-    mask?.destroy(); soft?.destroy();
-    mask=soft=overlayGroup=null;
+    mask?.destroy(); combined?.destroy(); soft?.destroy();
+    mask=combined=soft=directGroup=stackGroup=null;
     cache.clear();
   }
   function upload(key,data) {
@@ -68,16 +78,19 @@ export function createWaterGuide(device,vertex,format) {
     const p=encoder.beginRenderPass({colorAttachments:[{view:target,loadOp,storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}}]});
     p.setPipeline(pipeline);p.setBindGroup(0,group);p.draw(3);p.end();
   }
-  function draw(screen,field,film) {
-    if(!mask || width!==screen.width || height!==screen.height){
-      release();width=screen.width;height=screen.height;
-      mask=device.createTexture({size:[Math.ceil(width/2),Math.ceil(height/2)],format:'r8unorm',
-        usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
-      soft=device.createTexture({size:[Math.ceil(width/4),Math.ceil(height/4)],format:'rgba8unorm',
-        usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
-      overlayGroup=device.createBindGroup({layout:show.getBindGroupLayout(0),entries:[
-        ...bindings(soft.createView()),{binding:3,resource:mask.createView()}]});
-    }
+  function resize(screen) {
+    release();width=screen.width;height=screen.height;
+    const size=[Math.ceil(width/2),Math.ceil(height/2)];
+    mask=device.createTexture({size,format:'r8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+    soft=device.createTexture({size:[Math.ceil(width/4),Math.ceil(height/4)],format:'rgba8unorm',
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    directGroup=displayGroup(mask);
+  }
+  function displayGroup(texture) {
+    return device.createBindGroup({layout:show.getBindGroupLayout(0),entries:[
+      ...bindings(soft.createView()),{binding:3,resource:texture.createView()}]});
+  }
+  function uploadField(field) {
     for(const key of cache.keys()) if(!field?.wet.has(key)) { upload(key,empty);cache.delete(key); }
     if(field) for(const key of field.wet.keys()){
       const tile=field.tiles.get(key);
@@ -85,7 +98,34 @@ export function createWaterGuide(device,vertex,format) {
       for(let i=0;i<bytes.length;i++) bytes[i]=Math.round(waterAt(tile,i*4)*255/4095);
       upload(key,bytes);cache.set(key,tile);
     }
-    device.queue.writeBuffer(params,0,new Float32Array([width,height,film,0]));
+  }
+  function draw(screen,stack,views) {
+    if (!mask || width!==screen.width || height!==screen.height) resize(screen);
+    let overlayGroup=directGroup;
+    if (stack.length===1) {
+      const {field,film,opacity}=stack[0];
+      uploadField(field);
+      device.queue.writeBuffer(params,0,new Float32Array([width,height,film,opacity]));
+    } else {
+      if (!combined) {
+        combined=device.createTexture({size:[mask.width,mask.height],format:'r8unorm',
+          usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+        stackGroup=displayGroup(combined);
+      }
+      const target=combined.createView(), raw=mask.createView();
+      for (const [i,{slot,field,film,opacity}] of stack.entries()) {
+        const wet=Boolean(field?.wet.size || film);
+        if (wet) uploadField(field);
+        device.queue.writeBuffer(params,0,new Float32Array([width,height,wet?film:-1,opacity]));
+        const group=device.createBindGroup({layout:mixWater.getBindGroupLayout(0),entries:[
+          ...bindings(views[slot]),{binding:3,resource:raw}]});
+        const encoder=device.createCommandEncoder();
+        pass(encoder,mixWater,target,group,i===0?'clear':'load');
+        device.queue.submit([encoder.finish()]);
+      }
+      device.queue.writeBuffer(params,0,new Float32Array([width,height,0,1]));
+      overlayGroup=stackGroup;
+    }
     const screenView=screen.createView(),encoder=device.createCommandEncoder();
     const clean=device.createBindGroup({layout:soften.getBindGroupLayout(0),entries:bindings(screenView)});
     pass(encoder,soften,soft.createView(),clean,'clear');

@@ -1,3 +1,4 @@
+export const defaultDrying = 20;
 // Work in canvas pixels. A reservoir follows the downhill edge of each wet
 // stroke; pigment trails are ordinary WebGPU marks on its original layer.
 export const defaultWater = 78;

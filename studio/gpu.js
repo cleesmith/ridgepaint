@@ -7,12 +7,12 @@ import {createSelectionRenderer} from './selection-gpu.js?v=34';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=12';
 import {createKnife} from './knife.js?v=54';
-import {createWashRenderer} from './wash-gpu.js?v=53.1';
+import {createWashRenderer} from './wash-gpu.js?v=57';
 import {createPaperGrain} from './paper.js?v=46';
-import {createWaterGuide} from './water-guide.js?v=53.2';
+import {createWaterGuide} from './water-guide.js?v=57';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=41';
+import {mediaTips} from './media-brushes.js?v=57';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -363,9 +363,9 @@ export async function createRenderer(canvas, onLoss) {
     device.lost.then(() => { if (!disposed) onLoss(); });
     let thumbnailReader,waterGuide;
     return {prepareLayers, trimLayers, maxDimension,
-      showWater(field,film) {
+      showWater(stack) {
         waterGuide??=createWaterGuide(device,fullScreen,format);
-        waterGuide.draw(context.getCurrentTexture(),field,film);
+        waterGuide.draw(context.getCurrentTexture(),stack,views);
       },
       hideWater() { waterGuide?.release(); },
       drawWet(...args) { watercolor().draw(...args); },

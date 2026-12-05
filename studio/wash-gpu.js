@@ -1,4 +1,4 @@
-import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges} from './wash-field.js?v=53.1';
+import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges,evaporationRate} from './wash-field.js?v=57';
 
 const solver = `
 struct Params { gravity:vec2f, size:vec2u, paper:i32, drying:f32, pad:vec2f };
@@ -146,7 +146,7 @@ export function createWashRenderer(device,size,colors,paper) {
       device.queue.submit([encoder.finish()]);
     }
   }
-  async function step(field,gravity,stock,speed,valid) {
+  async function step(field,gravity,stock,speed,valid,elapsed=55) {
     const keys=activeTiles(field),changed=new Map();
     if(!keys.length) return changed;
     compute??=device.createComputePipelineAsync({layout:'auto',compute:{module:mod(solver),entryPoint:'advance'}});
@@ -162,7 +162,7 @@ export function createWashRenderer(device,size,colors,paper) {
     try{
       const raw=new ArrayBuffer(32),f=new Float32Array(raw),u=new Uint32Array(raw);
       f.set(gravity);u.set([Math.ceil(size[0]/2),Math.ceil(size[1]/2),stock],2);
-      f[5]=.00085+.015*(speed/100)**2;
+      f[5]=evaporationRate(speed)*elapsed;
       device.queue.writeBuffer(params,0,raw);
       const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
         {binding:0,resource:src.createView({dimension:'2d-array'})},{binding:1,resource:dst.createView({dimension:'2d-array'})},

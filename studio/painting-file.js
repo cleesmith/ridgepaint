@@ -1,4 +1,4 @@
-import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=53.1';
+import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=57';
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=54';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=17';
@@ -7,8 +7,8 @@ import {minScale, maxScale} from './layer-placement.js?v=24';
 import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=50';
 
-import {isWaterBrush,validWaterFlow} from './watercolor.js?v=41';
-import {isMediaTip} from './media-brushes.js?v=41';
+import {isWaterBrush,validWaterFlow} from './watercolor.js?v=57';
+import {isMediaTip} from './media-brushes.js?v=57';
 import {isPastel} from './pastel.js?v=54';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
