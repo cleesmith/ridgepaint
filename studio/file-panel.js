@@ -1,5 +1,5 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=71';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=78';
 import {NewCanvas} from './new-canvas.js?v=54.2';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
@@ -21,14 +21,15 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
   useEffect(() => {
     if (busy || creating) return;
     let current = true, url = '';
+    const capture=new AbortController();
     setReady(null);
-    studio.exportFile(format).then(blob => {
+    studio.exportFile(format,capture.signal).then(blob => {
       if (!current) return;
       url = URL.createObjectURL(blob);
       setReady({format,url,blob});
     }).catch(() => { if (current) setError('Could not prepare this export. Try again.'); });
     return () => {
-      current = false;
+      current = false;capture.abort();
       if (url) setTimeout(() => URL.revokeObjectURL(url),30000);
     };
   },[format,busy,creating,studio]);
@@ -99,7 +100,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
         if (!/\.ridgepaint$/i.test(file.name) || !await isPainting(file)) throw new Error('Choose an editable .ridgepaint painting.');
         project = await unpackPainting(file,studio.maxDimension);
         if (studio.hasPainting() && !window.confirm('Replace the current painting with “' + file.name + '”?')) return;
-        await studio.replacePainting(project);
+        await studio.replacePainting(project,true);
         project = null;
         setName(file.name.replace(/\.ridgepaint$/i,''));
       } else {

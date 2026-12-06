@@ -5,6 +5,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
   let moveMode = false, drag = null, gesture = null, penId = null;
   let pendingTouch = null, timer, suppressTouch = false;
   const touches = new Map(), dismissed = new Set();
+  const viewListeners=new Set();
   const listen = (element, name, fn) => element.addEventListener(name, fn, {signal});
 
   function mapping() {
@@ -31,6 +32,7 @@ export function createNavigation(canvas, paint, onChange, signal) {
   function show(time) {
     canvas.style.transform = 'translate(' + panX + 'px,' + panY + 'px) rotate(' + angle + 'rad) scale(' + zoom + ')';
     onChange?.(description());
+    for (const update of viewListeners) update();
     if (penId !== null) paint.reproject(mapping(), time);
   }
   // Keep the grabbed point on the page under the midpoint of the moving fingers.
@@ -92,6 +94,10 @@ export function createNavigation(canvas, paint, onChange, signal) {
     e.preventDefault();
     surface.setPointerCapture(e.pointerId);
     if (dismissed.size || (!moveMode && paint.dismissPanel?.()) || (!moveMode && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && paint.pickShortcut?.(e))) {
+      dismissed.add(e.pointerId);
+      return;
+    }
+    if (e.pointerType === 'touch' && !moveMode && (penId!==null || touches.size===1) && paint.constrainShape?.()) {
       dismissed.add(e.pointerId);
       return;
     }
@@ -182,6 +188,14 @@ export function createNavigation(canvas, paint, onChange, signal) {
   listen(document, 'visibilitychange', () => { if (document.hidden) interrupt(); });
   signal.addEventListener('abort', clearPending, {once: true});
   return {description, interrupt, mapping,
+    observeMapping(listener) {
+      const update=()=>listener(mapping());
+      const observer=new ResizeObserver(update);
+      observer.observe(surface);
+      viewListeners.add(update);
+      update();
+      return ()=>{observer.disconnect();viewListeners.delete(update);};
+    },
     allowsBrushCursor(e) {
       if (moveMode || drag || dismissed.has(e.pointerId)) return false;
       if (penId !== null) return e.pointerId === penId;

@@ -1,28 +1,28 @@
 import {trackBrushCursor} from './brush-cursor.js?v=37';
-import {ToolsPanel,brushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=70';
+import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=78';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=54';
 import {writeDeviceImage} from './clipboard.js?v=48';
 import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=57';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=70';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=73';
 import {defaultRubMedium,isPastel} from './pastel.js?v=54';
-import {ivoryBlack} from './pigments.js?v=71';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=71';
-import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=71';
-import {MixerPanel} from './mixer-panel.js?v=71';
+import {ivoryBlack} from './pigments.js?v=73';
+import {PigmentPanel,tiltControl} from './paint-controls.js?v=73';
+import {brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=73';
+import {MixerPanel} from './mixer-panel.js?v=80';
 import {LayerPanel} from './layer-panel.js?v=69';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=69';
 import {RegionSelect} from './rectangle-select.js?v=27';
-import {TransformControls} from './transform-controls.js?v=27';
+import {TransformControls} from './transform-controls.js?v=75';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=71';
-import {FilePanel} from './file-panel.js?v=71';
+import {startStudio} from './brush.js?v=80';
+import {FilePanel} from './file-panel.js?v=78';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 72';
+const release = 'Stage 81';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -103,6 +103,7 @@ function App({initialBrush}) {
   useEffect(()=>saveBrushLists(lists),[lists]);
   useEffect(()=>bindToolKeys(window,()=>tools.current),[]);
   openPanel.current = open;
+  const mixerLayout=useRef({}), [mixerParked,setMixerParked]=useState(false);
   const fileButton = useRef(null), mixerButton = useRef(null);
   const [transform, setTransform] = useState(null);
   const [clipBusy,setClipBusy]=useState(false), [clipMessage,setClipMessage]=useState('');
@@ -186,6 +187,8 @@ function App({initialBrush}) {
     }
   };
 
+  const workspaceSettings=useRef(null);
+  workspaceSettings.current={showCursor,sidebarSide,lists};
   const lastBrushRecord = useRef(null), recordSignature = useRef(null);
   const firstStrokeHere = useRef(true);
   useEffect(() => {
@@ -198,6 +201,29 @@ function App({initialBrush}) {
     engine.current = startStudio(surface, layers, {
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; cursorTracker.current?.refresh(); },
       flowing: setFlowing,
+      brushSettings:()=>lastBrushRecord.current,
+      workspaceSettings:()=>({...workspaceSettings.current,mixerLayout:{...mixerLayout.current}}),
+      restoreWorkspace:settings=>{
+        if (typeof settings.showCursor==='boolean') setShowCursor(settings.showCursor);
+        if (['left','right','none'].includes(settings.sidebarSide)) setSidebarSide(settings.sidebarSide);
+        if (settings.lists) setLists(normalizeBrushLists(settings.lists));
+        if (settings.mixerLayout) {
+          const layout={};
+          for (const key of ['x','y','width','height']) {
+            if (Number.isFinite(settings.mixerLayout[key])) layout[key]=settings.mixerLayout[key];
+          }
+          if (settings.mixerLayout.parked===true) layout.parked=true;
+          mixerLayout.current=layout;
+          setMixerParked(!!layout.parked);
+        }
+      },
+      restoreBrush:record=>{
+        const b=brushSetup(record);
+        actions.current={...b.actions}; setBrush(b.brush);setAction(b.action);setSizes(b.sizes);setGrip(b.grip);setGrade(b.grade);
+        const studio=engine.current;
+        studio.setBrush(b.brush);studio.setAction(b.action);studio.setSize(b.sizes[sizeKey(b.brush)]);
+        studio.setCharcoalGrip(b.grip);studio.setGrade(b.grade);
+      },
       brushOpacity:setBrushOpacity,paint:setPaint,restoreTilt:(...args)=>tilt.current?.restore(...args),size: setDimensions, thickness: setThickness, color: setColor, layerBusy: setLayerBusy, layerError: setLayerError, selectionClosed:()=>setTransform(null),
       document: (restored,index,light,depth,stackOrder) => {
         setOrder(stackOrder);
@@ -218,7 +244,7 @@ function App({initialBrush}) {
       },
       pickShortcut: e => tools.current.quickPick(e),
       dismissPanel: () => {
-        if (!openPanel.current) return false;
+        if (!openPanel.current || (openPanel.current==='mixer' && mixerLayout.current.parked)) return false;
         if (openPanel.current==='startup') return true;
         openPanel.current = null;
         setOpen(null);
@@ -253,7 +279,7 @@ function App({initialBrush}) {
   useEffect(() => {
     const bar = toolbar.current;
     const panel = bar?.querySelector('.layers > .panel');
-    if (!panel) return;
+    if (!panel || panel.id==='mixer-panel') return;
     const trigger = panel.parentElement.querySelector('button');
     function positionPanel() {
       const bounds = bar.getBoundingClientRect();
@@ -372,7 +398,7 @@ function App({initialBrush}) {
     }
   }
   function closeView() { setOpen(null); viewButton.current?.focus(); }
-  const drawingSurface = status.kind === 'ready' && !open && !picking && !layerBusy && !regionTool && !removing && !transform;
+  const drawingSurface = status.kind === 'ready' && (!open || (open==='mixer' && mixerParked)) && !picking && !layerBusy && !regionTool && !removing && !transform;
   const cursorEnabled = drawingSurface && showCursor;
   useEffect(()=>{
     if (!cursorEnabled || !cursorNode.current) return;
@@ -614,7 +640,7 @@ function App({initialBrush}) {
           h('button',{type:'button',ref:mixerButton,className:'layers-button',disabled:status.kind!=='ready',
             'aria-expanded':open==='mixer','aria-controls':'mixer-panel',
             onClick:()=>setOpen(open==='mixer' ? null : 'mixer')},'Mixer'),
-          open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,loadColor:isChinaMarker?null:loadMixedColor,
+          open==='mixer' && status.kind==='ready' && h(MixerPanel,{studio:engine.current,sheet,lightAngle,layout:mixerLayout.current,park:()=>{mixerLayout.current.parked=true;setMixerParked(true);},loadColor:isChinaMarker?null:loadMixedColor,
             close:()=>{setOpen(null);mixerButton.current?.focus();}}))),
       h('div',{className:'toolbar-group bar-canvas',role:'group','aria-label':'Canvas and layers'},
         h('div', {className: 'layers layer-picker'}, h('button', {type: 'button', ref: layersButton, className: 'layers-button',
@@ -638,7 +664,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=72');
+  const {openBenchmark}=await import('./benchmark.js?v=81');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

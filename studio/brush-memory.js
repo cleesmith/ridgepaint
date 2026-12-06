@@ -1,6 +1,6 @@
-import {isMediaTip} from './media-brushes.js?v=70';
+import {isMediaTip} from './media-brushes.js?v=73';
 import {isPastel} from './pastel.js?v=54';
-import {freshPaint, validPigment} from './pigments.js?v=71';
+import {freshPaint, validPigment} from './pigments.js?v=73';
 import {graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
 const defaultSizes = {paint:18, wash:80, waterBristle:99, inkPen:12, dipPen:100,

@@ -1,26 +1,28 @@
-import {openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=70';
+import {openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=73';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
-import {freshPaint, ivoryBlack} from './pigments.js?v=71';
+import {freshPaint, ivoryBlack} from './pigments.js?v=73';
 import {mapBounds} from './impasto.js?v=46';
 import {knifeSteps} from './knife-steps.js?v=17';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=69';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=70';
+import {createRenderer} from './gpu.js?v=80';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
-import {createNavigation} from './navigation.js?v=37';
-import {packPainting, closeImages} from './painting-file.js?v=71';
+import {trackShape} from './shape-assist.js?v=74';
+import {createNavigation} from './navigation.js?v=80';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=78';
+import {closeImages} from './painting-file.js?v=78';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=37';
 import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel.js?v=54';
-import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=70';
+import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=73';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
 
-import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=71';
+import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=73';
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
 
 function pigmentRGBA(hex) {
@@ -48,7 +50,7 @@ function dab(mark, destination, deposit, tipValue = mark.pressure ?? 0.5) {
 
 export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   const events = new AbortController();
-  let history = [], future = [], palette = [];
+  let baseline = [], history = [], future = [], palette = [], mixerUndo = [];
   let palettePrefs = null, brushHex = '#213029';
   let paint=initialBrush?.paint ?? freshPaint();
   let gravity=[0,0], flowTimer=null;
@@ -62,7 +64,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   const thumbnails = new Map();
   let thumbnailListener = null;
   let active = null, last = null, stroke = null, knifeAnchor = null;
-  let penSample = null;
+  let penSample = null, shapeHold = null;
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
@@ -91,7 +93,8 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   function historyState() {
     indexedArt = null;
-    wetSurface=history.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
+    const material=[...baseline,...history];
+    wetSurface=material.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
     piledLayers.clear();
     loadedLayers.clear();
     if (wetSurface) {
@@ -131,7 +134,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (settleTimer === null && pigmentLight !== lightDegrees) {
       pigmentLight = lightDegrees;
       for (const id of order) {
-        if (layerArt(id).some(edit => edit.pigment?.finish === 'Metallic')) {
+        if (layerArt(id).some(edit => edit.pigment?.finish === 'Metallic' || edit.clip?.lighting)) {
           repaintLayers.add(id);
           changed = true;
         }
@@ -140,11 +143,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     return changed;
   }
   function layerArt(id) {
-    indexedArt ??= indexLayerArt(history);
+    indexedArt ??= indexLayerArt(baseline.length ? baseline.concat(history) : history);
     return indexedArt.get(id) || [];
   }
   function imageOnLayer(id) {
-    if (!hasPaperFilm) return null;
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
   }
   function invalidateThumbnails() {
@@ -185,8 +187,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     return pixelGrid(image?.bitmap,pose,brushSize);
   }
   // GPU slots follow the current order. Undo history always addresses stable layer IDs.
-  function replayLayer(id, slot) {
+  function replayLayer(id, slot, omitTopWash=false, lamp=pigmentLight) {
     const art = washRuns(layerArt(id));
+    const omitted=omitTopWash ? washTail(art) : null;
     const target = placement?.layer === id && !placement.contents ? placement.pose : art.findLast(edit => edit.tool === 'transform')?.pose;
     let authored;
     for (const edit of art) {
@@ -203,10 +206,12 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         transform = changeOfPlacement(authored, target);
       }
       if (edit.tool === 'wetWash') {
+        if (edit===omitted) continue;
         renderer.drawWet(edit,slot,transform,edit.tiles.keys(),washField?.first===edit.group && id===selectedLayer && edit===washTail(art) && !transform);
         continue;
       }
-      renderer.draw({...edit, layer:slot}, 0, transform, edit===stroke);
+      const drawEdit=edit.clip?.lighting ? {...edit,clip:relitColor(edit.clip,lamp)} : edit;
+      renderer.draw({...drawEdit, layer:slot}, 0, transform, edit===stroke);
       edit.drawn = edit.marks.length;
     }
   }
@@ -258,7 +263,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     renderer.setSheet(sheet);
     if (reset) {
       renderer.clear();
-      order.forEach(replayLayer);
+      order.forEach((id,slot)=>replayLayer(id,slot));
     } else {
       for (const layer of repaintLayers) {
         const slot = order.indexOf(layer);
@@ -591,6 +596,11 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   function finish(time = performance.now()) {
     if (active === null) return;
+    if (shapeHold) {
+      shapeHold.finish(history.at(-1)===stroke);
+      if (shapeHold.snapped) readout=inputType==='pen'?'Pen':inputType==='touch'?'Finger':'Mouse / trackpad';
+      shapeHold=null;
+    }
     if (dryStroke) {
       if (stroke === history.at(-1)) dryStroke.finish();
       dryStroke = null;
@@ -688,8 +698,12 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const diameter = stroke.tool === 'airbrush' ? sprayDiameter(brushSize) : brushSize;
     const point = readPoint(event, map, diameter);
     if (inputType === 'pen') penSample = event;
+    if (shapeHold?.point(point)) return;
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
       : inputType === 'touch' ? 'Finger' : 'Mouse / trackpad';
+    paintPoint(point,event.type,event.pressure,time);
+  }
+  function paintPoint(point,type,pressure,time) {
     if (pixelTip) {
       pixelTip.sample(point,stroke.marks);
       dirty.add(stroke);
@@ -697,8 +711,8 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       return;
     }
     if (dryStroke) {
-      if (inputType === 'pen' && event.pressure === 0) point.pressure = 0;
-      if (event.type === 'pointerup' && last && inputType === 'pen') {
+      if (inputType === 'pen' && pressure === 0) point.pressure = 0;
+      if (type === 'pointerup' && last && inputType === 'pen') {
         point.pressure = last.pressure;
         point.angle = last.angle;
         point.tiltDegrees = last.tiltDegrees;
@@ -709,7 +723,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     }
     if (stroke.tool === 'airbrush') {
       // The nozzle stays round. Pressure meters the flow and gently widens the cone.
-      if (inputType === 'pen' && event.type === 'pointerup' && last) point.pressure = last.pressure;
+      if (inputType === 'pen' && type === 'pointerup' && last) point.pressure = last.pressure;
       point.major = point.minor = sprayRadius(diameter, point.pressure);
       point.angle = 0;
       last = point;
@@ -733,7 +747,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       return;
     }
     const rake = stroke.tool === 'rake';
-    if ((rake || stroke.load!==undefined) && inputType === 'pen' && event.type === 'pointerup' && last) {
+    if ((rake || stroke.load!==undefined) && inputType === 'pen' && type === 'pointerup' && last) {
       // A lift can report zero pressure at a new position. Keep the last contact footprint.
       point.pressure = last.pressure;
       point.major = last.major;
@@ -776,6 +790,17 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     }
     dirty.add(stroke);
     last = point;
+  }
+  // Replacing the current edit keeps one undo step and reuses the brush's normal
+  // tip, pigment, layer, and file representation. Drawing happens at most once per frame.
+  function redrawShape(points,name) {
+    if (!stroke || history.at(-1)!==stroke) return;
+    stroke.marks=[];stroke.drawn=0;last=null;
+    dryStroke=makeDryStroke(addDryMark,inputType);
+    if (stroke.tool==='pixel') pixelTip=gridForLayer();
+    for (const p of points) paintPoint(p,'pointermove',p.pressure,0);
+    repaintLayers.add(stroke.layer);
+    readout=name;requestFrame();
   }
   function cancelFinger() {
     if (active === null || inputType !== 'touch') return;
@@ -855,6 +880,11 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     }
     dryStroke = makeDryStroke(addDryMark, inputType);
     if (brushKind === 'pencil') stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
+    // Holds deposit or move real material with these tools. Preserve those gestures.
+    if (action==='paint' && !useWash && !isWaterBrush(brushKind) &&
+        !['knife','airbrush','thumbRub'].includes(brushKind)) {
+      shapeHold=trackShape(map.scale,redrawShape,event.shiftKey);
+    }
     if (!spotDry) history.push(stroke);
     sample(event, map);
     historyState();
@@ -872,7 +902,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (event.pointerId !== active) return;
     if (event.type === 'pointerup' && last) {
       const map = mapping(), point = map.toPaper(event.clientX, event.clientY);
-      if (Math.hypot(point.x - last.x, point.y - last.y) > .1) sample(event, map);
+      if (shapeHold?.snapped || Math.hypot(point.x - last.x, point.y - last.y) > .1) sample(event, map);
     }
     finish(event.timeStamp);
     requestFrame();
@@ -884,7 +914,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     sample(penSample, map, time);
     requestFrame();
   }
-  const view = createNavigation(canvas, {begin, move, end, reproject, cancelFinger, finish, dismissPanel:callbacks.dismissPanel, pickShortcut:callbacks.pickShortcut}, callbacks.view, events.signal);
+  listen(window,'keydown',e=>{if(e.key==='Shift')shapeHold?.shift(true);});
+  listen(window,'keyup',e=>{if(e.key==='Shift')shapeHold?.shift(e.shiftKey);});
+  const view = createNavigation(canvas, {begin, move, end, reproject, cancelFinger, finish,
+    constrainShape:()=>shapeHold?.secondFinger(), dismissPanel:callbacks.dismissPanel, pickShortcut:callbacks.pickShortcut}, callbacks.view, events.signal);
   function showSheet(next) {
     // Each stroke retains the surface it touched. Only the exposed ground changes.
     sheet = next;
@@ -1272,7 +1305,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       requestFrame();
     } finally { allocating = false; }
   }
-  async function replacePainting(project) {
+  async function replacePainting(project, openedFile=false) {
     stopFlow();
     if (allocating || placement) throw new Error('The canvas is busy. Try again.');
     const nextSize = project.size ?? letter;
@@ -1282,14 +1315,22 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     try {
       await provision(restoredOrder.length, nextSize);
       view.interrupt();
-      releaseImages(history); releaseImages(future);
+      releaseImages(baseline); releaseImages(history); releaseImages(future);
       stopWash();
       documentKey = {};
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       preparedFields.clear();
       clearTimeout(filmTimer); filmTimer=null; hasPaperFilm=false;
-      history = project.history; future = project.future; palette = project.palette ?? [];
-      palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint} : null;
+      baseline=openedFile ? project.history : [];
+      history=openedFile ? [] : project.history; future=openedFile ? [] : project.future;
+      palette=project.palette??[];mixerUndo=[];
+      for (const e of baseline) if (e.paperFilm?.remaining!==undefined) {
+        e.paperFilm.until=performance.now()+e.paperFilm.remaining; hasPaperFilm=true;
+      }
+      if (openedFile && project.workspace) callbacks.restoreWorkspace?.(project.workspace);
+      if (openedFile && project.brush) callbacks.restoreBrush?.(project.brush);
+      palettePrefs = project.mixer ? {mode:project.mixer.mode,paint:project.mixer.paint,
+        knifeAction:['scoop','spread'].includes(project.mixer.knifeAction) ? project.mixer.knifeAction : undefined} : null;
       brushOpacity=project.brushOpacity ?? 100;
       callbacks.brushOpacity?.(brushOpacity);
       paint=project.paint ?? {...freshPaint(),flatThickness:project.thickness};
@@ -1441,10 +1482,11 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     setPaint(next) {
       paint=next;setColor(next.current.color);callbacks.paint?.(paint);
     },
+    mixerPaper(sheet,angle) { return renderer.paperTile(sheet,angle); },
     mixerSettings() { return palettePrefs ??= {mode:'dab',paint:brushHex}; },
     openMixer(canvas) {
       if (!renderer) throw new Error('The mixer is still starting.');
-      return renderer.openMixer(canvas, palette);
+      return renderer.openMixer(canvas, palette, mixerUndo);
     },
     clearLayer() {
       if (!renderer || allocating || placement || fileOpen || active !== null || !layerArt(selectedLayer).length) return;
@@ -1486,13 +1528,71 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     },
     hasPainting() {
       const layer = layers[selectedLayer];
-      return paint.custom.length>0 || palette.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
+      return paint.custom.length>0 || palette.length > 0 || baseline.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
         Boolean(layer.name || layer.alphaLocked || !layer.visible || layer.opacity !== 100 || layer.mode !== 'normal');
     },
-    async exportFile(format) {
-      if (format === 'ridgepaint') {
-        return packPainting({size:docSize,brushOpacity:brushOpacity<100 ? brushOpacity : undefined,paint,layers,order,selectedLayer,mixer:palettePrefs ? {...palettePrefs,brush:brushHex} : undefined,palette:palette.length ? palette : undefined,sheet,lightDegrees,thickness,
-          rakeThickness:rakeThickness === defaultRakeThickness ? undefined : rakeThickness,view:view.snapshot(),history,future});
+    async exportFile(format,signal) {
+      if (format==='ridgepaint') {
+        const current=renderer, key=documentKey;
+        if (!current) throw new Error('The paint surface is still unavailable.');
+        if (lightInFlight) await lightInFlight;
+        signal?.throwIfAborted();
+        clearTimeout(settleTimer);settleTimer=null;
+        cancelAnimationFrame(frame);redrawRequested=true;render(0,true);
+        if (guideDrawn) requestFrame();
+        const ids=order.slice(), now=performance.now();
+        const settings={size:docSize,layers:ids.map((id,slot)=>id===slot || layers[id].name ? {...layers[id]} : {...layers[id],name:'Layer '+(id+1)}),selectedLayer:ids.indexOf(selectedLayer),
+          brushOpacity,brush:callbacks.brushSettings?.(),workspace:callbacks.workspaceSettings?.(),paint,sheet,lightDegrees,thickness,rakeThickness,
+          mixer:palettePrefs && {...palettePrefs,brush:brushHex},view:view.snapshot()};
+        async function capture(slot) {
+          if (renderer!==current || key!==documentKey) throw new Error('The painting changed during export.');
+          const id=ids[slot], art=layerArt(id);
+          if (!art.length) return {};
+          const image=art.find(e=>e.tool==='image');
+          if (image && art.every(e=>e===image || e.tool==='transform')) {
+            return {photo:{image:image.image,pose:art.findLast(e=>e.tool==='transform')?.pose}};
+          }
+          const tail=washTail(art), hasWash=tail?.tool==='wetWash';
+          const paper=filmOnLayer(id);
+          const film=paperMoisture(paper,now) ? {...paper,remaining:Math.min(paper.duration,paper.until-now)} : null;
+          let pixels;
+          if (hasWash) {
+            current.clear(slot);
+            try { replayLayer(id,slot,true);pixels=current.saveLayer(slot,true,signal); }
+            finally { current.clear(slot);replayLayer(id,slot); }
+          } else pixels=current.saveLayer(slot,false,signal);
+          const flags={wet:art.some(e=>(e.load!==undefined && e.thickness>0)||e.clip?.wet),
+            piled:piledLayers.has(id),loadedBristles:loadedLayers.has(id)};
+          const wash=hasWash ? {...tail,tiles:openWash(art,id,docSize).tiles} : undefined;
+          pixels=await pixels;
+          if (pixels && art.some(e=>e.pigment?.finish==='Metallic' || e.clip?.lighting)) {
+            const angle=pigmentLight%360,samples=[];
+            for (let lamp=0;lamp<360;lamp+=45) {
+              if (lamp===angle) continue;
+              signal?.throwIfAborted();
+              if (current!==renderer || key!==documentKey) throw new Error('The painting changed during export.');
+              let read;
+              try {
+                current.setLamp(lamp); current.clear(slot);replayLayer(id,slot,hasWash,lamp);
+                read=current.saveLampColor(slot,pixels,signal);
+              } finally { current.setLamp(pigmentLight);current.clear(slot);replayLayer(id,slot); }
+              const lit=await read, delta=new Uint8Array(pixels.width*pixels.height*3);
+              let changed=false;
+              for (let i=0,j=0;i<lit.length;i+=4) for (let k=0;k<3;k++,j++) {
+                delta[j]=lit[i+k]-pixels.color[i+k];changed ||= delta[j]!==0;
+              }
+              samples.push({angle:lamp,delta:changed ? delta : undefined});
+            }
+            if (samples.some(s=>s.delta)) pixels.lighting={angle,samples};
+          }
+          return {pixels,flags,wash,film};
+        }
+        async function capturePalette() {
+          if (palette.length===1 && palette[0].board) return palette[0].board;
+          const board=await current.openMixer(null,palette);
+          try {return await board.snapshot();} finally {board.close();}
+        }
+        return packSnapshot(settings,capture,palette.length ? capturePalette : null,signal);
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
       const current = renderer;
@@ -1567,5 +1667,5 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       scheduleWash();
       requestFrame();
     },
-    dispose() { clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { shapeHold?.finish(false); shapeHold=null; clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(baseline); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

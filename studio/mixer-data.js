@@ -9,11 +9,18 @@ export const starterPaint = [
   {x:193, y:45, color:'#ce332a'}, {x:205, y:112, color:'#ffffff'}
 ];
 
-export function validPalette(log) {
+export function validPalette(log, allowBlade = true, allowOpaqueFilm = true) {
   const coord = (v, max) => Number.isInteger(v) && v >= 0 && v < max;
   return Array.isArray(log) && log.every(item => {
     if (!item || typeof item !== 'object') return false;
+    if ('opaqueFilm' in item && (!allowOpaqueFilm || item.opaqueFilm !== true || !['tap','fold'].includes(item.knife))) return false;
     if ('color' in item) return hexColor(item.color) && coord(item.x, boardWidth) && coord(item.y, boardHeight);
+    if ('knife' in item) {
+      if (!allowBlade) return false;
+      if (item.knife==='wipe') return true;
+      if (item.knife==='tap') return coord(item.x,boardWidth) && coord(item.y,boardHeight);
+      if (item.knife!=='fold') return false;
+    }
     const path = item.path;
     return Array.isArray(path) && path.length >= 4 && path.length % 2 === 0 &&
       path.every((value,i) => coord(value, i % 2 ? boardHeight : boardWidth));

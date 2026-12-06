@@ -16,6 +16,9 @@ const prefsKey = 'ridgepaint.brushes.v1';
 export function brushLists() {
   let stored;
   try { stored = JSON.parse(localStorage.getItem(prefsKey)); } catch {}
+  return normalizeBrushLists(stored);
+}
+export function normalizeBrushLists(stored) {
   const known = list => Array.isArray(list) ? [...new Set(list.filter(id => typeof id === 'string' && Object.hasOwn(names,id)))] : [];
   return {favorites:known(stored?.favorites), recent:known(stored?.recent).slice(0,5)};
 }

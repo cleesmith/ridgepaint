@@ -1,4 +1,4 @@
-import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=70';
+import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=73';
 
 // Wetness is composited for display only. Paint textures are read-only here.
 const shader = `

@@ -1,19 +1,19 @@
-import {createStrokeOpacity} from './stroke-opacity.js?v=70';
-import {createMixBoard} from './mixer-gpu.js?v=34';
-import {brushTip} from './brush-tip.js?v=70';
+import {createStrokeOpacity} from './stroke-opacity.js?v=73';
+import {createMixBoard} from './mixer-gpu.js?v=80';
+import {brushTip} from './brush-tip.js?v=73';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
-import {createSelectionRenderer} from './selection-gpu.js?v=70';
+import {createSelectionRenderer} from './selection-gpu.js?v=73';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=70';
-import {createWaxLayers} from './wax-layer.js?v=70';
-import {createWashRenderer} from './wash-gpu.js?v=70';
-import {createPaperGrain} from './paper.js?v=46';
-import {createWaterGuide} from './water-guide.js?v=70';
+import {createKnife} from './knife.js?v=73';
+import {createWaxLayers} from './wax-layer.js?v=73';
+import {createWashRenderer} from './wash-gpu.js?v=73';
+import {createPaperGrain,paperTileSize} from './paper.js?v=80';
+import {createWaterGuide} from './water-guide.js?v=73';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=70';
+import {mediaTips} from './media-brushes.js?v=73';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -94,14 +94,20 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, mode: f32) -> vec3f {
   return mix(back, blendColor(back, source, u32(mode)), coverage);
 }
 struct Stack { @location(0) pigment: vec4f, @location(1) height: f32 };
-fn layerColor(xy: vec2i) -> vec3f {
+fn paperColor(xy: vec2i) -> vec3f {
   var exposed = ground.rgb;
   let stock = i32(ground.a);
   if (stock != 3) {
     let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), stock, 0).rg * 2.0 - vec2f(1);
     exposed *= 1.0 + 0.13 * dot(slope, light.xy) - 0.012;
   }
-  let lower = paintOver(exposed, textureLoad(base, xy, 0), settings.x, settings.y);
+  return exposed;
+}
+@fragment fn paperSwatch(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  return vec4f(paperColor(vec2i(pos.xy)),1);
+}
+fn layerColor(xy: vec2i) -> vec3f {
+  let lower = paintOver(paperColor(xy), textureLoad(base, xy, 0), settings.x, settings.y);
   if (settings.z == 0.0) { return lower; }
   return paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
 }
@@ -245,6 +251,46 @@ export async function createRenderer(canvas, onLoss) {
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
     let lampAngle = 0;
     let shownSheet = null;
+    function setSheet(sheet) {
+      if (sheet === shownSheet) return;
+      if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
+      const hex = sheetColor(sheet);
+      const channels = hex.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255);
+      device.queue.writeBuffer(ground, 0, new Float32Array([...channels, papers[sheet.paper].code]));
+      shownSheet = sheet;
+    }
+    // The browser tiles this small rendering behind the transparent mixing palette.
+    let swatchPipeline, swatchGroup, swatchLight, cachedSwatch;
+    function paperTile(sheet, degrees) {
+      const key=sheet.paper+sheetColor(sheet)+degrees;
+      if (cachedSwatch?.key===key) return cachedSwatch.pending;
+      setSheet(sheet);
+      if (!swatchPipeline) {
+        swatchPipeline=device.createRenderPipeline({layout:'auto',vertex:fullScreen,
+          fragment:{module:mixModule,entryPoint:'paperSwatch',targets:[{format}]}});
+        swatchLight=uniform(16);
+        swatchGroup=device.createBindGroup({layout:swatchPipeline.getBindGroupLayout(0),entries:[
+          {binding:5,resource:{buffer:swatchLight}},{binding:6,resource:paper.view},{binding:7,resource:{buffer:ground}}
+        ]});
+      }
+      const angle=degrees*Math.PI/180;
+      device.queue.writeBuffer(swatchLight,0,new Float32Array([Math.cos(angle),Math.sin(angle),0,0]));
+      const tile=document.createElement('canvas');
+      tile.width=tile.height=paperTileSize;
+      const ctx=tile.getContext('webgpu');
+      ctx.configure({device,format,alphaMode:'opaque',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+      const encoder=device.createCommandEncoder();
+      const pass=encoder.beginRenderPass({colorAttachments:[{view:ctx.getCurrentTexture().createView(),
+        loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:1}}]});
+      pass.setPipeline(swatchPipeline);pass.setBindGroup(0,swatchGroup);pass.draw(3);pass.end();
+      device.queue.submit([encoder.finish()]);
+      const pending=new Promise((resolve,reject)=>tile.toBlob(blob=>{
+        if (blob) resolve(blob); else reject(new Error('Could not draw the Mixer paper.'));
+      })).finally(()=>ctx.unconfigure());
+      cachedSwatch={key,pending};
+      pending.catch(()=>{if (cachedSwatch?.pending===pending) cachedSwatch=null;});
+      return pending;
+    }
     device.queue.writeBuffer(page, 0, new Float32Array(size));
     const brushEntries = [
       {binding: 0, resource: {buffer: page}}, {binding: 1, resource: {buffer: ink}}, {binding: 2, resource: paper.view}
@@ -395,6 +441,59 @@ export async function createRenderer(canvas, onLoss) {
         return thumbnailReader(colors[slot]);
       },
       whenIdle() { return device.queue.onSubmittedWorkDone(); },
+      async saveLampColor(slot,rect,signal) {
+        const source=wax.has(slot) ? wax.ensure(slot).under : colors[slot];
+        const extent=[rect.width,rect.height];
+        const copy=device.createTexture({size:extent,format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+        try {
+          const encoder=device.createCommandEncoder();
+          encoder.copyTextureToTexture({texture:source,origin:[rect.x,rect.y]},{texture:copy},extent);
+          device.queue.submit([encoder.finish()]);
+          return await readPixels(device,copy,...extent,signal);
+        } finally { copy.destroy(); }
+      },
+      async saveLayer(slot,freeze,signal) {
+        const [width,height]=size;
+        const pair=wax.has(slot) ? wax.ensure(slot) : null;
+        let planes=[pair?.under??colors[slot],relief[slot]];
+        if (pair) planes.push(pair.wax);
+        const copies=[];
+        try {
+          // When omitting the live wash the caller restores it immediately after this copy.
+          if (freeze) {
+            const encoder=device.createCommandEncoder();
+            for (const src of planes) {
+              const t=device.createTexture({size:[width,height],format:src.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+              copies.push(t);encoder.copyTextureToTexture({texture:src},{texture:t},[width,height]);
+            }
+            device.queue.submit([encoder.finish()]);planes=copies;
+          }
+          const color=await readPixels(device,planes[0],width,height,signal);
+          const depth=await readPixels(device,planes[1],width,height,signal,[0,0],2);
+          const waxBytes=planes[2] ? await readPixels(device,planes[2],width,height,signal) : null;
+          const c=new Uint32Array(color.buffer), d=new Uint16Array(depth.buffer), w=waxBytes && new Uint32Array(waxBytes.buffer);
+          let left=width,right=-1,top=height,bottom=-1,hasDepth=false,hasWax=false;
+          for (let y=0;y<height;y++) for (let x=0,i=y*width;x<width;x++,i++) {
+            if (!c[i] && !d[i] && !w?.[i]) continue;
+            if (d[i]) hasDepth=true;
+            if (w?.[i]) hasWax=true;
+            left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=y;
+          }
+          if (right<left) return null;
+          const cols=right-left+1,rows=bottom-top+1;
+          function crop(data,bpp) {
+            if (cols===width && rows===height) return data;
+            const result=new Uint8Array(cols*rows*bpp);
+            for (let y=0;y<rows;y++) {
+              const off=((top+y)*width+left)*bpp;
+              result.set(data.subarray(off,off+cols*bpp),y*cols*bpp);
+            }
+            return result;
+          }
+          return {x:left,y:top,width:cols,height:rows,color:crop(color,4),
+            depth:hasDepth?crop(depth,2):null,wax:hasWax?crop(waxBytes,4):null};
+        } finally { for (const t of copies) t.destroy(); }
+      },
       readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
       async contentBounds(slot,region) {
         device.pushErrorScope('validation');
@@ -409,15 +508,8 @@ export async function createRenderer(canvas, onLoss) {
       preparePaste(slot,clip) { return checkedPatch(()=>selection.paste(slot,clip)); },
       readClip:selection.readClip,
       bitmapClip:selection.bitmapClip,
-      openMixer(canvas, log) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log); },
-      setSheet(sheet) {
-        if (sheet === shownSheet) return;
-        if (sheet.paper !== shownSheet?.paper) paper.generate(papers[sheet.paper].code);
-        const hex = sheetColor(sheet);
-        const channels = hex.slice(1).match(/../g).map(pair => parseInt(pair, 16) / 255);
-        device.queue.writeBuffer(ground, 0, new Float32Array([...channels, papers[sheet.paper].code]));
-        shownSheet = sheet;
-      },
+      openMixer(canvas, log, steps) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log, steps); },
+      setSheet, paperTile,
       clear(layer) {
         wax.drop(layer);
         wash?.clear(layer);
@@ -431,6 +523,11 @@ export async function createRenderer(canvas, onLoss) {
       retainStroke(marks) { opacity.retain(marks); waxOpacity?.retain(marks); dragPaint.retain(marks); },
       draw(stroke,start,transform=null,live=false) {
         const slot=stroke.layer, pencil=stroke.tool==='chinaMarker' && !stroke.action;
+        if (stroke.waxSnapshot) {
+          wax.ensure(slot);
+          wax.into(slot,true,()=>this.drawStroke(stroke,start,transform,false,opacity));
+          wax.combine(slot);return;
+        }
         if (pencil) wax.ensure(slot);
         if (!wax.has(slot)) return this.drawStroke(stroke,start,transform,live,opacity);
         if (stroke.tool==='cut' && !stroke.rect) return this.clear(slot);

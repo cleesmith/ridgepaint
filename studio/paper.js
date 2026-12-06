@@ -1,4 +1,5 @@
 // Red and green store slope for lighting. Blue stores tooth height and alpha stores fine surface grain for dry media.
+export const paperTileSize = 512;
 const paperShader = `
 @group(0) @binding(0) var<uniform> stock: u32;
 fn grainHash(cell: vec2u) -> f32 {
@@ -19,7 +20,7 @@ fn grain(uv: vec2f, cells: vec2u) -> f32 {
   return mix(mix(a,b,u.x), mix(c,d,u.x), u.y);
 }
 fn tooth(pixel: vec2f) -> f32 {
-  let uv = fract(pixel / 512.0);
+  let uv = fract(pixel / ${paperTileSize}.0);
   if (stock == 1u) {
     // Shallow, fine undulations of a compressed sheet.
     return 2.12 + 0.27 * (grain(uv, vec2u(66,73)) - 0.5)
@@ -57,7 +58,7 @@ export async function createPaperGrain(device, fullScreen) {
     fragment: {module: device.createShaderModule({code: paperShader}),
       entryPoint: 'makePaper', targets: [{format: 'rgba8unorm'}]}
   });
-  const texture = device.createTexture({size: [512, 512, 4], format: 'rgba8unorm',
+  const texture = device.createTexture({size: [paperTileSize, paperTileSize, 4], format: 'rgba8unorm',
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
   const view = texture.createView({dimension:'2d-array'});
   const generated = new Set();
