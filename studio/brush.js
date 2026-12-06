@@ -91,6 +91,47 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if(brushKind==='flat') return paint.flatThickness ?? 70;
     return brushKind==='rake' ? rakeThickness : thickness;
   }
+  async function hasCanvasContents() {
+    if (sheet.fill !== null) return true;
+    const current = renderer;
+    if (redrawRequested && current) { cancelAnimationFrame(frame); render(); }
+    for (const [slot,id] of order.entries()) {
+      if (!layerArt(id).length) continue;
+      // Include artwork on hidden and zero-opacity layers. If the GPU is
+      // reconnecting, protect any layer that still has drawing history.
+      if (!current || await current.contentBounds(slot)) return true;
+    }
+    return false;
+  }
+  let contentsTimer, contentsRevision=0;
+  function reportCanvasContents() {
+    if (disposed || !callbacks.canvasContents) return;
+    clearTimeout(contentsTimer);
+    const revision=++contentsRevision;
+    if (sheet.fill !== null) { callbacks.canvasContents(true); return; }
+
+    let hasEdits=false;
+    for (const id of order) {
+      const edit=layerArt(id).at(-1);
+      if (!edit) continue;
+      hasEdits=true;
+      // A normal paint stroke adds material. No GPU readback on the drawing path.
+      if (edit.color && edit.tool!=='knife' && !edit.action && !edit.alphaLocked && !edit.clearWater && !edit.spotDry &&
+          (edit===stroke || edit.marks?.length || edit.tiles?.size)) {
+        callbacks.canvasContents(true);
+        return;
+      }
+    }
+    callbacks.canvasContents(hasEdits);
+    if (hasEdits && active===null) {
+      // Cuts, erasing and transforms can leave an edited layer entirely blank.
+      // Protect it until the rendered contents are known, ignoring obsolete results.
+      contentsTimer=setTimeout(async()=>{
+        const hasPaint=await hasCanvasContents().catch(()=>true);
+        if (!disposed && revision===contentsRevision) callbacks.canvasContents(hasPaint);
+      },200);
+    }
+  }
   function historyState() {
     indexedArt = null;
     const material=[...baseline,...history];
@@ -105,6 +146,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       }
     }
     scheduleFilmExpiry();
+    reportCanvasContents();
     callbacks.history(history.length > 0 && active === null, future.length > 0 && active === null);
   }
   function scheduleFrame() {
@@ -1514,18 +1556,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (redrawRequested) { cancelAnimationFrame(frame); render(); }
       return Boolean(await renderer.contentBounds(order.indexOf(id)));
     },
-    async hasCanvasContents() {
-      if (sheet.fill !== null) return true;
-      const current = renderer;
-      if (redrawRequested && current) { cancelAnimationFrame(frame); render(); }
-      for (const [slot,id] of order.entries()) {
-        if (!layerArt(id).length) continue;
-        // Include artwork on hidden and zero-opacity layers. If the GPU is
-        // reconnecting, protect any layer that still has drawing history.
-        if (!current || await current.contentBounds(slot)) return true;
-      }
-      return false;
-    },
+    hasCanvasContents,
     hasPainting() {
       const layer = layers[selectedLayer];
       return paint.custom.length>0 || palette.length > 0 || baseline.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
@@ -1667,5 +1698,5 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       scheduleWash();
       requestFrame();
     },
-    dispose() { shapeHold?.finish(false); shapeHold=null; clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(baseline); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { clearTimeout(contentsTimer); shapeHold?.finish(false); shapeHold=null; clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(baseline); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

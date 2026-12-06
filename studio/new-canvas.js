@@ -37,6 +37,7 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
     h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:busy,onClick:openPainting},'Open .ridgepaint'),
       cancel && h('button',{type:'button',disabled:busy,onClick:cancel},'Cancel')),
+    h('p',null,'You can open Painter once while online, let it finish loading, and bookmark it. Later, open that bookmark in the same browser to paint offline.'),
     h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>{
       const file=e.target.files[0];
       e.target.value='';

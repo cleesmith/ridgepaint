@@ -16,13 +16,13 @@ import {blankLayer, layerName} from './layer-stack.js?v=69';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=75';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=80';
-import {FilePanel} from './file-panel.js?v=78';
+import {startStudio} from './brush.js?v=82';
+import {FilePanel} from './file-panel.js?v=83';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=37';
 
-const release = 'Stage 81';
+const release = 'Stage 83';
 function SidebarSlider({label, input}) {
   const [pointer, setPointer] = useState(null);
   useEffect(() => {
@@ -96,6 +96,7 @@ function App({initialBrush}) {
   const [open, setOpen] = useState('startup'), [paintingName,setPaintingName] = useState('Painting');
   const openPanel = useRef(null), toolsButton=useRef(null);
   const clearing = useRef(false);
+  const confirmedReload = useRef(false);
   const tools=useRef(null), pickingRead=useRef(false), lastPick=useRef(0);
   const [picking,setPicking]=useState(false);
   const sidebarPicker=useRef(null), pickFromSidebar=useRef(false);
@@ -198,7 +199,16 @@ function App({initialBrush}) {
   }, []);
   useEffect(() => {
     const surface = canvas.current;
+    function warnBeforeUnload(event) {
+      if (confirmedReload.current) return;
+      event.preventDefault();
+      event.returnValue=true;
+    }
     engine.current = startStudio(surface, layers, {
+      canvasContents:hasPaint=>{
+        if (hasPaint) window.addEventListener('beforeunload',warnBeforeUnload);
+        else window.removeEventListener('beforeunload',warnBeforeUnload);
+      },
       view: text => { if (viewReadout.current) viewReadout.current.textContent = text; cursorTracker.current?.refresh(); },
       flowing: setFlowing,
       brushSettings:()=>lastBrushRecord.current,
@@ -258,7 +268,10 @@ function App({initialBrush}) {
       input: text => { if (input.current) input.current.textContent = text; }
     }, initialBrush);
     tilt.current=tiltControl(engine.current,setTiltNotice);
-    return () => { tilt.current.dispose();engine.current.dispose(); };
+    return () => {
+      window.removeEventListener('beforeunload',warnBeforeUnload);
+      tilt.current.dispose();engine.current.dispose();
+    };
   }, []);
 
   useEffect(() => { engine.current?.view.setMoveMode(open === 'view'); }, [open]);
@@ -389,6 +402,7 @@ function App({initialBrush}) {
     try {
       const hasArt = await studio.hasCanvasContents().catch(() => true);
       if (!hasArt || window.confirm('Clear this painting? All layers and undo history will be discarded.')) {
+        confirmedReload.current = true;
         window.location.reload();
       }
     } finally {
@@ -664,7 +678,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=81');
+  const {openBenchmark}=await import('./benchmark.js?v=83');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();
