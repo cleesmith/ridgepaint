@@ -8,9 +8,9 @@ export function BookFields({book,change,lettering=false}) {
   try {size=dimensions(book);} catch {}
   function set(key,value) {change({...book,[key]:value});}
   return h('div',{className:'book-fields'},
-    h('label',null,'Final interior page count',h('input',{type:'number',step:1,min:24,max:830,required:true,
+    h('label',null,'Final interior page count of PDF',h('input',{type:'number',step:1,min:24,max:830,required:true,
       value:book.pages||'',onChange:e=>set('pages',Number(e.target.value))})),
-    h('label',null,'Interior ink and paper',h('select',{value:book.paper,onChange:e=>set('paper',e.target.value)},
+    h('label',null,'KDP: Interior ink and paper',h('select',{value:book.paper,onChange:e=>set('paper',e.target.value)},
       ...Object.entries(stocks).map(([id,[label]])=>h('option',{key:id,value:id},label)))),
     size && h('p',{className:'paper-dimensions'},size.printPages+' print pages · '+Number(size.spine.toFixed(5))+' in spine · '+Number(size.inches.toFixed(5))+' × 9.25 in'),
     size && stockWarning(book) && h('p',{className:'cover-warning'},stockWarning(book)),

@@ -94,10 +94,8 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
 .file-panel label { display: grid; gap: 4px; margin-top: 12px; }
 .file-panel input:is([type=text],[type=number]) { min-width: 0; padding: 7px 9px; border: 1px solid #c6cec3; border-radius: 6px; color: inherit; }
 .file-panel .pixel-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.file-panel .canvas-type { grid-template-columns: auto minmax(0,1fr); align-items:center; gap:8px; }
 .new-canvas input[type=number] { width: 100%; }
-.canvas-presets { display: flex; gap: 16px; }
-.file-panel .canvas-presets label { display: flex; align-items: center; gap: 5px; }
-.canvas-presets input { margin: 0; }
 .new-canvas-link { margin-top: 8px; }
 .file-actions { margin-top: 16px; }
 .file-actions > :is(button, a) { flex: 1; text-align: center; }
@@ -345,7 +343,6 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .text-actions { justify-content: flex-end; }
 .text-actions button { padding: .3rem .65rem; }
 
-.file-panel .canvas-presets { flex-wrap:wrap; gap:4px 12px; }
 .book-options,.cover-panel fieldset { margin:0; padding:0; border:0; min-width:0; }
 .cover-panel { width:min(390px,calc(100vw - 20px)); max-height:90dvh; overflow:auto; }
 .file-panel .cover-check,.file-panel .cover-checks label,.file-panel .cover-color { display:flex; align-items:center; gap:6px; }

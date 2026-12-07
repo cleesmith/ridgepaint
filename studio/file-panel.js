@@ -1,7 +1,7 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=88';
 import {stockWarning} from './paperback.js?v=88';
-import {NewCanvas} from './new-canvas.js?v=88';
+import {NewCanvas} from './new-canvas.js?v=90';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 

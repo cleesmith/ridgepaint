@@ -1,4 +1,4 @@
-import {BookFields,bookDefaults} from './cover-panel.js?v=88';
+import {BookFields,bookDefaults} from './cover-panel.js?v=90';
 import {h, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, printSize, validSize} from './sheet.js?v=18';
 
@@ -18,17 +18,16 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
     return h('label',null,label,h('input',{type:'number',inputMode:'numeric',step:1,min,max,
       value,required:true,disabled:busy,onChange:e=>setValue(e.target.value)}));
   }
-  function choice(value,label) {
-    return h('label',null,h('input',{type:'radio',name:'canvas-preset',value,checked:preset===value,
-      disabled:busy,onChange:()=>setPreset(value)}),label);
-  }
   return h('form',{className:'new-canvas',onSubmit:e=>{
     e.preventDefault();
     if(paperback) {if(!busy) create(null,null,book);return;}
     if (!busy && validSize(size) && (!max || Math.max(size.width,size.height) <= max)) create(size);
   }},
-    h('div',{className:'canvas-presets',role:'radiogroup','aria-label':'Canvas size'},
-      choice('letter','Letter'),choice('custom','Custom Size'),choice('paperback','Paperback Cover')),
+    h('label',{className:'canvas-type'},'Canvas type',
+      h('select',{value:preset,disabled:busy,onChange:e=>setPreset(e.target.value)},
+        h('option',{value:'letter'},'Letter'),
+        h('option',{value:'custom'},'Custom Size'),
+        h('option',{value:'paperback'},'Paperback Cover'))),
     paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book,change:setBook,lettering:true})),
     custom && h('div',{className:'pixel-fields'},field('Width (px)',width,setWidth,1,max),
       field('Height (px)',height,setHeight,1,max)),

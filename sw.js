@@ -1,20 +1,20 @@
 // Painter caches each release separately, within this deployment's scope.
 const APP_ROOT = self.registration.scope;
 const CACHE_PREFIX = 'ridgepaint-' + encodeURIComponent(new URL(APP_ROOT).pathname) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'stage-88-fb7548eafa61';
+const CACHE_NAME = CACHE_PREFIX + 'stage-90-798ca4c956ec';
 const INDEX = new URL('index.html', APP_ROOT).href;
 
 // Exact URLs used by this release, including the on-demand image worker.
 const PRECACHE = new Map([
   ["favicon.ico","sha256-zGreFAUNi4S97l/EFmMIThHLZEFInUKWQk76zkFxKSM="],
-  ["index.html","sha256-lmulEbWNj369urjQ1BFWPVLnLw3mz5km2t8yd+VD2VM= sha256-y+tACaZ10vcki6A1c4flUNriqcsy5dL5bv5sMSStsng="],
+  ["index.html","sha256-eg2DJ1kEKEGsYiO0QnOS1Oy1mYjL27hZm8IlHqQV4TA= sha256-gZ8RBImYwGUpMA/QMQEUPnN182T/0g7C0wwVfuBr7mM="],
   ["studio/airbrush.js?v=34","sha256-3PhI8QXDyg63tu2r/ssoPP1xyF3ah891+2sDqZSnPoI= sha256-UCd94DCFgYplpnCVU7x68b4AaUv1uBLCyJRCDC9NzX4="],
-  ["studio/app.js?v=88","sha256-oun8dTOAawUUe4L7xHSQR519X37mvLWpmV+2/1EMs74= sha256-GGTUWusMtAnYsx7wW98xs8+KkcJ38nd0VJJY52MzRWg="],
+  ["studio/app.js?v=90","sha256-Y05Yaz9Fo+eL77PePh7dO6uMcqpqiM9DJnayR/OMVZQ= sha256-DbWq7yVHDSUb5U7LYY2jM8QsKxrlLofY0L1mj3agGj4="],
   ["studio/background-controls.js?v=23","sha256-19JmJFhoy33IpZIqjr9fRmy9WAQNTwoF3QcFnAWFWGA= sha256-JbsADrU5BS+PUanR2XIV1ZeI2EBqsTUZUXOdjSd83vQ="],
   ["studio/background-gpu.js?v=34","sha256-sdxaYX8X44n4fM1pWvTO66gal++JXQlbadWZo44BpII= sha256-4HBsSAqKRSPZPxoY4A+i5u11w6m3d7jywQUjRJFHe6A="],
   ["studio/background-selection.js?v=23","sha256-a2DxgSasPsLJJqHLq2mQKzmUfR3oxPRAOa5dXzi20Tg= sha256-HvAAQQmZyj6hzxyIxnk6SvDH8KN3ijtx3JTQDCVSkgw="],
   ["studio/background-worker.js?v=23","sha256-ObswZvSwo523+J1SYYvBo7N5glz8dsVYZjiy5iMuzyo= sha256-PpgqBmAmWucAxMplEDuCzObQuGG9RFNb24MVzLGBYVs="],
-  ["studio/benchmark.js?v=88","sha256-vP1PLk/T8pQjVEMwYnPA2Dc9VfVuLmLgkIb7Dvh6CN8= sha256-93K/8OnkSca++xorggyvGLDt1Y1J7bFYmCDgWUxv5GQ="],
+  ["studio/benchmark.js?v=90","sha256-sYvpkAJO3Zs70jf684ddTzvOTzjrAfx/9kNt6ixTm+o= sha256-Pk+5qSUa2FEG45eUQBixK+uDSX4QdqiwcLVNTQ/Wl60="],
   ["studio/blend-modes.js?v=56","sha256-4s8CkLZht+Lit5RZ4UCuu/sZd4/vjtiFEfWACQiLx5g= sha256-dX96rJ2b/dUUzGmxnZRLawfm3HiVwB4Az8Fl8k6IGMs="],
   ["studio/brush-cursor.js?v=37","sha256-6DuowtKBPTQy9xdhVEFmozK8qowAIP4HAmlzXpcCTqM= sha256-B//d4a5WHcyFXwRCBdyR8ihaOfud28mreuQ+3niF+ig="],
   ["studio/brush-memory.js?v=85","sha256-RHlSfMVnv+P8y/U07YuHuYGYxpbsiPEoToXCBdh4y3c= sha256-eDm8m/0dJFepTnCzvnwLy3/WsQbnVUnxUoTyelLYnwo="],
@@ -22,10 +22,10 @@ const PRECACHE = new Map([
   ["studio/brush.js?v=88","sha256-KOFvpS82Hj0PvlPk946IcGpulQuaYuEhUBV/9A9JiHo= sha256-Qd+8h6qOkmhNLs5tNPYnlYLcosyX/bv3Slz05PAE4IE="],
   ["studio/charcoal.js?v=85","sha256-6ugs4pxN561F9YpTHQ3XA70+c7BBYahTqJ5ZJ2yb/0o= sha256-AYJkjmdcDOvZBmd1Mm3nWWVzWONKGhRC1h5YmuOXuqQ="],
   ["studio/clipboard.js?v=48","sha256-ZtTFLSW75TCTsQSAlWf2mjnlNborp4luervam7ill70= sha256-7Jfpjj4S9aT7PJpa21GnZdtSRuiTwAoEmRh0tg58ksE="],
-  ["studio/cover-panel.js?v=88","sha256-ljTH5bJsCK2FAsXduVvxU+9bXBvzbHWKPd5iA5fB4zQ= sha256-gXqgEP4F6o2sQZHe+MwQSMxT/BRbMwqJzMy8z4/m4hE="],
+  ["studio/cover-panel.js?v=90","sha256-oQ0FO+myGohmkoaxDWm8fkWB/eN8pagraUQscWjrXKc= sha256-2OXjfgKpQJKuX2fxve4D5HTRoW9ZZHBPl9TACqS59Kc="],
   ["studio/cover-reflow.js?v=88","sha256-LlxlAq9MNMSDLmxuZZM/KRRj64yNJO844V3yf2gwkBo= sha256-LEm2BLM/IpKj5TcDPDN0j6DwL6/j5sn/zx5+t7V1vuk="],
   ["studio/dry-stroke.js?v=85","sha256-VNQaLDjH5BtHz72dVKCfJh8tsF3SPE/oCYFNPO2wQYA= sha256-8/O+2sJeAZQZOMB9NTGbESEUFlqVZbp7EYBqt0DBGqo="],
-  ["studio/file-panel.js?v=88","sha256-lOiu74uxzcSHwZ+eqpZvAwoI1NkBruH8o6psW3nJW84= sha256-vH+bIjndsawsP9IdvvQF0EJrZExqffSE30t9SW5Q5LI="],
+  ["studio/file-panel.js?v=90","sha256-eofvHY6lreCZo/uHXrvKULrucAjP1Uz8NKGOLqol/Lo= sha256-D0RdTREl3xxyZJN2mTpLuX2tkv00TVMCKmGAc5Wq5I8="],
   ["studio/freehand.js?v=27","sha256-wSujemtJYeYKc3CmFcFfaSLG1GwFk4BGGizor7VN0Rg= sha256-B3ktCJh386PmevbcIhWyw/YDlt0p15unAHVmhjLVf6k="],
   ["studio/gpu.js?v=88","sha256-Ypyd3MXiPvIbNGAWaRQiki0qGiEfWsSPihlqS0F7m5I= sha256-uFneLsbor3x+kXHHRkMgNnxBoS3Cy2WfCkeKEtQBhmU="],
   ["studio/image-files.js?v=50","sha256-znZpKRAoghZhvogfQGD6whJsOakd8L1W+ljDR8T8SlA= sha256-sg84uwIac8/PGYebi/T3UM+ZumtIlx6wLHGUUE/YJKQ="],
@@ -45,7 +45,7 @@ const PRECACHE = new Map([
   ["studio/mixer-panel.js?v=80","sha256-xf+xUbA7Xfx+ZnKXGunUFEWfRLneuYOl99wqQ9XXxJY= sha256-FiQob+HNZoAvfk5HwkxZGDBqeKE539ag3hg6HT8h4PQ="],
   ["studio/mixer-window.js?v=80","sha256-+4+in7nX2lkEzo4bTgfg6443ZXZQPXl2LahHtLBLNYk= sha256-uC0K9LK0Q9sCieKyEQGXiS9tCtwkV5OU6emoM9mkmKQ="],
   ["studio/navigation.js?v=80","sha256-ZoadIUsxnTZZCmLwP4DA1oAyFRqYh06XjF6zFh2nBLU= sha256-LawC9flqCdH8beQAL4b96zIdCCbIJLvHcJpQWjQOa0o="],
-  ["studio/new-canvas.js?v=88","sha256-FvkLIcPEpmBYsArUW1EgofrcrrjOtHsej2JQlX/SliI= sha256-k0Riim4sKrWTro0ZIxGR0HwVbKFCeDl782H1Mvm/ggg="],
+  ["studio/new-canvas.js?v=90","sha256-yQNlw2bsvnmtWbtCFwT/tt4K2Wmn9n7tpy8XgFIrIvY= sha256-rDAhzzjS/eHYn/gpgBmmVpEU7rZuOe353CHOlcReGfI="],
   ["studio/paint-controls.js?v=85","sha256-RN2ee8IaV7b5NOjZ86fO+W8UMAlhG77IqZIoU84NsSA= sha256-uOL6RIW4ZhsYh6SukHiWSJ5cqnRjz1J/lO0nDf9GEAQ="],
   ["studio/painting-file.js?v=88","sha256-78qcEX1yQlsCeA5xjOZjg7IY0Z2+qnY10N/vEb+8lac= sha256-/SVuFtlOYaLXC9vN9DPm2YyfII5FJVgsIs6ML+jbeVY="],
   ["studio/painting-snapshot.js?v=88","sha256-bjyBx749WOcTGXNFY/WDTbP6Fb0t54peplNKElUNy14= sha256-xvrnbk7HTS4ddeL9zN4fTmJ0wJbxUe3LBfgDvwrJTa8="],
@@ -62,7 +62,7 @@ const PRECACHE = new Map([
   ["studio/shape-assist.js?v=74","sha256-2vJlEdb69GRgYAbt2+IjSIp+N6N3+wEqShm/Rg6tU00= sha256-dSOorE0hDwJqPcHYb+aZa/ZftpF47Z0kHbqQi2iwZlg="],
   ["studio/sheet.js?v=18","sha256-wLDfzv1ny6edktmvq/MwOSrSHub+PsFB8gq00n/Lp2A= sha256-onSuBBREdkWQFNjIEUDZGCBG7geiZjl6FfRgNWSOivQ="],
   ["studio/stroke-opacity.js?v=85","sha256-bPqhq3DlcVSJaxs2b0eKfbDXlQKB048hpetZjWts2jQ= sha256-jIWDwMqlP94E8hyRvxa2tQhBN75krTSwHlKWnSEJr8U="],
-  ["studio/studio.css?v=88","sha256-Wijqn6HdAHdJySmVVsoOa00Xo/pyshzfhAN1V6KADZs= sha256-7KewDlT1d9cdgjS/DhI0jMW44Xc5NAwBc+H9ZJfI1ZQ="],
+  ["studio/studio.css?v=89","sha256-NqxiCMGGjzCCe62qQwc0GzQEv5WpdJSHefHihB4ZdY4= sha256-AYeouExJILok+RUKjuL5Nh2/cjJo4eVfMcnfeLLBEIo="],
   ["studio/text-controls.js?v=87","sha256-ubC9wMEOQyrlCfto+ibqPKL+0lwz1Mj/inSCOcUWyEI= sha256-bSyCKqaI8nVILZfxmkQjtvI0Y6VJ+oU0MsTztoTW9+A="],
   ["studio/thumbnail-gpu.js?v=34","sha256-hY3/wLm7kEbRyPXZiGN8Ahu2MyScatnRYP8Huxnga5c= sha256-JZ5j/DTOgkgSp3pquelEflrLmfeCLWj4JWRmDpCfFsY="],
   ["studio/tool-keys.js?v=85","sha256-x+n8NXpFyGystW5kTcrl1Xab/7qKkBVX+4u+FEDOlJI= sha256-oOQv9LqXHd0ATd7tnklW1fGQlVUFh78a6e7h5q/kvQE="],

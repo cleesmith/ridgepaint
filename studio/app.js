@@ -19,13 +19,13 @@ import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=87';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {startStudio} from './brush.js?v=88';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=88';
-import {FilePanel} from './file-panel.js?v=88';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=90';
+import {FilePanel} from './file-panel.js?v=90';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 88';
+const release = 'Stage 90';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -730,7 +730,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=88');
+  const {openBenchmark}=await import('./benchmark.js?v=90');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();
