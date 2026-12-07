@@ -296,7 +296,8 @@ export function createSelectionRenderer(device, size, colors, relief) {
       return {width,height,color,depth:null};
     } finally { texture.destroy(); }
   }
-  function paste(slot,clip) {
+  let snapshotPipeline;
+  function paste(slot,clip,snapshotPixels=false) {
     pastePipeline ??= pipelineFor(true);
     const extent=[clip.width,clip.height], textures=[];
     const attachments=[colors[slot],relief[slot]].map(texture=>({view:texture.createView(),loadOp:'load',storeOp:'store'}));
@@ -308,9 +309,19 @@ export function createSelectionRenderer(device, size, colors, relief) {
         if (data) device.queue.writeTexture({texture},data,{bytesPerRow:clip.width*bytes},extent);
       }
       const drawQuad=place(pastePipeline,textures,clip);
+      // Stored relief is already at document resolution. Filtering even an
+      // identity placement can round the height of a thin knife ridge.
+      let drawExact;
+      if (snapshotPixels && clip.depth) {
+        snapshotPipeline ??= pipelineFor(true,'restoreCutout');
+        drawExact=place(snapshotPipeline,textures,clip,false);
+      }
       return {dispose,draw(pose) {
+        const aligned=pose.angle===0 && pose.scale===1 && pose.scaleY===1 &&
+          Number.isInteger(pose.x-clip.width/2) && Number.isInteger(pose.y-clip.height/2);
+        const draw=aligned && drawExact ? drawExact : drawQuad;
         const encoder=device.createCommandEncoder(),pass=encoder.beginRenderPass({colorAttachments:attachments});
-        drawQuad(pass,pose);pass.end();device.queue.submit([encoder.finish()]);
+        draw(pass,pose);pass.end();device.queue.submit([encoder.finish()]);
       }};
     } catch(error) { dispose(); throw error; }
   }

@@ -40,7 +40,7 @@ export function ToolsPanel({brush, action, choose, changeAction, lists, favorite
     h('div',{className:'tools-head'},h('strong',null,'Tools'),
       h('button',{type:'button',onClick:close,'aria-label':'Close Tools',title:'Close Tools (F3)'},'×')),
     brush!=='thumbRub' && buttons('Brush actions',['paint','erase','smudge'].map((id,i)=>[
-      ['Paint','Erase','Smudge'][i],()=>changeAction(id),brush!=='knife' && action===id,brush==='knife'])),
+      ['Paint','Erase','Smudge'][i],()=>changeAction(id),action===id,brush==='knife' && id==='smudge'])),
     h('div',{className:'media-families'},...groups.map(([title,items,tint])=>buttons(title,brushes(Object.keys(items)),tint))),
     h('details',{className:'brush-lists tinted-group',style:{'--group-tint':'#f3e6c9'}},h('summary',null,'Favorites & recent'),
       h('button',{type:'button',onClick:favorite,'aria-pressed':starred},

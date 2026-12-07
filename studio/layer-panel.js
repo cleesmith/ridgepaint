@@ -5,6 +5,8 @@ import {layerName} from './layer-stack.js?v=69';
 import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
+  editText: 'M3 5h18m-9 0v15m-4 0h8',
+  rasterize: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   rename: 'm4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4',
   up: 'M12 20V4m-7 7 7-7 7 7',
   down: 'M12 4v16m-7-7 7 7 7-7',
@@ -34,12 +36,13 @@ function selectName(input) {
   }
 }
 
-export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onSelectContents, onRegion, onPaste, onBackground, onClose}) {
+export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onEditText, onSelectContents, onRegion, onPaste, onBackground, onClose}) {
   const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
   const expanded = actionsFor === selected;
   const active = layers[selected];
+  const textLayer=Boolean(studio?.textOnLayer(selected));
   const canDry=ready && active.visible && studio?.hasWetWatercolor(selected);
   useEffect(() => {
     if (ready && studio) return showLayerThumbnails(list.current,studio);
@@ -124,6 +127,8 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     else if (name === 'rectangle' || name === 'freehand') onRegion(name);
     else if (name === 'contents') onSelectContents();
     else if (name === 'transform') onTransform();
+    else if (name === 'editText') onEditText();
+    else if (name === 'rasterize') studio.rasterizeText();
     else if (name === 'background') onBackground();
     else if (name === 'clear') studio.clearLayer();
     else studio.changeLayer(name);
@@ -139,7 +144,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
 
   const rows = order.map(id => {
     const layer = layers[id], label = layerName(layer, id), current = id === selected;
-    const name = label + (studio?.hasImage(id) ? ' · Image' : '');
+    const name = label + (studio?.textOnLayer(id) ? ' · Text' : studio?.hasImage(id) ? ' · Image' : '');
     return h('div',{key:id,ref:current ? selectedRow : null,className:'layer-row','data-current':current},
       h('button',{type:'button',className:'layer-thumb',title:'Select '+label,
         'aria-label':'Select '+label,'aria-pressed':current,onClick:()=>{
@@ -166,23 +171,24 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
         icon(layer.visible ? 'visible' : 'hidden')));
   }).reverse();
   const actions = [
+    ...(textLayer ? [['editText','Edit text',!active.visible],['rasterize','Rasterize',!active.visible]] : []),
     ['rename','Rename',false],
     ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
     ['duplicate','Duplicate',false],
-    ['contents','Select',!active.visible || !active.opacity],
-    ['rectangle','Rectangle Select',!active.visible || !active.opacity],
-    ['freehand','Freehand Select',!active.visible || !active.opacity],
-    ['paste','Paste',!active.visible || !active.opacity || active.alphaLocked],
+    ['contents','Select',textLayer || !active.visible || !active.opacity],
+    ['rectangle','Rectangle Select',textLayer || !active.visible || !active.opacity],
+    ['freehand','Freehand Select',textLayer || !active.visible || !active.opacity],
+    ['paste','Paste',textLayer || !active.visible || !active.opacity || active.alphaLocked],
     ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
-    ['background','Remove Background',!active.visible || active.alphaLocked],
+    ['background','Remove Background',textLayer || !active.visible || active.alphaLocked],
     ['delete','Delete',false],
     ['clear','Clear',false]
   ];
   return h('section',{ref:panel,id:'layers-panel',className:'panel','aria-label':'Layers',onKeyDown:close},
     h('div',{ref:list,className:'layer-list',role:'group','aria-label':'Layer list, '+order.length+' layers'},...rows),
     h('div',{className:'layer-water',role:'group','aria-label':'Watercolor'},
-      h('button',{type:'button',disabled:!ready || !active.visible,onClick:()=>studio.wetLayer()},'Wet the Layer'),
-      h('button',{type:'button',disabled:!ready || !order.some(id=>layers[id].visible),onClick:()=>studio.wetAllVisible()},'Wet All Visible'),
+      h('button',{type:'button',disabled:!ready || !active.visible || textLayer,onClick:()=>studio.wetLayer()},'Wet the Layer'),
+      h('button',{type:'button',disabled:!ready || !order.some(id=>layers[id].visible && !studio?.textOnLayer(id)),onClick:()=>studio.wetAllVisible()},'Wet All Visible'),
       h('button',{type:'button',disabled:!canDry,onClick:()=>studio.dryWatercolor()},'Dry the Layer')),
     h('button',{type:'button',className:'add-layer',disabled:!ready,onClick:()=>action('add')},'Add Layer'),
     expanded && h('div',{ref:tray,id:'layer-action-tray',role:'group','aria-label':'Actions for '+layerName(active, selected)},

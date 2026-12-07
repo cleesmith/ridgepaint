@@ -1,7 +1,7 @@
-import {readSnapshot,snapshotSignature} from './painting-snapshot.js?v=78';
+import {readSnapshot,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=87';
 import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=73';
 import {freehandRegion} from './freehand.js?v=27';
-import {validStudioPaint,validPigment} from './pigments.js?v=73';
+import {validStudioPaint,validPigment} from './pigments.js?v=85';
 import {validPalette, mixerModes, hexColor, starterPaint} from './mixer-data.js?v=77';
 import {modeIndex} from './blend-modes.js?v=56';
 import {minScale, maxScale} from './layer-placement.js?v=24';
@@ -9,8 +9,8 @@ import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=50';
 
 import {isWaterBrush,validWaterFlow} from './watercolor.js?v=57';
-import {isFlatOil, isMediaTip} from './media-brushes.js?v=73';
-import {isPastel} from './pastel.js?v=54';
+import {isFlatOil, isMediaTip} from './media-brushes.js?v=85';
+import {isPastel} from './pastel.js?v=85';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
 const actionSignature = 'RIDGEPT4';
@@ -32,7 +32,7 @@ const clearLayerSignature = 'RIDGEPTU';
 const waxSignature = 'RIDGEPTV';
 const mixerKnifeSignature = 'RIDGEPTW';
 const opaqueFilmSignature = 'RIDGEPTX';
-const signatures = [snapshotSignature, opaqueFilmSignature, mixerKnifeSignature, waxSignature, clearLayerSignature, roundOilSignature, opaqueWatercolorSignature, thumbRubSignature, wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
+const signatures = [snapshotSignature,textSnapshotSignature, opaqueFilmSignature, mixerKnifeSignature, waxSignature, clearLayerSignature, roundOilSignature, opaqueWatercolorSignature, thumbRubSignature, wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
 
 
 
@@ -98,7 +98,7 @@ export async function unpackPainting(blob, maxDimension) {
   expect(offset <= blob.size);
   const p = JSON.parse(await blob.slice(12,offset).text());
   expect(p && validSize(p.size));
-  if (header===snapshotSignature) {
+  if (header===snapshotSignature || header===textSnapshotSignature) {
     const project=await readSnapshot(blob,p,offset,maxDimension);
     project.view=readView(project.view);
     return project;

@@ -3,10 +3,13 @@ import {boardWidth,boardHeight,hexColor,mixerModes} from './mixer-data.js?v=77';
 import {tileSide,tileSpan,tileX,tileY,wetEdges} from './wash-field.js?v=73';
 import {validSize,papers} from './sheet.js?v=18';
 import {modeIndex} from './blend-modes.js?v=56';
-import {validStudioPaint} from './pigments.js?v=73';
+import {validStudioPaint} from './pigments.js?v=85';
 import {openImage} from './image-files.js?v=50';
 import {minScale,maxScale} from './layer-placement.js?v=24';
 
+import {validLettering} from './lettering.js?v=87';
+
+export const textSnapshotSignature='RIDGEPTZ';
 export const snapshotSignature='RIDGEPTY';
 const text=new TextEncoder(), cells=tileSide*tileSide;
 const boardBytes={color:boardWidth*boardHeight*4,height:boardWidth*boardHeight*2,body:boardWidth*boardHeight*8,blade:32};
@@ -49,7 +52,7 @@ export async function packSnapshot(settings, capture, palette, signal) {
     signal?.throwIfAborted();
     const {pixels,photo,wash,film,flags}=await capture(slot);
     const surface={flags};
-    if (photo) surface.photo={image:await store(photo.image.blob,false),pose:photo.pose};
+    if (photo) surface.photo={image:await store(photo.image.blob,false),pose:photo.pose,text:photo.image.text};
     if (pixels) {
       const {x,y,width,height,color,depth,wax}=pixels;
       surface.pixels={x,y,width,height,color:await store(color)};
@@ -81,7 +84,7 @@ export async function packSnapshot(settings, capture, palette, signal) {
   }
   const meta=text.encode(JSON.stringify({...settings,surfaces,board}));
   const header=new Uint8Array(12);
-  header.set(text.encode(snapshotSignature));new DataView(header.buffer).setUint32(8,meta.length,true);
+  header.set(text.encode(surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature));new DataView(header.buffer).setUint32(8,meta.length,true);
   return new Blob([header,meta,...parts],{type:'application/octet-stream'});
 }
 
@@ -133,7 +136,14 @@ export async function readSnapshot(blob,p,start,maxDimension) {
         check(!pose || (Number.isFinite(pose.x) && Number.isFinite(pose.y) && between(pose.scale,minScale,maxScale) &&
           between(pose.scaleY??pose.scale,minScale,maxScale) && between(pose.angle,-Math.PI,Math.PI)));
         const part=block(image);check(!image.gzip && image.bytes===part.size);
-        history.push({tool:'image',layer,image:await openImage(part,p.size),marks:[],drawn:0});
+        const lettering=s.photo.text;
+        check(lettering===undefined || validLettering(lettering));
+        const decoded=await openImage(part,lettering ? null : p.size);
+        history.push({tool:'image',layer,image:decoded,marks:[],drawn:0});
+        if (lettering) {
+          check(!maxDimension || Math.max(decoded.bitmap.width,decoded.bitmap.height)<=maxDimension);
+          decoded.text=lettering;
+        }
         if (pose) history.push({tool:'transform',layer,pose});
       }
       if (s.pixels) {
@@ -144,7 +154,7 @@ export async function readSnapshot(blob,p,start,maxDimension) {
         for (const name of ['wet','piled','loadedBristles']) check(flags[name]===undefined || typeof flags[name]==='boolean');
         const clip={width:w,height:h,color:await read(pix.color,w*h*4),depth:pix.depth?await read(pix.depth,w*h*2):null,
           wet:!!flags.wet,piled:!!flags.piled,loadedBristles:!!flags.loadedBristles};
-        history.push({tool:'paste',layer,clip,pose,marks:[],drawn:0});
+        history.push({tool:'paste',snapshotPixels:true,layer,clip,pose,marks:[],drawn:0});
         if (pix.wax) history.push({tool:'paste',waxSnapshot:true,layer,clip:{width:w,height:h,color:await read(pix.wax,w*h*4)},pose,marks:[],drawn:0});
         if (pix.lighting) {
           const {angle,samples}=pix.lighting;

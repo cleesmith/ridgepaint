@@ -20,7 +20,12 @@ export function validPigment(p) {
 }
 export function validStudioPaint(p) {
   const percent = v => v===undefined || Number.isInteger(v) && v>=0 && v<=100;
-  return p && percent(p.water) && percent(p.inkWater) && percent(p.tiltAmount) && validPigment(p.current) && Array.isArray(p.custom) && p.custom.every(validPigment) &&
+  return p && percent(p.knifeThickness) && percent(p.knifeLoad) && percent(p.knifePressure) &&
+    (p.knifeAngle===undefined || Number.isInteger(p.knifeAngle) && Math.abs(p.knifeAngle)<=180) &&
+    (p.knifeFollowTilt===undefined || typeof p.knifeFollowTilt==='boolean') &&
+    (p.knifeShape===undefined || ['number10','flexible'].includes(p.knifeShape)) &&
+    (p.knifeContact===undefined || ['back','edge'].includes(p.knifeContact)) &&
+    percent(p.water) && percent(p.inkWater) && percent(p.tiltAmount) && validPigment(p.current) && Array.isArray(p.custom) && p.custom.every(validPigment) &&
     (p.flatThickness===undefined || Number.isInteger(p.flatThickness) && p.flatThickness>=0 && p.flatThickness<=100) &&
     Number.isInteger(p.load) && p.load>=0 && p.load<=100 &&
     (p.tiltAngle===undefined || Number.isInteger(p.tiltAngle) && p.tiltAngle>=0 && p.tiltAngle<=359) &&

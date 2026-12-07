@@ -1,4 +1,4 @@
-import {createDryStroke} from './dry-stroke.js?v=37';
+import {createDryStroke} from './dry-stroke.js?v=85';
 
 // The shader receives 1 for the hardest lead through 4 for the softest.
 export const graphiteGrades = ['2H', 'HB', '2B', '6B'];

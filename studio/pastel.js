@@ -1,4 +1,4 @@
-import {createDryStroke} from './dry-stroke.js?v=37';
+import {createDryStroke} from './dry-stroke.js?v=85';
 
 export const isPastel = tool => tool === 'chalk' || tool === 'oilPastel';
 

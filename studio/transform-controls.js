@@ -148,6 +148,7 @@ export function TransformControls({session, name, release, finish, copySelection
       clipMessage && h('span',{role:'status'},clipMessage),
       h('button',{type:'button',disabled:clipBusy || session.locked,'aria-label':'Rotate layer left 15 degrees',onClick:()=>turn(-15)},'Left 15°'),
       h('button',{type:'button',disabled:clipBusy || session.locked,'aria-label':'Rotate layer right 15 degrees',onClick:()=>turn(15)},'Right 15°'),
+      session.lettering && h('button',{type:'button',onClick:()=>turn(90),'aria-label':'Rotate text clockwise 90 degrees'},'Turn 90°'),
       !session.locked && h('span',{className:'rotation-angle',ref:readout,title:'Rotation angle'}),
       h('div',{className:'transform-actions'},
         h('button',{type:'button',disabled:clipBusy,onClick:()=>finish(false)},'Cancel'),

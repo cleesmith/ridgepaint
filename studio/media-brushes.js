@@ -1,6 +1,6 @@
 // These numbers identify each brush in the shared WebGPU tip shader.
 import {isWaterBrush} from './watercolor.js?v=57';
-import {createDryStroke} from './dry-stroke.js?v=37';
+import {createDryStroke} from './dry-stroke.js?v=85';
 
 export const mediaTips = {wash:4, inkPen:5, expressOil:6, waterBristle:7, dipPen:10, roundOil:11, chinaMarker:12};
 export const defaultInkWater = 50;

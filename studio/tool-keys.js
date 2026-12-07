@@ -3,12 +3,18 @@ export function bindToolKeys(target, getTools) {
   let held=null;
   function down(e) {
     if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey ||
-        e.target?.closest?.('input,textarea,select,[contenteditable="true"],dialog')) return;
+        e.target?.closest?.('input,textarea,[contenteditable="true"],dialog')) return;
     const tools=getTools(), key=e.key.toLowerCase();
     if (!tools.available || (tools.picking && key!=='escape')) return;
+    if (tools.brush==='knife' && !tools.open && !tools.picking && (key==='[' || key===']')) {
+      e.preventDefault();
+      tools.turnKnife(key==='[' ? -5 : 5);
+      return;
+    }
+    if (e.target?.closest?.('select')) return;
     if (!['f3','escape','e','s','i','m','t'].includes(key)) return;
     if (key==='escape' && !tools.open && !tools.picking) return;
-    if ((key==='e' || key==='s') && tools.fixedAction) return;
+    if (((key==='e' || key==='s') && tools.fixedAction) || (key==='s' && tools.brush==='knife')) return;
     if ((key==='m' || key==='t') && !tools.selectable) return;
     e.preventDefault();
     if (e.repeat || held) return;

@@ -1,6 +1,6 @@
 import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=46';
 import {wetShader} from './wet-paint.js?v=17';
-import {brushTip} from './brush-tip.js?v=73';
+import {brushTip} from './brush-tip.js?v=84';
 
 // Each step reads the active layer, writes a small patch, then copies the patch back.
 // Trace pigment and thickness through the same continuous blade movement.
@@ -38,6 +38,80 @@ struct Transfer {
   @location(1) height: f32,
 };
 ${impastoShader}
+// The back spreads a continuous raised film. The cutting edge lays down a
+// narrow roll that skips the hollows in a lightly touched mountain face.
+fn bladeGrain(p: vec2f) -> f32 {
+  let base=vec2u(max(floor(p),vec2f(0)));
+  let f=fract(p);
+  let t=f*f*(3.0-2.0*f);
+  return mix(mix(pastelNoise(base),pastelNoise(base+vec2u(1,0)),t.x),
+             mix(pastelNoise(base+vec2u(0,1)),pastelNoise(base+vec2u(1,1)),t.x),t.y);
+}
+fn bladeRim(local:vec2f,flex:bool,bendStrength:f32) -> f32 {
+  let bend=select(0.0,bendStrength*(1.0-local.x*local.x),flex);
+  let y=local.y-bend;
+  // The #10 has a straight cutting edge and a clipped nose; the flexible
+  // knife has a pointed leaf-shaped face and bows away from the stroke.
+  let angular=max(max(abs(local.x),abs(y)),(-local.x+0.40*y)/1.12);
+  let leaf=max(abs(local.x),length(vec2f(local.x,y/max(0.18,0.76+0.34*local.x))));
+  return select(angular,leaf,flex);
+}
+@fragment fn layBlade(v: PatchVertex) -> Transfer {
+  let step=steps[v.stepIndex];
+  let pixel=v.pos.xy+step.origin;
+  let pos=vec2i(pixel);
+  let here=paintAt(pos);
+  let axis=step.tip.zw;
+  let side=vec2f(-axis.y,axis.x);
+  let relative=pixel-step.center;
+  let local=vec2f(dot(relative,axis),dot(relative,side))/step.tip.xy;
+  let p=step.pressure;
+  let flex=ink.flexibleBlade>0.5;
+  let edge=ink.bladeEdge>0.5;
+  let travel=dot(step.delta,side)/max(0.001,length(step.delta));
+  let alongStep=vec2f(dot(step.delta,axis),dot(step.delta,side))/step.tip.xy;
+  let aa=clamp(max(length(dpdx(local)),length(dpdy(local)))*0.5,0.01,0.38);
+  var face=0.0;
+  // Integrate contact during travel so consecutive imprints form one moving face.
+  for (var i=0; i<4; i++) {
+    let at=local+alongStep*((f32(i)+0.5)*0.25);
+    let rim=bladeRim(at,flex,0.22*p*travel);
+    face+=0.25*(1.0-smoothstep(select(0.72,0.90,edge)-aa,1.0+aa,rim));
+  }
+  if (face<=0.0 || (step.alphaLocked>0.5 && here.color.a==0.0)) { return here; }
+
+  if (step.wet<0.0) {
+    let scrape=1.0-exp(-step.deposit*face*(0.40+1.7*p));
+    return Transfer(here.color*(1.0-scrape),here.height*(1.0-scrape));
+  }
+  let sheet=max(originalPaperPoint(pixel),vec2f(0));
+  let stock=textureLoad(paperSurface,vec2i(vec2u(sheet)%textureDimensions(paperSurface)),ink.stock,0);
+  var grip=1.0;
+  if (edge) {
+    // A roll catches actual high spots in the existing impasto. Coarser
+    // breakup and paper tooth also leave gaps when starting on flat paint.
+    let end=vec2i(textureDimensions(heightField))-1;
+    let offset=vec2i(round(side*clamp(step.tip.x*0.12,2.0,8.0)));
+    let near=0.5*(textureLoad(heightField,clamp(pos+offset,vec2i(0),end),0).r+
+                  textureLoad(heightField,clamp(pos-offset,vec2i(0),end),0).r);
+    let ridge=clamp((here.height-near)*0.09,-0.14,0.14);
+    let q=vec2f(sheet.x+0.57*sheet.y,sheet.y);
+    let tooth=mix(0.5,stock.b,ink.toothStrength);
+    let peaks=0.43*bladeGrain(q/vec2f(7.5,12.0))+0.22*bladeGrain(q/3.1)+0.23*tooth+0.12*stock.a+ridge;
+    let threshold=0.63-0.57*p;
+    grip=smoothstep(threshold-0.045,threshold+0.065,peaks);
+  }
+  let dose=step.deposit*face*grip;
+  let cover=(1.0-exp(-dose*(3.8+2.8*p)))*ink.optics.x;
+  let tint=materialColor(ink.rgb,local,axis);
+  let locked=step.alphaLocked>0.5;
+  let alpha=select(here.color.a+(1.0-here.color.a)*cover,here.color.a,locked);
+  let rgb=here.color.rgb*(1.0-cover)+tint*cover*select(1.0,here.color.a,locked);
+  let relief=select(1.65,2.7+1.3*grip,edge);
+  return Transfer(vec4f(rgb,alpha),here.height+ink.thickness*dose*relief*select(1.0,here.color.a,locked));
+}
+
+
 @fragment fn pushPaint(v: PatchVertex) -> Transfer {
   let step = steps[v.stepIndex];
   let pixel = vec2f(vec2i(v.pos.xy)) + step.origin;
@@ -190,6 +264,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   const brushBindings=[{binding:4,resource:{buffer:ink}},{binding:5,resource:paper}];
   const [knife,rub,smudge,bristles,loaded,tilt]=await Promise.all([makeProgram('pushPaint',[]),makeProgram('thumbRub',[]),
     makeProgram('smudgePaint',brushBindings),makeProgram('wetBristles',brushBindings,false),makeProgram('loadedBristles',brushBindings,false),makeProgram('tiltPaint',[],false)]);
+  const blade=await makeProgram('layBlade',brushBindings,false);
   const [carriedPaint, gather] = await Promise.all([
     makeProgram('paintWithPickup',brushBindings,false),
     makeProgram('gatherPigment',[],false,0)
@@ -226,7 +301,8 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   function push(stroke, start, transform, target = artwork, live = false) {
     const {size, colors, heights} = target;
     const dragging = stroke.action === 'smudge';
-    const brush = dragging || stroke.load !== undefined;
+    const applyingKnife = stroke.tool==='paletteKnife';
+    const brush = applyingKnife || dragging || stroke.load !== undefined;
     let load = null;
     if (stroke.carryPigment) {
       const continuing = start>0 && activeMarks===stroke.marks;
@@ -237,7 +313,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         device.queue.writeBuffer(load.buffers[0],0,emptyLoad);
       }
     }
-    const program = stroke.rubMedium !== undefined ? rub : load ? carriedPaint : dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
+    const program = applyingKnife ? blade : stroke.rubMedium !== undefined ? rub : load ? carriedPaint : dragging ? smudge : stroke.loadedBristles ? loaded : brush ? bristles : knife;
     const stride = brush ? 8 : 1;
     const marks = stroke.marks;
     const first = dragging ? Math.max(8, start) : start;
@@ -250,7 +326,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         const at = offset + i * stride;
         const mark = brush ? bristleStep(marks, at) : marks[at];
         let {x, y, dx, dy, radius, minor, axisX, axisY} = mark;
-        if (dx === 0 && dy === 0 && stroke.load === undefined) continue;
+        if (dx === 0 && dy === 0 && stroke.load === undefined && !applyingKnife) continue;
         if (transform) {
           const {a, b, tx, ty} = transform;
           const scale = Math.hypot(a, b);
@@ -269,7 +345,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         const spanX = brush ? halo + 1.18 * (Math.abs(axisX)*radius + Math.abs(axisY)*minor) : radius;
         const spanY = brush ? halo + 1.18 * (Math.abs(axisY)*radius + Math.abs(axisX)*minor) : radius;
         // Both endpoints of a paint transfer must fit in the same output patch.
-        const carryReach = stroke.carryPaint ? Math.min(1, minor / Math.max(0.001, Math.hypot(dx,dy))) : 0;
+        const carryReach = applyingKnife ? 1 : stroke.carryPaint ? Math.min(1, minor / Math.max(0.001, Math.hypot(dx,dy))) : 0;
         const sweepX = brush ? -dx * carryReach : dx, sweepY = brush ? -dy * carryReach : dy;
         const left = Math.max(0, Math.floor(x + Math.min(0, sweepX) - spanX));
         const top = Math.max(0, Math.floor(y + Math.min(0, sweepY) - spanY));
@@ -279,6 +355,8 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         const base = regions.length * wordsPerStep;
         data.set([left,top,x,y,dx,dy,radius,Number(Boolean(stroke.alphaLocked))], base);
         data[base+14] = stroke.rubMedium !== undefined ? stroke.rubMedium / 100 : Number(Boolean(stroke.wet));
+        // The loaded blade uses this field for the fraction of paint scraped away.
+        if (applyingKnife && stroke.action==='erase') data[base+14]=-1;
         data[base+15] = stroke.softenRidges ? 2 : Number(Boolean(stroke.carryPaint));
         if (brush) data.set([radius,minor,axisX,axisY,mark.deposit,mark.pressure], base+8);
         regions.push({origin: [left, top], size: [right-left, bottom-top]});

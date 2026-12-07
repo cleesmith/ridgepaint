@@ -26,7 +26,8 @@ function affectedTiles(stroke,start,placement,width,height) {
     const cx=a*x-b*y+tx, cy=b*x+a*y+ty;
     const radius=knife ? marks[i].radius + 3.6*Math.hypot(marks[i].dx,marks[i].dy)
       : (wet ? 3 : 1.18)*Math.hypot(marks[i+2],marks[i+3]);
-    const pad=scale*radius+6;
+    const sweep=stroke.tool==='paletteKnife' && i>=8 ? Math.hypot(x-marks[i-8],y-marks[i-7]) : 0;
+    const pad=scale*(radius+sweep)+6;
     const left=Math.max(0,Math.floor((cx-pad)/tileSize)), top=Math.max(0,Math.floor((cy-pad)/tileSize));
     const right=Math.min(columns-1,Math.floor((cx+pad)/tileSize));
     const bottom=Math.min(Math.ceil(height/tileSize)-1,Math.floor((cy+pad)/tileSize));

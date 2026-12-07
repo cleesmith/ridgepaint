@@ -22,6 +22,8 @@ struct BrushPaint {
   optics: vec4f, // pigment coverage, metal, hue drift and lamp azimuth
   stock: u32,
   toothStrength: f32,
+  flexibleBlade: f32,
+  bladeEdge: f32,
 };
 struct PaintDab {
   @location(0) color: vec4f,

@@ -1,28 +1,29 @@
+import {drawLettering} from './lettering.js?v=87';
 import {openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=73';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
-import {freshPaint, ivoryBlack} from './pigments.js?v=73';
+import {freshPaint, ivoryBlack} from './pigments.js?v=85';
 import {mapBounds} from './impasto.js?v=46';
-import {knifeSteps} from './knife-steps.js?v=17';
+import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.js?v=85';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=69';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=80';
+import {createRenderer} from './gpu.js?v=85';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=78';
-import {closeImages} from './painting-file.js?v=78';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=87';
+import {closeImages} from './painting-file.js?v=87';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
-import {createCharcoal} from './charcoal.js?v=37';
-import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel.js?v=54';
-import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=73';
-import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=37';
+import {createCharcoal} from './charcoal.js?v=85';
+import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel.js?v=85';
+import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=85';
+import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=85';
 
-import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=73';
+import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=85';
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
 
 function pigmentRGBA(hex) {
@@ -63,7 +64,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   const repaintLayers = new Set();
   const thumbnails = new Map();
   let thumbnailListener = null;
-  let active = null, last = null, stroke = null, knifeAnchor = null;
+  let active = null, last = null, stroke = null;
   let penSample = null, shapeHold = null;
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
@@ -88,6 +89,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   function brushThickness() {
     if(brushKind==='chinaMarker' || isWaterBrush(brushKind) || brushKind==='inkPen' || brushKind==='dipPen') return 0;
     if(isFlatOil(brushKind)) return 42;
+    if(brushKind==='knife') return paint.knifeThickness ?? defaultKnife.thickness;
     if(brushKind==='flat') return paint.flatThickness ?? 70;
     return brushKind==='rake' ? rakeThickness : thickness;
   }
@@ -99,7 +101,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (!layerArt(id).length) continue;
       // Include artwork on hidden and zero-opacity layers. If the GPU is
       // reconnecting, protect any layer that still has drawing history.
-      if (!current || await current.contentBounds(slot)) return true;
+      if (textOnLayer(id) || !current || await current.contentBounds(slot)) return true;
     }
     return false;
   }
@@ -187,6 +189,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   function layerArt(id) {
     indexedArt ??= indexLayerArt(baseline.length ? baseline.concat(history) : history);
     return indexedArt.get(id) || [];
+  }
+  function textOnLayer(id) {
+    return layerArt(id)[0]?.image?.text;
   }
   function imageOnLayer(id) {
     return layerArt(id).findLast(edit => edit.tool === 'image')?.image;
@@ -480,7 +485,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   function preparePaper(allVisible) {
     if (!renderer || active!==null || allocating || fileOpen || placement) return;
-    const ids=allVisible ? order.filter(id=>layers[id].visible) : [selectedLayer].filter(id=>layers[id].visible);
+    const ids=(allVisible ? order : [selectedLayer]).filter(id=>layers[id].visible && !textOnLayer(id));
     if (!ids.length) return;
     stopFlow();
     stopWash();
@@ -653,17 +658,6 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       spray = null;
       sprayTimer = null;
     }
-    if (stroke.tool === 'knife' && stroke === history.at(-1)) {
-      if (last && knifeAnchor) knifeSteps(knifeAnchor, last, stroke.marks, true);
-      if (stroke.marks.length) {
-        dirty.add(stroke);
-        requestFrame();
-      } else {
-        history.pop();
-        dirty.delete(stroke);
-      }
-    }
-    knifeAnchor = null;
     // A tap has no travel direction. Print the flat tip at its contact angle.
     if (stroke === history.at(-1) && stroke.tufts && !stroke.marks.length && last) {
       stamp(last, last.minor * 0.55);
@@ -692,6 +686,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     scheduleWash();
   }
   function makeDryStroke(emit, pointerType) {
+    if (brushKind === 'knife') return createBladeStroke(emit,pointerType,paint,brushSize,brushAction,()=>paint);
     if (isMediaTip(brushKind)) return createMediaStroke(emit, brushKind, pointerType);
     if (brushKind === 'pencil') return createPencil(emit);
     if (brushKind === 'charcoal') return createCharcoal(emit, charcoalGrip, pointerType);
@@ -737,8 +732,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     requestFrame();
   }
   function sample(event, map, time = event.timeStamp) {
-    const diameter = stroke.tool === 'airbrush' ? sprayDiameter(brushSize) : brushSize;
-    const point = readPoint(event, map, diameter);
+    const point = readPoint(event, map, brushSize);
     if (inputType === 'pen') penSample = event;
     if (shapeHold?.point(point)) return;
     readout = inputType === 'pen' ? 'Pen tilt ' + point.tiltDegrees + '°'
@@ -766,7 +760,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (stroke.tool === 'airbrush') {
       // The nozzle stays round. Pressure meters the flow and gently widens the cone.
       if (inputType === 'pen' && type === 'pointerup' && last) point.pressure = last.pressure;
-      point.major = point.minor = sprayRadius(diameter, point.pressure);
+      point.major = point.minor = sprayRadius(sprayDiameter(brushSize), point.pressure);
       point.angle = 0;
       last = point;
       if (spray) spray(point, time);
@@ -780,12 +774,6 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         });
         sprayTimer = setInterval(() => spray(last, performance.now()), sprayInterval);
       }
-      return;
-    }
-    if (stroke.tool === 'knife') {
-      knifeAnchor = knifeAnchor ? knifeSteps(knifeAnchor, point, stroke.marks, false) : point;
-      last = point;
-      dirty.add(stroke);
       return;
     }
     const rake = stroke.tool === 'rake';
@@ -857,8 +845,13 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   function begin(event, map) {
     if (brushOpacity===0 || fileOpen || placement || allocating || !renderer || active !== null || !layers[selectedLayer].visible) return;
+    if (textOnLayer(selectedLayer)) {
+      callbacks.layerError?.('To paint on text, choose Layers › … › Rasterize, or add a paint layer.');
+      return;
+    }
     const thumb = brushKind === 'thumbRub';
-    const action = thumb ? 'smudge' : brushKind === 'knife' ? 'paint' : brushAction;
+    const action = thumb ? 'smudge' : brushAction;
+    if (brushKind==='knife' && action==='paint' && paint.knifeLoad===0) return;
     if (action === 'erase' && layers[selectedLayer].alphaLocked) return;
     if ((action !== 'paint' || layers[selectedLayer].alphaLocked) && !layerArt(selectedLayer).length) return;
     const {x, y} = map.toPaper(event.clientX, event.clientY);
@@ -877,7 +870,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     let tufts = 0;
     if (brushKind === 'flat') tufts = Math.max(1, Math.min(8, Math.round(brushSize / 5)));
     if (brushKind === 'rake') tufts = Math.max(2, Math.min(8, Math.round(brushSize / 7)));
-    const tool = thumb ? 'oilPastel' : brushKind;
+    const tool = thumb ? 'oilPastel' : brushKind === 'knife' ? 'paletteKnife' : brushKind;
     const strokeColor = tool === 'chinaMarker' ? waxBlack : brushColor;
     stroke = {tool, paper: sheet.paper, layer: selectedLayer, color: strokeColor, thickness: isPastel(tool) ? 0 : brushThickness(), tufts, marks: [], drawn: 0};
     if (thumb) stroke.rubMedium = paint.rubMedium ?? defaultRubMedium;
@@ -902,9 +895,13 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         stroke.carryPigment = true;
       }
     }
-    if(action==='paint' && !isPastel(brushKind) && !isMediaTip(brushKind) && !['knife','charcoal','pencil','pixel'].includes(brushKind) &&
+    if(action==='paint' && !isPastel(brushKind) && !isMediaTip(brushKind) && !['charcoal','pencil','pixel'].includes(brushKind) &&
         (paint.current.finish!=='Opaque' || paint.current.drift)) stroke.pigment={...paint.current};
-    if (brushKind === 'knife') stroke.wet = true;
+    if (tool==='paletteKnife') {
+      stroke.knifeShape=paint.knifeShape ?? defaultKnife.shape;
+      stroke.knifeContact=paint.knifeContact ?? defaultKnife.contact;
+      if (action==='paint') stroke.load=paint.knifeLoad ?? defaultKnife.load;
+    }
     if (action !== 'paint') stroke.action = action;
     if (layers[selectedLayer].alphaLocked) stroke.alphaLocked = true;
     if (useWash) {
@@ -1010,7 +1007,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   function reportLayerError(error) {
     if (!disposed) callbacks.layerError?.(error.message || 'The layer could not be changed.');
   }
-  function changeStack(action, image) {
+  function changeStack(action, image, pose) {
     if (allocating || placement) return;
     stopFlow();
     const layout = planLayerChange(action,order,selectedLayer,layers.length);
@@ -1027,6 +1024,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       }
       discardFuture();
       history.push(edit);
+      if (pose) {
+        edit.batch={};
+        history.push({tool:'transform',layer:layout.next,pose,batch:edit.batch});
+      }
       if (action==='duplicate') {
         const source=selectedLayer, last=washTail(layerArt(source));
         if (last?.tool==='wetWash' && last.wetNow) {
@@ -1133,7 +1134,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     view.interrupt();
     const initial = layerArt(layer).findLast(edit => edit.tool === 'transform')?.pose
       ?? initialPlacement(image.bitmap, docSize);
-    const session = {layer, bitmap: image.bitmap, pose: initial, mapping: view.mapping,
+    const session = {layer, lettering:Boolean(image.text), bitmap: image.bitmap, pose: initial, mapping: view.mapping,
       preview(pose) {
         if (placement !== session) return;
         session.pose = pose;
@@ -1159,6 +1160,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   async function startPlacement(source,region) {
     const current = renderer, layer = selectedLayer, slot = order.indexOf(layer);
     const pasting = Boolean(source);
+    if (textOnLayer(layer)) {
+      reportLayerError(new Error('Choose Transform to move text, or Rasterize to select its pixels.'));
+      return null;
+    }
     if (!current || allocating || placement || (fileOpen && !region) || !layers[layer].visible || !layers[layer].opacity) return null;
     if (pasting && layers[layer].alphaLocked) {
       reportLayerError(new Error('Turn off Alpha Lock to paste on this layer.'));
@@ -1319,6 +1324,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   async function removeBackground(seed, tolerance, signal) {
     const current = renderer, layer = selectedLayer;
+    if (textOnLayer(layer)) throw new Error('Rasterize the text layer before removing its background.');
     if (!current || allocating || placement || !layers[layer].visible || layers[layer].alphaLocked) {
       throw new Error('Choose a visible layer with Alpha Lock off.');
     }
@@ -1419,7 +1425,52 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   setColor(paint.current.color);
   callbacks.thickness?.(brushThickness());
   connect();
-  return {brushDepths:() => ({thickness,rakeThickness}), undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
+  async function writeText(spec, point) {
+    const current=renderer, key=documentKey, layer=selectedLayer;
+    if (!current || allocating || placement || (!point && !textOnLayer(layer))) throw new Error('Select an editable text layer.');
+    const image=await drawLettering(spec,docSize.dpi,current.maxDimension);
+    try {
+      if (disposed || renderer!==current || documentKey!==key || selectedLayer!==layer || allocating || placement)
+        throw new Error('The canvas changed. Try placing the text again.');
+      if (point) {
+        await changeStack('add',image,{x:Math.round(point.x-image.bitmap.width/2)+image.bitmap.width/2,
+          y:Math.round(point.y-image.bitmap.height/2)+image.bitmap.height/2,scale:1,angle:0});
+      } else {
+        const pose=layerArt(layer).findLast(e=>e.tool==='transform')?.pose ?? initialPlacement(imageOnLayer(layer).bitmap,docSize);
+        const batch={};
+        discardFuture();
+        history.push({tool:'image',layer,image,intoBlank:true,marks:[],drawn:0,batch},{tool:'transform',layer,pose,batch});
+        repaintLayers.add(layer);
+        historyState();
+        requestFrame();
+      }
+    } catch (error) { image.bitmap.close();throw error; }
+  }
+  async function rasterizeText() {
+    const current=renderer, key=documentKey, layer=selectedLayer, slot=order.indexOf(layer);
+    if (!current || !textOnLayer(layer) || allocating || placement || fileOpen) return;
+    allocating=true;
+    callbacks.layerBusy?.(true);
+    try {
+      if (redrawRequested) { cancelAnimationFrame(frame);render(); }
+      const clip=await current.saveLayer(slot,false);
+      if (disposed || renderer!==current || documentKey!==key || selectedLayer!==layer)
+        throw new Error('The canvas changed. Try rasterizing again.');
+      if (!clip) throw new Error('Move the lettering onto the canvas before rasterizing it.');
+      const pose={x:clip.x+clip.width/2,y:clip.y+clip.height/2,scale:1,scaleY:1,angle:0};
+      discardFuture();
+      history.push({tool:'paste',layer,clip,pose,intoBlank:true,snapshotPixels:true,marks:[],drawn:0});
+      repaintLayers.add(layer);
+      historyState();
+      requestFrame();
+    } catch (error) { reportLayerError(error); }
+    finally {
+      allocating=false;
+      if (!disposed) callbacks.layerBusy?.(false);
+      scheduleWash();
+    }
+  }
+  return {writeText,textOnLayer,rasterizeText,brushDepths:() => ({thickness,rakeThickness}), undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
     async pickColor(clientX,clientY) {
       const current=renderer, doc=documentKey;
       if (!current || disposed || allocating) throw new Error('The canvas is busy.');
@@ -1454,6 +1505,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         const cell = (pixelTip ?? gridForLayer()).footprint(point);
         tip = {...cell,major:cell.size/2,minor:(cell.height ?? cell.size)/2};
         shape = 'square';
+      } else if (brushKind==='knife') {
+        tip=drawing ? dryStroke.footprint : knifeFootprint(point,brushSize,e.pointerType,paint);
+        shape=paint.knifeShape==='flexible' ? 'leaf' : 'blade';
       } else {
         if (!drawing && e.pointerType === 'pen' && !e.buttons && (['chinaMarker','dipPen','inkPen'].includes(brushKind))) point.pressure = 1;
         if (!drawing && (hoverTool !== brushKind || hoverType !== e.pointerType || hoverGrip !== charcoalGrip)) {
@@ -1469,18 +1523,13 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         if (brushKind === 'flat' || brushKind === 'rake') {
           if (!drawing) tip.minor = bristleMinor(tip.minor,brushKind === 'rake');
           shape = 'flat';
-        } else if (brushKind === 'knife') {
-          const runs = drawing && stroke?.marks;
-          const step = runs && runs[runs.length-1];
-          const radius = Math.max(1.5,tip.major);
-          tip = {...tip,major:radius/1.18,minor:radius,angle:step ? Math.atan2(step.dy,step.dx) : 0};
         } else if (['expressOil','wash','charcoal','chalk'].includes(brushKind)) {
           shape = 'flat';
         } else if (brushKind === 'oilPastel') shape = 'soft-flat';
       }
       const center = map.toScreen(tip.x,tip.y);
       return {x:center.x-map.left,y:center.y-map.top,width:2*tip.major*map.scale,height:2*tip.minor*map.scale,
-        angle:tip.angle+map.angle,shape,action:brushKind === 'knife' ? 'smudge' : brushAction};
+        angle:tip.angle+map.angle,shape,action:brushAction};
     },
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },
@@ -1520,6 +1569,18 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       }
       history.push({tool:'dryWater',layer:selectedLayer,paperFilm:null,marks:[],drawn:0});
       historyState(); requestFrame(); scheduleWash();
+    },
+    turnKnife(degrees,relative=false) {
+      if (brushKind!=='knife' || !Number.isFinite(degrees)) return;
+      let angle = degrees;
+      if (relative) {
+        const held = dryStroke?.footprint;
+        const start = held ? Math.round(held.angle*180/Math.PI) : paint.knifeAngle ?? defaultKnife.angle;
+        angle = (start+degrees+540)%360-180;
+      }
+      paint={...paint,knifeAngle:Math.max(-180,Math.min(180,Math.round(angle))),knifeFollowTilt:false};
+      if (last && dryStroke) dryStroke.sample(last,brushSize);
+      callbacks.paint?.(paint);
     },
     setPaint(next) {
       paint=next;setColor(next.current.color);callbacks.paint?.(paint);
@@ -1672,7 +1733,8 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     setCharcoalGrip(grip) { charcoalGrip = grip; },
     setGrade(grade) { if (graphiteGrades.includes(grade)) pencilGrade = grade; },
     setThickness(value) {
-      if (brushKind==='flat') { paint={...paint,flatThickness:value};callbacks.paint?.(paint); }
+      if (brushKind==='knife') { paint={...paint,knifeThickness:value};callbacks.paint?.(paint); }
+      else if (brushKind==='flat') { paint={...paint,flatThickness:value};callbacks.paint?.(paint); }
       else if (brushKind === 'rake') rakeThickness = value;
       else thickness = value;
     },

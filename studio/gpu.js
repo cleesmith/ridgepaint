@@ -1,19 +1,19 @@
-import {createStrokeOpacity} from './stroke-opacity.js?v=73';
+import {createStrokeOpacity} from './stroke-opacity.js?v=85';
 import {createMixBoard} from './mixer-gpu.js?v=80';
-import {brushTip} from './brush-tip.js?v=73';
+import {brushTip} from './brush-tip.js?v=84';
 import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
 import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
-import {createSelectionRenderer} from './selection-gpu.js?v=73';
+import {createSelectionRenderer} from './selection-gpu.js?v=84';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=12';
-import {createKnife} from './knife.js?v=73';
+import {createKnife} from './knife.js?v=85';
 import {createWaxLayers} from './wax-layer.js?v=73';
 import {createWashRenderer} from './wash-gpu.js?v=73';
 import {createPaperGrain,paperTileSize} from './paper.js?v=80';
 import {createWaterGuide} from './water-guide.js?v=73';
 import {papers, sheetColor} from './sheet.js?v=18';
 
-import {mediaTips} from './media-brushes.js?v=73';
+import {mediaTips} from './media-brushes.js?v=85';
 
 const tipCodes = {charcoal: 1, chalk: 2, oilPastel: 3, ...mediaTips};
 
@@ -546,7 +546,7 @@ export async function createRenderer(canvas, onLoss) {
             // Bitmap pixels contain color, with no material information.
             this.coverWaxWithImage(stroke,transform);
           } else if (stroke.tool!=='knife' && stroke.tool!=='flow' && stroke.tool!=='dryWater' &&
-                     stroke.tool!=='waterRun' && !['wash','waterBristle','dipPen','inkPen','expressOil','roundOil','flat','rake'].includes(stroke.tool)) {
+                     stroke.tool!=='waterRun' && !['wash','waterBristle','dipPen','inkPen','expressOil','roundOil','flat','rake','paletteKnife'].includes(stroke.tool)) {
             // A dry color painted over wax also colors the exposed wax surface.
             paintPlane(true,{...stroke,alphaLocked:true});
           }
@@ -593,7 +593,7 @@ export async function createRenderer(canvas, onLoss) {
           return;
         }
         if (stroke.tool === 'paste') {
-          const patch=selection.paste(stroke.layer,stroke.clip);
+          const patch=selection.paste(stroke.layer,stroke.clip,stroke.snapshotPixels);
           try { patch.draw(stroke.pose); } finally { patch.dispose(); }
           return;
         }
@@ -652,8 +652,10 @@ export async function createRenderer(canvas, onLoss) {
         if (stroke.paper && !stroke.legacyContact && !stroke.action && stroke.tool !== 'pixel' && stock !== 3) {
           paint[21] = (stock === 1 ? 0.15 : 1.0) * (stroke.tool === 'chinaMarker' ? 0.55 : 1.0);
         }
+        paint[22] = Number(stroke.knifeShape==='flexible');
+        paint[23] = Number(stroke.knifeContact==='edge');
         device.queue.writeBuffer(ink, 0, paint);
-        if (stroke.load !== undefined) { dragPaint(stroke,start,transform,undefined,live); return; }
+        if (stroke.load !== undefined || stroke.tool==='paletteKnife') { dragPaint(stroke,start,transform,undefined,live); return; }
         if (stroke.action === 'smudge') { dragPaint(stroke, start, transform); return; }
         for (let offset = start; offset < stroke.marks.length; offset += batchSize * floatsPerDab) {
           const data = new Float32Array(stroke.marks.slice(offset, offset + batchSize * floatsPerDab));

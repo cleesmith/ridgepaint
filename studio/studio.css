@@ -114,6 +114,8 @@ canvas.pixel-tool { image-rendering: pixelated; }
 .drawing-surface canvas, .drawing-surface:active { cursor: none; }
 .brush-cursor { position:absolute; z-index:1; left:0; top:0; width:0; height:0; pointer-events:none; user-select:none; }
 .brush-outline { position:absolute; left:0; top:0; border-radius:50%; box-shadow:0 0 0 1px #161616,inset 0 0 0 1px white; }
+.brush-outline[data-shape="blade"] { border-radius:12% 20% 4% 38% / 24% 34% 12% 64%; }
+.brush-outline[data-shape="leaf"] { border-radius:72% 26% 32% 62% / 56% 50% 50% 56%; }
 .brush-outline[data-shape="square"] { border-radius:0; }
 .brush-outline[data-shape="flat"] { border-radius:24% / 32%; }
 .brush-outline[data-shape="soft-flat"] { border-radius:39%; }
@@ -326,3 +328,19 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .bench-panel textarea { display:block; width:100%; font:12px/1.4 ui-monospace,monospace; }
 .bench-panel textarea[hidden] { display:none; }
 .bench-surface { pointer-events:none; }
+
+.knife-angle { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; }
+.knife-angle input { box-sizing:border-box; width:4.25em; font:inherit; padding:0 2px; }
+
+@font-face { font-family: "Painter EB Garamond"; font-style: normal; font-weight: 400; src: url("./vendor/EBGaramond-Regular.ttf?v=87") format("truetype"); }
+@font-face { font-family: "Painter EB Garamond"; font-style: normal; font-weight: 700; src: url("./vendor/EBGaramond-Bold.ttf?v=87") format("truetype"); }
+.text-placement { cursor: text; }
+.text-editor { box-sizing: border-box; width: min(24rem,calc(100vw - 1.5rem)); max-height: 90dvh; padding: .9rem; color: #202622; background: #f8f9f5; border: 1px solid #adb9ae; border-radius: 7px; }
+.text-editor::backdrop { background: #1b261e32; }
+.text-editor form, .text-editor label { display: grid; gap: .3rem; }
+.text-editor form { gap: .7rem; }
+.text-editor textarea { box-sizing: border-box; width: 100%; font-size: 1.5rem; resize: vertical; }
+.text-options, .text-actions { display: flex; align-items: end; gap: .6rem; }
+.text-options input[type=number] { width: 5rem; }
+.text-actions { justify-content: flex-end; }
+.text-actions button { padding: .3rem .65rem; }

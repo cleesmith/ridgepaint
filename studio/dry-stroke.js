@@ -1,8 +1,6 @@
-const spacing = 0.32;
-
 // Measure travel in tip radii. This keeps a pass consistent as the tip turns,
 // the size changes, or a browser delivers more samples between display frames.
-export function createDryStroke(emit, contact) {
+export function createDryStroke(emit, contact, spacing = 0.32, directional = false) {
   let last = null;
   let carry = 0;
   return {
@@ -17,11 +15,14 @@ export function createDryStroke(emit, contact) {
       }
       const dx = next.x - last.x, dy = next.y - last.y;
       const delta = next.angle - last.angle;
-      const turn = Math.atan2(Math.sin(2 * delta), Math.cos(2 * delta)) / 2;
+      // A knife has a distinct nose and heel. A half turn can sweep paint in place.
+      const symmetry = directional ? 1 : 2;
+      const turn = Math.atan2(Math.sin(symmetry*delta), Math.cos(symmetry*delta)) / symmetry;
       const angle = last.angle + turn / 2;
       const c = Math.cos(angle), s = Math.sin(angle);
       const distance = Math.hypot((dx*c + dy*s) / ((last.major + next.major) / 2),
-        (-dx*s + dy*c) / ((last.minor + next.minor) / 2));
+        (-dx*s + dy*c) / ((last.minor + next.minor) / 2),
+        directional ? turn*(last.major+next.major)/(last.minor+next.minor) : 0);
       const total = carry + distance;
       const count = Math.floor(total / spacing);
       for (let i = 1; i <= count; i++) {
