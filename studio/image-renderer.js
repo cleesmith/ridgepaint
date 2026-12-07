@@ -1,6 +1,6 @@
 // Transform the original fitted bitmap directly. Repeated edits never resample a prior preview.
 const shader = `
-struct Placement { center: vec2f, xAxis: vec2f, paper: vec2f, aspect: f32, pad: f32 };
+struct Placement { center: vec2f, xAxis: vec2f, paper: vec2f, aspect: f32, xDirection: f32 };
 @group(0) @binding(0) var photo: texture_2d<f32>;
 @group(0) @binding(1) var photoSampler: sampler;
 @group(0) @binding(2) var<uniform> placement: Placement;
@@ -11,7 +11,7 @@ struct Vertex { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   let local = corners[i];
   let axis = placement.xAxis;
   let pixel = placement.center + axis * local.x + vec2f(-axis.y, axis.x) * placement.aspect * local.y;
-  return Vertex(vec4f(pixel / placement.paper * vec2f(2,-2) + vec2f(-1,1), 0, 1), local * 0.5 + vec2f(0.5));
+  return Vertex(vec4f(pixel / placement.paper * vec2f(2,-2) + vec2f(-1,1), 0, 1), vec2f(local.x * placement.xDirection, local.y) * 0.5 + vec2f(0.5));
 }
 @fragment fn imageColor(v: Vertex) -> @location(0) vec4f {
   return textureSample(photo, photoSampler, v.uv);
@@ -41,7 +41,7 @@ export async function createImageRenderer(device, size) {
     }
     const half = bitmap.width * pose.scale / 2;
     device.queue.writeBuffer(uniform,0,new Float32Array([pose.x,pose.y,half*Math.cos(pose.angle),
-      half*Math.sin(pose.angle),...size,bitmap.height/bitmap.width,0]));
+      half*Math.sin(pose.angle),...size,bitmap.height/bitmap.width,pose.flipX ? -1 : 1]));
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({colorAttachments:[{view:destination,loadOp:'load',storeOp:'store'}]});
     pass.setPipeline(pipeline); pass.setBindGroup(0,group); pass.draw(6); pass.end();

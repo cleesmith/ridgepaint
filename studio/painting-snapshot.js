@@ -5,11 +5,12 @@ import {validSize,papers} from './sheet.js?v=18';
 import {modeIndex} from './blend-modes.js?v=56';
 import {validStudioPaint} from './pigments.js?v=85';
 import {openImage} from './image-files.js?v=50';
-import {minScale,maxScale} from './layer-placement.js?v=24';
+import {minScale,maxScale} from './layer-placement.js?v=91';
 
 import {validLettering} from './lettering.js?v=87';
 
 import {dimensions,checkPhoto} from './paperback.js?v=88';
+export const mirrorSignature='RIDGEX01';
 export const coverSignature='RIDGEC01';
 export const textSnapshotSignature='RIDGEPTZ';
 export const snapshotSignature='RIDGEPTY';
@@ -95,7 +96,10 @@ export async function packSnapshot(settings, capture, palette, signal) {
   }
   const meta=text.encode(JSON.stringify({...settings,cover,surfaces,board}));
   const header=new Uint8Array(12);
-  header.set(text.encode(cover ? coverSignature : surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature));new DataView(header.buffer).setUint32(8,meta.length,true);
+  const signature = surfaces.some(s=>s.photo?.pose?.flipX) ? mirrorSignature
+    : cover ? coverSignature : surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature;
+  header.set(text.encode(signature));
+  new DataView(header.buffer).setUint32(8,meta.length,true);
   return new Blob([header,meta,...parts],{type:'application/octet-stream'});
 }
 
@@ -145,7 +149,8 @@ export async function readSnapshot(blob,p,start,maxDimension) {
       if (s.photo) {
         const {pose,image}=s.photo;
         check(!pose || (Number.isFinite(pose.x) && Number.isFinite(pose.y) && between(pose.scale,minScale,maxScale) &&
-          between(pose.scaleY??pose.scale,minScale,maxScale) && between(pose.angle,-Math.PI,Math.PI)));
+          between(pose.scaleY??pose.scale,minScale,maxScale) && between(pose.angle,-Math.PI,Math.PI) &&
+          (pose.flipX===undefined || typeof pose.flipX==='boolean')));
         const part=block(image);check(!image.gzip && image.bytes===part.size);
         const lettering=s.photo.text;
         check(lettering===undefined || validLettering(lettering));

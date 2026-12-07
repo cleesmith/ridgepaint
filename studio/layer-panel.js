@@ -179,7 +179,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['rectangle','Rectangle Select',textLayer || !active.visible || !active.opacity],
     ['freehand','Freehand Select',textLayer || !active.visible || !active.opacity],
     ['paste','Paste',textLayer || !active.visible || !active.opacity || active.alphaLocked],
-    ...((studio?.canTransformImage?.(selected) ?? studio?.hasImage(selected)) ? [['transform','Transform',!active.visible]] : []),
+    ['transform','Transform',!active.visible || (!active.opacity && !studio?.canTransformImage(selected))],
     ['background','Remove Background',textLayer || !active.visible || active.alphaLocked],
     ['delete','Delete',false],
     ['clear','Clear',false]

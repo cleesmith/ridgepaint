@@ -9,7 +9,7 @@ export function initialPlacement(bitmap, size = letter) {
   };
 }
 export function samePlacement(a, b) {
-  return a.x === b.x && a.y === b.y && a.scale === b.scale && (a.scaleY ?? a.scale) === (b.scaleY ?? b.scale) && a.angle === b.angle;
+  return a.x === b.x && a.y === b.y && a.scale === b.scale && (a.scaleY ?? a.scale) === (b.scaleY ?? b.scale) && a.angle === b.angle && Boolean(a.flipX) === Boolean(b.flipX);
 }
 
 // Map a stroke from the document coordinates in which it was drawn to the current placement.
@@ -47,7 +47,7 @@ export function boundsAfterPlacement(bounds, rect, pose, size) {
   if (left>=right || top>=bottom) return [Infinity,Infinity,-Infinity,-Infinity];
   const out=[Infinity,Infinity,-Infinity,-Infinity];
   for (const x of [left,right]) for (const y of [top,bottom]) {
-    const u=(x-cx)*pose.scale,v=(y-cy)*pose.scaleY;
+    const u=(x-cx)*pose.scale*(pose.flipX ? -1 : 1),v=(y-cy)*(pose.scaleY ?? pose.scale);
     const px=pose.x+c*u-s*v,py=pose.y+s*u+c*v;
     out[0]=Math.min(out[0],px);out[1]=Math.min(out[1],py);
     out[2]=Math.max(out[2],px);out[3]=Math.max(out[3],py);

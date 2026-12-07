@@ -1,5 +1,5 @@
 import {h, useEffect, useRef} from './vendor/react-ui.js';
-import {resizeFromCorner} from './layer-placement.js?v=24';
+import {resizeFromCorner} from './layer-placement.js?v=91';
 
 const corners = [[-1,-1],[1,-1],[-1,1],[1,1]];
 const degree = Math.PI / 180;
@@ -29,6 +29,7 @@ function placeHandle(handle, stem, center, height, angle, bounds, fixedMount) {
 
 export function TransformControls({session, name, release, finish, copySelection, clipBusy, clipMessage}) {
   const overlay = useRef(null), outline = useRef(null), drag = useRef(null), done = useRef(null);
+  const trace = useRef(null);
   const rotation = useRef(null), stem = useRef(null), readout = useRef(null);
 
   const handles = session.contents ? [...corners,[-1,0],[1,0],[0,-1],[0,1]] : corners;
@@ -43,6 +44,7 @@ export function TransformControls({session, name, release, finish, copySelection
     const height = session.bitmap.height * (t.scaleY ?? t.scale) * map.scale;
     box.style.height = height + 'px';
     box.style.transform = 'translate(-50%,-50%) rotate(' + (t.angle + map.angle) + 'rad)';
+    if (trace.current) trace.current.style.transform = t.flipX ? 'scaleX(-1)' : '';
     if (rotation.current) {
       placeHandle(rotation.current,stem.current,center,height,t.angle+map.angle,bounds,drag.current?.rotationMount);
       const degrees=Math.round(t.angle/degree*10)/10;
@@ -110,6 +112,12 @@ export function TransformControls({session, name, release, finish, copySelection
     if (session.locked || clipBusy || drag.current) return;
     setAngle(session.pose.angle + degrees*degree);
   }
+  function flipHorizontal() {
+    if (session.locked || clipBusy || drag.current) return;
+    const pose = session.pose;
+    // Reflect about the page's vertical axis through the selection center.
+    preview({...pose, angle:-pose.angle, flipX:!pose.flipX});
+  }
   function handleKey(e) {
     if (clipBusy || drag.current) return;
     if (e.key==='ArrowLeft' || e.key==='ArrowDown') turn(-1);
@@ -127,7 +135,7 @@ export function TransformControls({session, name, release, finish, copySelection
       onPointerUp:up,onPointerCancel:up,onLostPointerCapture:up},
       !session.locked && h('span',{className:'rotation-stem',ref:stem,'aria-hidden':true}),
       h('div',{className:'transform-outline',ref:outline,'aria-hidden':true},
-        session.bitmap.path && h('svg',{className:'freehand-trace',
+        session.bitmap.path && h('svg',{className:'freehand-trace',ref:trace,
           viewBox:[session.bitmap.x,session.bitmap.y,session.bitmap.width,session.bitmap.height].join(' '),
           preserveAspectRatio:'none'},
           h('polygon',{id:'selected-freehand-line',className:'trace-edge',points:session.bitmap.path.join(' ')}),
@@ -146,6 +154,7 @@ export function TransformControls({session, name, release, finish, copySelection
       session.copy && !session.pasting && h('button',{type:'button',disabled:clipBusy || !session.canCut,onClick:()=>copySelection(true)},'Cut'),
       clipBusy && h('span',{role:'status'},'Copying…'),
       clipMessage && h('span',{role:'status'},clipMessage),
+      h('button',{type:'button',disabled:clipBusy || session.locked,onClick:flipHorizontal},'Flip horizontal'),
       h('button',{type:'button',disabled:clipBusy || session.locked,'aria-label':'Rotate layer left 15 degrees',onClick:()=>turn(-15)},'Left 15°'),
       h('button',{type:'button',disabled:clipBusy || session.locked,'aria-label':'Rotate layer right 15 degrees',onClick:()=>turn(15)},'Right 15°'),
       session.lettering && h('button',{type:'button',onClick:()=>turn(90),'aria-label':'Rotate text clockwise 90 degrees'},'Turn 90°'),

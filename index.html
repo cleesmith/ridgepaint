@@ -12,10 +12,10 @@
 <body>
   <div id="studio"></div>
   <noscript>This canvas needs JavaScript to run the brush.</noscript>
-  <script type="module" src="./studio/app.js?v=90"></script>
+  <script type="module" src="./studio/app.js?v=91"></script>
   <script>
     if ('serviceWorker' in navigator && window.isSecureContext) {
-      navigator.serviceWorker.register('./sw.js?v=90', {updateViaCache: 'none'})
+      navigator.serviceWorker.register('./sw.js?v=91', {updateViaCache: 'none'})
         .catch(error => console.warn('Painter offline setup:', error));
     }
   </script>

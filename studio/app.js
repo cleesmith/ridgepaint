@@ -12,20 +12,20 @@ import {PigmentPanel,tiltControl} from './paint-controls.js?v=85';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
 import {MixerPanel} from './mixer-panel.js?v=80';
-import {LayerPanel} from './layer-panel.js?v=88';
+import {LayerPanel} from './layer-panel.js?v=91';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=88';
 import {RegionSelect} from './rectangle-select.js?v=27';
-import {TransformControls} from './transform-controls.js?v=87';
+import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=88';
+import {startStudio} from './brush.js?v=91';
 import {CoverPanel,CoverGuides} from './cover-panel.js?v=90';
-import {FilePanel} from './file-panel.js?v=90';
+import {FilePanel} from './file-panel.js?v=91';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 90';
+const release = 'Stage 91';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -595,7 +595,7 @@ function App({initialBrush}) {
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
     onEditText:()=>{setLayerError('');setOpen(null);setLettering({initial:engine.current.textOnLayer(selected)});},
     onPaste:paste,
-    onRegion:startRegion,onSelectContents:selectContents,onTransform:transformImage
+    onRegion:startRegion,onSelectContents:selectContents,onTransform:transformActive
   });
   return h('main', {className: 'studio'},
     h('div', {className: 'surface'+(drawingSurface ? ' drawing-surface' : '')},
@@ -730,7 +730,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=90');
+  const {openBenchmark}=await import('./benchmark.js?v=91');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

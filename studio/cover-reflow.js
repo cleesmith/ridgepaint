@@ -1,7 +1,7 @@
 // Re-anchor the two covers and remap only the pixels between the folds.
 import {panelWidth} from './paperback.js?v=88';
 import {tileSide,cellSize,tileKey,tileX,tileY} from './wash-field.js?v=73';
-import {initialPlacement} from './layer-placement.js?v=24';
+import {initialPlacement} from './layer-placement.js?v=91';
 
 function mapX(x,from,to) {
   const right=from-panelWidth;

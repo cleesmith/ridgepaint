@@ -1,4 +1,4 @@
-import {boundsAfterPlacement,samePlacement} from './layer-placement.js?v=24';
+import {boundsAfterPlacement,samePlacement} from './layer-placement.js?v=91';
 import {freehandMask} from './freehand.js?v=27';
 import {createMaskRenderer,readPixels} from './background-gpu.js?v=34';
 
@@ -110,7 +110,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
       {binding:2,resource:textures[1].createView()}, ...(filtered?[{binding:3,resource:sampler}]:[])]});
     return (pass,pose,outputSize=size)=>{
       const {x,y,angle,scale,scaleY}=pose;
-      const c=Math.cos(angle),s=Math.sin(angle),rx=rect.width*scale/2,ry=rect.height*scaleY/2;
+      const c=Math.cos(angle),s=Math.sin(angle),rx=rect.width*scale/2*(pose.flipX ? -1 : 1),ry=rect.height*scaleY/2;
       device.queue.writeBuffer(params,0,new Float32Array([x,y,c*rx,s*rx,-s*ry,c*ry,...outputSize]));
       pass.setPipeline(pipeline);pass.setBindGroup(0,group);pass.draw(6);
     };
@@ -192,7 +192,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
         draw(pose) {
         const {x,y,scale,scaleY,angle}=pose;
         const left=x-rect.width/2, top=y-rect.height/2;
-        const exact=angle===0 && scale===1 && scaleY===1 && Number.isInteger(left) && Number.isInteger(top);
+        const exact=!pose.flipX && angle===0 && scale===1 && scaleY===1 && Number.isInteger(left) && Number.isInteger(top);
         const encoder=device.createCommandEncoder();
         const pass=encoder.beginRenderPass({colorAttachments:clearAttachments});
         if (exact) {
@@ -317,7 +317,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
         drawExact=place(snapshotPipeline,textures,clip,false);
       }
       return {dispose,draw(pose) {
-        const aligned=pose.angle===0 && pose.scale===1 && pose.scaleY===1 &&
+        const aligned=!pose.flipX && pose.angle===0 && pose.scale===1 && pose.scaleY===1 &&
           Number.isInteger(pose.x-clip.width/2) && Number.isInteger(pose.y-clip.height/2);
         const draw=aligned && drawExact ? drawExact : drawQuad;
         const encoder=device.createCommandEncoder(),pass=encoder.beginRenderPass({colorAttachments:attachments});

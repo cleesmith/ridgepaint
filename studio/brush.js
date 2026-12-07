@@ -5,18 +5,18 @@ import {freshPaint, ivoryBlack} from './pigments.js?v=85';
 import {mapBounds} from './impasto.js?v=46';
 import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.js?v=85';
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=88';
-import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
+import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=88';
+import {createRenderer} from './gpu.js?v=91';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=88';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=91';
 import {coverGround,dimensions as coverSize,newBook,printCover} from './paperback.js?v=88';
-import {reflowLayers} from './cover-reflow.js?v=88';
-import {unpackPainting,closeImages} from './painting-file.js?v=88';
+import {reflowLayers} from './cover-reflow.js?v=91';
+import {unpackPainting,closeImages} from './painting-file.js?v=91';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -1135,10 +1135,17 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     await current.prepareLayers(count, dimensions);
     if (renderer !== current || disposed) throw new Error('The paint surface changed. Please try again.');
   }
+  // A painted-over photo transforms as a single selection so its paint, relief,
+  // and wax travel with the photo. A bare image or text keeps its editable pose.
+  function transformableImage(layer) {
+    const art = layerArt(layer);
+    return art.length && art.every(edit => edit.tool === 'image' || edit.tool === 'transform')
+      ? imageOnLayer(layer) : null;
+  }
   function startTransform() {
     stopFlow();
-    const layer = selectedLayer, image = imageOnLayer(layer);
-    if (!image || layerArt(layer).some(editsPixels) || !layers[layer].visible || !renderer || placement || allocating) return null;
+    const layer = selectedLayer, image = transformableImage(layer);
+    if (!image || !layers[layer].visible || !renderer || placement || allocating) return null;
     view.interrupt();
     const initial = layerArt(layer).findLast(edit => edit.tool === 'transform')?.pose
       ?? initialPlacement(image.bitmap, docSize);
@@ -1657,7 +1664,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     },
     changeLayer(action) { return changeStack(action)?.catch(reportLayerError); },
     hasImage(layer) { return Boolean(imageOnLayer(layer)); },
-    canTransformImage(layer) { return Boolean(imageOnLayer(layer)) && !layerArt(layer).some(editsPixels); },
+    canTransformImage(layer) { return Boolean(transformableImage(layer)); },
     setFileOpen(value) {
       if (value) { view.interrupt();stopFlow(); }
       fileOpen = value;
