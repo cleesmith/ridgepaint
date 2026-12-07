@@ -41,7 +41,10 @@ export function indexLayerArt(history) {
     if (edit.resize && (edit.resize.before.width !== edit.resize.after.width ||
                         edit.resize.before.height !== edit.resize.after.height)) {
       art.clear();
-      for (const upper of edit.preserved ?? []) art.set(upper.layer,[upper]);
+      for (const upper of edit.preserved ?? []) {
+        if (!art.has(upper.layer)) art.set(upper.layer,[]);
+        art.get(upper.layer).push(upper);
+      }
     }
     if (edit.tool === 'clearLayer') {
       art.delete(edit.layer);

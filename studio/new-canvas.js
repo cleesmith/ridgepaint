@@ -1,8 +1,11 @@
+import {BookFields,bookDefaults} from './cover-panel.js?v=88';
 import {h, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, printSize, validSize} from './sheet.js?v=18';
 
 export function NewCanvas({studio, busy, startup, create, openPainting, cancel}) {
   const [preset,setPreset] = useState('letter');
+  const [book,setBook]=useState(bookDefaults);
+  const paperback=preset==='paperback';
   const initial = startup ? letter : studio.size;
   const [width,setWidth] = useState(String(initial.width));
   const [height,setHeight] = useState(String(initial.height));
@@ -21,19 +24,21 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
   }
   return h('form',{className:'new-canvas',onSubmit:e=>{
     e.preventDefault();
+    if(paperback) {if(!busy) create(null,null,book);return;}
     if (!busy && validSize(size) && (!max || Math.max(size.width,size.height) <= max)) create(size);
   }},
     h('div',{className:'canvas-presets',role:'radiogroup','aria-label':'Canvas size'},
-      choice('letter','Letter'),choice('custom','Custom Size')),
+      choice('letter','Letter'),choice('custom','Custom Size'),choice('paperback','Paperback Cover')),
+    paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book,change:setBook,lettering:true})),
     custom && h('div',{className:'pixel-fields'},field('Width (px)',width,setWidth,1,max),
       field('Height (px)',height,setHeight,1,max)),
     custom && field('Resolution (DPI)',dpi,setDpi,letter.dpi,maxDpi),
-    h('p',{className:'paper-dimensions'},custom
+    !paperback && h('p',{className:'paper-dimensions'},custom
       ? (validSize(size) ? 'Print size · '+printSize(size) : 'Enter whole pixels and at least 300 DPI.')
       : letter.width+' × '+letter.height+' px · '+letter.dpi+' DPI'),
     h('div',{className:'file-actions'},
-      h('button',{type:'submit',disabled:busy},'Create'),
-      h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import Image…')),
+      h('button',{type:'submit',disabled:busy},paperback?'Create cover':'Create'),
+      !paperback && h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import Image…')),
     h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:busy,onClick:openPainting},'Open .ridgepaint'),
       cancel && h('button',{type:'button',disabled:busy,onClick:cancel},'Cancel')),

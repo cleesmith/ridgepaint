@@ -344,3 +344,19 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .text-options input[type=number] { width: 5rem; }
 .text-actions { justify-content: flex-end; }
 .text-actions button { padding: .3rem .65rem; }
+
+.file-panel .canvas-presets { flex-wrap:wrap; gap:4px 12px; }
+.book-options,.cover-panel fieldset { margin:0; padding:0; border:0; min-width:0; }
+.cover-panel { width:min(390px,calc(100vw - 20px)); max-height:90dvh; overflow:auto; }
+.file-panel .cover-check,.file-panel .cover-checks label,.file-panel .cover-color { display:flex; align-items:center; gap:6px; }
+.cover-checks,.cover-tabs { display:flex; gap:6px; }
+.cover-tabs { margin-top:12px; }
+.cover-tabs button { flex:1; }
+.cover-tabs button[aria-pressed=true] { background:#304c3a; color:white; }
+.cover-panel details { margin-top:12px; }
+.cover-panel summary { cursor:pointer; }
+.cover-crop canvas { width:auto; max-width:100%; height: min(31dvh,240px); aspect-ratio:1838/2775; margin:10px auto; object-fit:contain; background:white; cursor:grab; }
+.cover-crop input { width:100%; }
+.cover-warning { color:#873e21; }
+.cover-guides { position:absolute; transform-origin:0 0; pointer-events:none; color:#304952; filter:drop-shadow(0 0 1px white); }
+.cover-guides text { fill:#253d45; paint-order:stroke; stroke:#ffffffe8; stroke-width:5px; font:36px system-ui,sans-serif; }

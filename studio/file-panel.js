@@ -1,6 +1,7 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=87';
-import {NewCanvas} from './new-canvas.js?v=83';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=88';
+import {stockWarning} from './paperback.js?v=88';
+import {NewCanvas} from './new-canvas.js?v=88';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
@@ -23,11 +24,12 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     let current = true, url = '';
     const capture=new AbortController();
     setReady(null);
+    if(format==='pdf' && stockWarning(studio.cover)) {setError(stockWarning(studio.cover));return;}
     studio.exportFile(format,capture.signal).then(blob => {
       if (!current) return;
       url = URL.createObjectURL(blob);
       setReady({format,url,blob});
-    }).catch(() => { if (current) setError('Could not prepare this export. Try again.'); });
+    }).catch(err => { if (current) setError(err.message || 'Could not prepare this export. Try again.'); });
     return () => {
       current = false;capture.abort();
       if (url) setTimeout(() => URL.revokeObjectURL(url),30000);
@@ -54,14 +56,15 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     }
   }
 
-  async function createCanvas(size, file) {
+  async function createCanvas(size, file, book) {
     if (locked) return;
     if (!startup && studio.hasPainting() && !window.confirm('Start a new canvas? Export first to keep the current painting.')) return;
     setBusy(true); setError('');
     try {
-      if (file) await studio.newCanvasFromImage(file);
+      if(book) await studio.newPaperback(book);
+      else if (file) await studio.newCanvasFromImage(file);
       else await studio.newCanvas(size);
-      setName(file ? file.name.replace(/\.(jpe?g|png)$/i,'') : 'Painting'); close();
+      setName(file ? file.name.replace(/\.(jpe?g|png)$/i,'') : (book?.title?.trim() || (book?'Paperback cover':'Painting'))); close(book?'cover':null);
     } catch (err) {
       setError(err.message || 'This canvas could not be created.');
     } finally { setBusy(false); }
@@ -111,7 +114,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
       setError(err instanceof SyntaxError ? 'This painting file could not be read.' :
         err.message || 'This file could not be imported.');
     } finally {
-      if (project) { closeImages(project.history); closeImages(project.future); }
+      if (project) { closeImages(project.history); closeImages(project.future);project.cover?.front?.bitmap.close();project.cover?.back?.bitmap.close(); }
       setBusy(false);
     }
   }
@@ -131,7 +134,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
       onChange:e=>setName(e.target.value)})),
     h('label',null,'Export format',h('select',{value:format,disabled:locked,onChange:e=>{
       setError('');setFormat(e.target.value);
-    }},...Object.entries(formats).map(([key,label])=>h('option',{key,value:key},label)))),
+    }},...Object.entries(studio.cover?{...formats,pdf:'Paperback cover PDF (.pdf)'}:formats).map(([key,label])=>h('option',{key,value:key},label)))),
     format !== 'ridgepaint' && h('p',{className:'paper-dimensions'},
       size.width+' × '+size.height+' px · '+size.dpi+' DPI'),
     h('div',{className:'file-actions'},

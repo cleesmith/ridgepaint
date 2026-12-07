@@ -12,19 +12,20 @@ import {PigmentPanel,tiltControl} from './paint-controls.js?v=85';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
 import {MixerPanel} from './mixer-panel.js?v=80';
-import {LayerPanel} from './layer-panel.js?v=87';
+import {LayerPanel} from './layer-panel.js?v=88';
 import {BackgroundControls} from './background-controls.js?v=23';
-import {blankLayer, layerName} from './layer-stack.js?v=69';
+import {blankLayer, layerName} from './layer-stack.js?v=88';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=87';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=87';
-import {FilePanel} from './file-panel.js?v=87';
+import {startStudio} from './brush.js?v=88';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=88';
+import {FilePanel} from './file-panel.js?v=88';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 87';
+const release = 'Stage 88';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -159,6 +160,7 @@ function App({initialBrush}) {
     try { localStorage.setItem('ridgepaint.showBrushCursor',visible ? 'on' : 'off'); } catch {}
   }
   const tilt=useRef(null), pigmentButton=useRef(null);
+  const [cover,setCover]=useState(null);
   const [dimensions,setDimensions] = useState(letter);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
@@ -230,6 +232,7 @@ function App({initialBrush}) {
       event.returnValue=true;
     }
     engine.current = startStudio(surface, layers, {
+      cover:setCover,
       canvasContents:hasPaint=>{
         if (hasPaint) window.addEventListener('beforeunload',warnBeforeUnload);
         else window.removeEventListener('beforeunload',warnBeforeUnload);
@@ -600,6 +603,7 @@ function App({initialBrush}) {
       h('canvas', {ref: canvas, width: 1, height: 1,
         className:brush==='pixel'?'pixel-tool':undefined,
         style: {'--ratio': dimensions.width / dimensions.height}, 'aria-label': 'Painting canvas'}),
+      cover?.guides && engine.current && h(CoverGuides,{book:cover,view:engine.current.view}),
       cursorEnabled && h('span',{ref:cursorNode,hidden:true,className:'brush-cursor','aria-hidden':true},
         h('span',{className:'brush-outline'})),
       status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
@@ -628,9 +632,11 @@ function App({initialBrush}) {
       h('div',{className:'toolbar-group bar-file',role:'group','aria-label':'File'},
         h('img', {src:'./favicon.ico', alt:'Painter', title:'Painter', width:16, height:16, draggable:false}),
         h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
+        cover && h('button',{type:'button',onClick:()=>setOpen('cover')},'Cover'),
+        open==='cover' && cover && h(CoverPanel,{studio:engine.current,close:()=>setOpen(null)}),
         (open === 'file' || open === 'new-canvas' || (open === 'startup' && status.kind === 'ready')) && engine.current &&
           h(FilePanel,{startup:open==='startup',startNew:open!=='file',studio:engine.current,name:paintingName,setName:setPaintingName,
-          close:()=>{setOpen(null);fileButton.current?.focus();}})),
+          close:next=>{setOpen(next==='cover'?'cover':null);fileButton.current?.focus();}})),
       h('div',{className:'toolbar-group bar-tools',role:'group','aria-label':'Tools and actions'},
         h('div',{className:'layers'},h('button',{type:'button',ref:toolsButton,className:'layers-button',
           disabled:status.kind!=='ready','aria-expanded':open==='tools','aria-controls':'tools-panel',
@@ -724,7 +730,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=87');
+  const {openBenchmark}=await import('./benchmark.js?v=88');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

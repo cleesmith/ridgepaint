@@ -4,17 +4,19 @@ import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, a
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
 import {mapBounds} from './impasto.js?v=46';
 import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.js?v=85';
-import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=69';
+import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=88';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=24';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=85';
+import {createRenderer} from './gpu.js?v=88';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=87';
-import {closeImages} from './painting-file.js?v=87';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=88';
+import {coverGround,dimensions as coverSize,newBook,printCover} from './paperback.js?v=88';
+import {reflowLayers} from './cover-reflow.js?v=88';
+import {unpackPainting,closeImages} from './painting-file.js?v=88';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -69,6 +71,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   let spray = null, sprayTimer = null;
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
+  let cover=null, groundImage=null;
   let sheet = initialSheet, docSize = {width:canvas.width,height:canvas.height,dpi:letter.dpi};
   let layers = initialLayers, selectedLayer = 0;
   let order = initialLayers.map((_,id) => id);
@@ -94,7 +97,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     return brushKind==='rake' ? rakeThickness : thickness;
   }
   async function hasCanvasContents() {
-    if (sheet.fill !== null) return true;
+    if (cover || sheet.fill !== null) return true;
     const current = renderer;
     if (redrawRequested && current) { cancelAnimationFrame(frame); render(); }
     for (const [slot,id] of order.entries()) {
@@ -110,7 +113,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (disposed || !callbacks.canvasContents) return;
     clearTimeout(contentsTimer);
     const revision=++contentsRevision;
-    if (sheet.fill !== null) { callbacks.canvasContents(true); return; }
+    if (cover || sheet.fill !== null) { callbacks.canvasContents(true); return; }
 
     let hasEdits=false;
     for (const id of order) {
@@ -137,7 +140,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   function historyState() {
     indexedArt = null;
     const material=[...baseline,...history];
-    wetSurface=material.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
+    wetSurface=material.some(e=>e.preserved?.some(p=>p.clip?.wet)) || material.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
     piledLayers.clear();
     loadedLayers.clear();
     if (wetSurface) {
@@ -308,6 +311,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     redrawRequested = false;
     renderer.setLamp?.(pigmentLight);
     renderer.setSheet(sheet);
+    renderer.setCover(groundImage);
     if (reset) {
       renderer.clear();
       order.forEach((id,slot)=>replayLayer(id,slot));
@@ -364,6 +368,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   function releaseImages(edits) {
     for (const edit of edits) if (edit.tool === 'image') renderer?.forgetImage?.(edit.image.bitmap);
+    for(const edit of edits) if(edit.tool==='paperback' && edit.preserved) releaseImages(edit.preserved);
     closeImages(edits);
   }
   function discardFuture() {
@@ -1060,6 +1065,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     return withRoom(target?.length ?? order.length, () => {
       do { to.push(from.pop()); } while (edit.batch && from.at(-1)?.batch===edit.batch);
       if (layout) showOrder(target, direction === 'before' ? layout.previous : layout.next);
+      else if (edit.tool === 'paperback') {
+        showCover(edit[direction]);reset=!!edit.resize || reset;
+      }
       else if (edit.tool === 'sheet') showSheet(edit[direction]);
       else if (edit.tool === 'transform' || edit.tool === 'clearLayer' || editsPixels(edit)) repaintLayers.add(edit.layer);
       else reset = true;
@@ -1387,6 +1395,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       callbacks.paint?.(paint);
       callbacks.restoreTilt?.(paint.tilt,paint.tiltAmount,paint.tiltAngle);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;
+      showCover(project.cover??null);
       sheet = project.sheet; lightDegrees = project.lightDegrees; thickness = project.thickness;
       resetLighting();
       rakeThickness = project.rakeThickness ?? defaultRakeThickness;
@@ -1400,6 +1409,12 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       historyState();
       requestFrame();
     } finally { allocating = false; }
+  }
+  function showCover(next) {
+    if(!cover || !next || cover.front!==next.front || cover.back!==next.back || cover.backColor!==next.backColor ||
+       coverSize(cover).width!==coverSize(next).width) groundImage=coverGround(next);
+    cover=next;
+    callbacks.cover?.(next);
   }
   function createCanvas(size, image) {
     const firstMarks = image ? [{tool:'image',layer:0,image,intoBlank:true,marks:[],drawn:0}] : [];
@@ -1534,6 +1549,43 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     get size() { return docSize; },
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas: createCanvas,
+    get cover() { return cover; },
+    coverPdfWarning() {
+      if(!cover || coverSize(cover).printPages>=80) return '';
+      const spineLeft=6.125*300,spineRight=docSize.width-spineLeft;
+      for(const id of order) {
+        if(!layers[id].visible || !layers[id].opacity || !textOnLayer(id)) continue;
+        const x=(layerArt(id).findLast(e=>e.tool==='transform')?.pose ?? initialPlacement(imageOnLayer(id).bitmap,docSize)).x;
+        if(x>=spineLeft && x<=spineRight) return 'This cover has fewer than 80 print pages. Hide the spine lettering or move it to the front or back before PDF export.';
+      }
+      return '';
+    },
+    async newPaperback(options) {
+      const book=await newBook(options,renderer.maxDimension);
+      try {
+        await replacePainting({...book,lightDegrees,thickness,rakeThickness,brushOpacity,paint,palette,
+          mixer:palettePrefs && {...palettePrefs,brush:brushHex}},true);
+      } catch(error) {closeImages(book.history);throw error;}
+    },
+    async updateCover(next) {
+      if(!cover || allocating || placement) throw new Error('The cover is busy.');
+      const geometry=coverSize(next), after={width:geometry.width,height:geometry.height,dpi:300};
+      const edit={tool:'paperback',before:cover,after:next};
+      if(after.width!==docSize.width) {
+        const file=await this.exportFile('ridgepaint',undefined,true);
+        const project=await unpackPainting(file,this.maxDimension);
+        edit.resize={before:docSize,after};
+        edit.preserved=reflowLayers(project,after,order);
+      }
+      try {
+        await withRoom(order.length,()=>{
+          stopWash();preparedFields.clear();discardFuture();
+          showCover(next);history.push(edit);
+          if(edit.resize) { reset=true;dirty.clear();repaintLayers.clear(); }
+          historyState();requestFrame();
+        },edit.resize?.after);
+      } catch(error) {if(edit.preserved) closeImages(edit.preserved);throw error;}
+    },
     async newCanvasFromImage(file) {
       const image = await openImage(file,null);
       const {width,height} = image.bitmap;
@@ -1620,10 +1672,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     hasCanvasContents,
     hasPainting() {
       const layer = layers[selectedLayer];
-      return paint.custom.length>0 || palette.length > 0 || baseline.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
+      return !!cover || paint.custom.length>0 || palette.length > 0 || baseline.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
         Boolean(layer.name || layer.alphaLocked || !layer.visible || layer.opacity !== 100 || layer.mode !== 'normal');
     },
-    async exportFile(format,signal) {
+    async exportFile(format,signal,layersOnly=false) {
       if (format==='ridgepaint') {
         const current=renderer, key=documentKey;
         if (!current) throw new Error('The paint surface is still unavailable.');
@@ -1633,7 +1685,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         cancelAnimationFrame(frame);redrawRequested=true;render(0,true);
         if (guideDrawn) requestFrame();
         const ids=order.slice(), now=performance.now();
-        const settings={size:docSize,layers:ids.map((id,slot)=>id===slot || layers[id].name ? {...layers[id]} : {...layers[id],name:'Layer '+(id+1)}),selectedLayer:ids.indexOf(selectedLayer),
+        const settings={size:docSize,cover:layersOnly?null:cover,layers:ids.map((id,slot)=>id===slot || layers[id].name ? {...layers[id]} : {...layers[id],name:'Layer '+(id+1)}),selectedLayer:ids.indexOf(selectedLayer),
           brushOpacity,brush:callbacks.brushSettings?.(),workspace:callbacks.workspaceSettings?.(),paint,sheet,lightDegrees,thickness,rakeThickness,
           mixer:palettePrefs && {...palettePrefs,brush:brushHex},view:view.snapshot()};
         async function capture(slot) {
@@ -1684,7 +1736,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
           const board=await current.openMixer(null,palette);
           try {return await board.snapshot();} finally {board.close();}
         }
-        return packSnapshot(settings,capture,palette.length ? capturePalette : null,signal);
+        return packSnapshot(settings,capture,!layersOnly && palette.length ? capturePalette : null,signal);
       }
       if (!renderer) throw new Error('The paint surface is still unavailable.');
       const current = renderer;
@@ -1698,6 +1750,14 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       cancelAnimationFrame(frame);
       redrawRequested = true;
       render(0,true);
+      if(format==='pdf') {
+        if(!cover) throw new Error('Choose a paperback cover first.');
+        const warning=this.coverPdfWarning();
+        if(warning) throw new Error(warning);
+        const result=printCover(canvas,cover,signal);
+        if(guideDrawn) requestFrame();
+        return result;
+      }
       const capture = new Promise((resolve,reject) => canvas.toBlob(result => {
         if (result?.type === mime) resolve(result);
         else reject(new Error('The browser could not export this image.'));

@@ -9,6 +9,8 @@ import {minScale,maxScale} from './layer-placement.js?v=24';
 
 import {validLettering} from './lettering.js?v=87';
 
+import {dimensions,checkPhoto} from './paperback.js?v=88';
+export const coverSignature='RIDGEC01';
 export const textSnapshotSignature='RIDGEPTZ';
 export const snapshotSignature='RIDGEPTY';
 const text=new TextEncoder(), cells=tileSide*tileSide;
@@ -82,9 +84,18 @@ export async function packSnapshot(settings, capture, palette, signal) {
     board={};
     for (const key of Object.keys(boardBytes)) board[key]=await store(data[key]);
   }
-  const meta=text.encode(JSON.stringify({...settings,surfaces,board}));
+  let cover;
+  if (settings.cover) {
+    const {pages,paper,guides,backColor}=settings.cover;
+    cover={pages,paper,guides,backColor};
+    for (const side of ['back','front']) {
+      const photo=settings.cover[side];
+      if (photo) cover[side]={x:photo.x,y:photo.y,image:await store(photo.blob,false)};
+    }
+  }
+  const meta=text.encode(JSON.stringify({...settings,cover,surfaces,board}));
   const header=new Uint8Array(12);
-  header.set(text.encode(surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature));new DataView(header.buffer).setUint32(8,meta.length,true);
+  header.set(text.encode(cover ? coverSignature : surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature));new DataView(header.buffer).setUint32(8,meta.length,true);
   return new Blob([header,meta,...parts],{type:'application/octet-stream'});
 }
 
@@ -115,7 +126,7 @@ export async function readSnapshot(blob,p,start,maxDimension) {
       check(at===count);return out;
     } finally { await reader.cancel(); }
   }
-  const {width,height}=p.size, history=[];
+  const {width,height}=p.size, history=[], coverImages=[];
   function validKey(key) {
     return Number.isSafeInteger(key) && key>=0 && tileX(key)<Math.ceil(width/tileSpan) && tileY(key)<Math.ceil(height/tileSpan);
   }
@@ -190,9 +201,24 @@ export async function readSnapshot(blob,p,start,maxDimension) {
       for (const [key,n] of Object.entries(boardBytes)) board[key]=await read(p.board[key],n);
       palette.push({board});
     }
+    let cover;
+    if(p.cover) {
+      const {pages,paper,guides,backColor}=p.cover, d=dimensions(p.cover);
+      check(width===d.width && height===d.height && p.size.dpi===300 && typeof guides==='boolean' && (backColor===null || hexColor(backColor)));
+      cover={pages,paper,guides,backColor};
+      for(const side of ['back','front']) {
+        const photo=p.cover[side];
+        if(!photo) continue;
+        check(between(photo.x,0,1) && between(photo.y,0,1));
+        const part=block(photo.image);
+        check(!photo.image.gzip && part.size===photo.image.bytes);
+        const decoded=await openImage(part,null);coverImages.push(decoded.bitmap);checkPhoto(decoded.bitmap);
+        cover[side]={...decoded,x:photo.x,y:photo.y};
+      }
+    }
     check(start+consumed===blob.size);
-    return {size:p.size,layers:p.layers,order:p.layers.map((_,i)=>i),selectedLayer:p.selectedLayer,
+    return {cover,size:p.size,layers:p.layers,order:p.layers.map((_,i)=>i),selectedLayer:p.selectedLayer,
       sheet:p.sheet,paint:p.paint,brushOpacity:p.brushOpacity,brush:p.brush,workspace:p.workspace,thickness:p.thickness,
       rakeThickness:p.rakeThickness,lightDegrees:p.lightDegrees,view:p.view,mixer:p.mixer,palette,history,future:[]};
-  } catch (error) { for (const e of history) e.image?.bitmap.close();throw error; }
+  } catch (error) { for (const bitmap of coverImages) bitmap.close();for (const e of history) e.image?.bitmap.close();throw error; }
 }

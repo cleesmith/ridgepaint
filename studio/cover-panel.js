@@ -1,0 +1,110 @@
+import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
+import {stocks,dimensions,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=88';
+import {openImage} from './image-files.js?v=50';
+
+export const bookDefaults={pages:200,paper:'bw-white',title:'',author:'',front:true,spine:true};
+export function BookFields({book,change,lettering=false}) {
+  let size;
+  try {size=dimensions(book);} catch {}
+  function set(key,value) {change({...book,[key]:value});}
+  return h('div',{className:'book-fields'},
+    h('label',null,'Final interior page count',h('input',{type:'number',step:1,min:24,max:830,required:true,
+      value:book.pages||'',onChange:e=>set('pages',Number(e.target.value))})),
+    h('label',null,'Interior ink and paper',h('select',{value:book.paper,onChange:e=>set('paper',e.target.value)},
+      ...Object.entries(stocks).map(([id,[label]])=>h('option',{key:id,value:id},label)))),
+    size && h('p',{className:'paper-dimensions'},size.printPages+' print pages · '+Number(size.spine.toFixed(5))+' in spine · '+Number(size.inches.toFixed(5))+' × 9.25 in'),
+    size && stockWarning(book) && h('p',{className:'cover-warning'},stockWarning(book)),
+    lettering && h('div',null,
+      h('label',null,'Book title (optional)',h('input',{type:'text',maxLength:220,value:book.title,onChange:e=>set('title',e.target.value)})),
+      h('label',null,'Author (optional)',h('input',{type:'text',maxLength:160,value:book.author,onChange:e=>set('author',e.target.value)})),
+      (book.title || book.author) && h('div',{className:'cover-checks'},...['front','spine'].map(key=>h('label',{key},
+        h('input',{type:'checkbox',checked:book[key]&&(key==='front'||size?.printPages>=80),disabled:key==='spine'&&!(size?.printPages>=80),
+          onChange:e=>set(key,e.target.checked)}),key==='front'?'On front':size?.printPages>=80?'On spine':'On spine (80+ print pages)')))));
+}
+
+function Crop({photo,change}) {
+  const display=useRef(null),drag=useRef(null);
+  const bounds=cropRect(photo), extraX=photo.bitmap.width-bounds[2], extraY=photo.bitmap.height-bounds[3];
+  useEffect(()=>{
+    const canvas=display.current,ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(photo.bitmap,...cropRect(photo),0,0,canvas.width,canvas.height);
+  },[photo]);
+  function shift(e) {
+    if(!drag.current || drag.current.id!==e.pointerId) return;
+    const from=drag.current, r=display.current.getBoundingClientRect();
+    const unit=v=>Math.max(0,Math.min(1,v));
+    change({...photo,x:extraX>0?unit(from.x-(e.clientX-from.px)*bounds[2]/r.width/extraX):photo.x,
+      y:extraY>0?unit(from.y-(e.clientY-from.py)*bounds[3]/r.height/extraY):photo.y});
+  }
+  return h('div',{className:'cover-crop'},h('canvas',{ref:display,width:368,height:555,'aria-label':'Full-bleed crop preview',
+    onPointerDown:e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={id:e.pointerId,x:photo.x,y:photo.y,px:e.clientX,py:e.clientY};},
+    onPointerMove:shift,onLostPointerCapture:()=>{drag.current=null;}}),
+    ...[['x','Horizontal crop',extraX],['y','Vertical crop',extraY]].filter(entry=>entry[2]>1).map(([key,label])=>
+      h('label',{key},label,h('input',{type:'range',min:0,max:100,step:.1,value:photo[key]*100,onChange:e=>change({...photo,[key]:+e.target.value/100})}))));
+}
+export function CoverPanel({studio,close}) {
+  const dialog=useRef(null), picker=useRef(null), created=useRef(new Set());
+  const [book,setBook]=useState(studio.cover),[side,setSide]=useState('front');
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  useEffect(()=>{
+    dialog.current.showModal();studio.setFileOpen(true);
+    return ()=>{studio.setFileOpen(false);for(const image of created.current) image.close();};
+  },[studio]);
+  function setPhoto(photo) {setBook({...book,[side]:photo});}
+  async function read(file) {
+    if(!file) return;
+    setBusy(true);setError('');
+    try {
+      const image=await openImage(file,null);
+      try {checkPhoto(image.bitmap);} catch(error) {image.bitmap.close();throw error;}
+      created.current.add(image.bitmap);
+      setPhoto({...image,x:.5,y:.5});
+    } catch(e) {setError(e.message);} finally {setBusy(false);}
+  }
+  async function apply(e) {
+    e.preventDefault();if(busy) return;
+    setBusy(true);setError('');
+    try {
+      if(book!==studio.cover) await studio.updateCover(book);
+      for(const key of ['back','front']) created.current.delete(book[key]?.bitmap);
+      close();
+    } catch(err) {setError(err.message);setBusy(false);}
+  }
+  const photo=book[side];
+  return h('dialog',{ref:dialog,className:'file-panel cover-panel','aria-labelledby':'cover-title',onCancel:e=>{e.preventDefault();if(!busy)close();}},
+    h('form',{onSubmit:apply},h('fieldset',{disabled:busy},
+      h('strong',{id:'cover-title'},'Paperback cover · 6 × 9 in'),
+      h('div',{className:'cover-tabs'},...['front','back'].map(key=>h('button',{type:'button',key,'aria-pressed':side===key,
+        onClick:()=>{setSide(key);setError('');}},key==='front'?'Front cover':'Back cover'))),
+      photo && h(Crop,{photo,change:setPhoto}),
+      h('div',{className:'file-actions'},h('button',{type:'button',onClick:()=>picker.current.click()},
+        photo?'Replace image…':'Place '+side+' image…'),photo && h('button',{type:'button',onClick:()=>setPhoto(null)},'Remove image')),
+      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.jpg,.jpeg,.png',onChange:e=>{const f=e.target.files[0];e.target.value='';read(f);}}),
+      h('p',null,photo?'Image fills the bleed. Drag the preview to adjust any cropped edge.':'Paint directly on the cover or place an image of at least 1838 × 2775 px.'),
+      side==='back' && h('label',{className:'cover-color'},'Back color',h('input',{type:'color',value:book.backColor??'#ffffff',
+        onChange:e=>setBook({...book,backColor:e.target.value})})),
+      h('details',null,h('summary',null,'Page count and paper'),h(BookFields,{book,change:setBook})),
+      h('label',{className:'cover-check'},h('input',{type:'checkbox',checked:book.guides,onChange:e=>setBook({...book,guides:e.target.checked})}),'Show print guides'),
+      h('p',{className:'paper-dimensions'},'Solid lines mark trim and folds. Keep lettering inside the dashed guides. The PDF reserves the barcode area for KDP.'),
+      h('div',{className:'file-actions'},h('button',{type:'button',onClick:close},'Cancel'),h('button',{type:'submit'},'Done')))),
+    error && h('p',{role:'alert'},error),busy && h('p',{role:'status'},'Preparing cover…'));
+}
+
+export function CoverGuides({book,view}) {
+  const svg=useRef(null), {width:w,height:hgt}=dimensions(book);
+  useEffect(()=>view.observeMapping(map=>{
+    const start=map.toScreen(0,0),el=svg.current;
+    Object.assign(el.style,{left:(start.x-map.left)+'px',top:(start.y-map.top)+'px',width:w*map.scale+'px',
+      height:hgt*map.scale+'px', transform:'rotate('+map.angle+'rad)'});
+  }),[view,w,hgt]);
+  const b=37.5, l=6.125*300, r=w-l, margin=18.75;
+  function rect(x,y,width,height,dashed=false) {return h('rect',{x,y,width,height,vectorEffect:'non-scaling-stroke',strokeDasharray:dashed?'5 4':undefined});}
+  function line(x) {return h('line',{x1:x,y1:0,x2:x,y2:hgt,vectorEffect:'non-scaling-stroke'});}
+  function label(x,y,t) {return h('text',{x,y,textAnchor:'middle'},t);}
+  return h('svg',{ref:svg,viewBox:'0 0 '+w+' '+hgt,className:'cover-guides','aria-hidden':true},
+    h('g',{fill:'none',stroke:'currentColor'},rect(b,b,w-2*b,hgt-2*b),line(l),line(r),
+      rect(2*b,2*b,l-3*b,hgt-4*b,true),rect(r+b,2*b,l-3*b,hgt-4*b,true),
+      r-l>2*margin&&rect(l+margin,2*b,r-l-2*margin,hgt-4*b,true),rect(l-675,hgt-b-435,600,360,true)),
+    label(l/2,140,'Back cover'),label(r+l/2,140,'Front cover'),label(l-375,hgt-b-235,'KDP barcode'));
+}
