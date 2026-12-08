@@ -1,4 +1,4 @@
-import {TextControls} from './text-controls.js?v=87';
+import {TextControls} from './text-controls.js?v=92';
 import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=84';
 import {PickColor} from './pick-color.js?v=32';
@@ -12,20 +12,20 @@ import {PigmentPanel,tiltControl} from './paint-controls.js?v=85';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
 import {MixerPanel} from './mixer-panel.js?v=80';
-import {LayerPanel} from './layer-panel.js?v=91';
+import {LayerPanel} from './layer-panel.js?v=92';
 import {BackgroundControls} from './background-controls.js?v=23';
-import {blankLayer, layerName} from './layer-stack.js?v=88';
+import {blankLayer, layerName} from './layer-stack.js?v=92';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=91';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=90';
-import {FilePanel} from './file-panel.js?v=91';
+import {startStudio} from './brush.js?v=92';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=92';
+import {FilePanel} from './file-panel.js?v=92';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 91';
+const release = 'Stage 92';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -160,7 +160,7 @@ function App({initialBrush}) {
     try { localStorage.setItem('ridgepaint.showBrushCursor',visible ? 'on' : 'off'); } catch {}
   }
   const tilt=useRef(null), pigmentButton=useRef(null);
-  const [cover,setCover]=useState(null);
+  const [cover,setCover]=useState(null), [coverSide,setCoverSide]=useState('front');
   const [dimensions,setDimensions] = useState(letter);
   const [sheet, setSheet] = useState(initialSheet);
   const [fillColor, setFillColor] = useState(sheetColor(initialSheet));
@@ -593,7 +593,8 @@ function App({initialBrush}) {
     updateLayers,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
-    onEditText:()=>{setLayerError('');setOpen(null);setLettering({initial:engine.current.textOnLayer(selected)});},
+    onEditText:()=>{setLayerError('');setOpen(null);setLettering({initial:engine.current.textOnLayer(selected),template:layers[selected].coverRole});},
+    onCoverPart:role=>{setCoverSide(role);setOpen('cover');},
     onPaste:paste,
     onRegion:startRegion,onSelectContents:selectContents,onTransform:transformActive
   });
@@ -612,7 +613,7 @@ function App({initialBrush}) {
       h('button',{type:'button',className:'sidebar-pick',disabled:isChinaMarker,title:isChinaMarker?fixedColorHint:'Pick a canvas color','aria-label':'Pick a canvas color',
         ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':swatchColor}},h('span',{'aria-hidden':true})),
       h(SidebarSlider,{label:'Opacity',input:opacityInput})),
-    lettering ? h(TextControls,{studio:engine.current,initial:lettering.initial,ink:swatchColor,size:dimensions,release,
+    lettering ? h(TextControls,{studio:engine.current,initial:lettering.initial,template:lettering.template,ink:swatchColor,size:dimensions,release,
       close:()=>{setLettering(null);toolsButton.current?.focus();},
       finish:()=>{setLettering(null);transformImage();}}) : picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();
@@ -628,12 +629,20 @@ function App({initialBrush}) {
       if (copying.current) return;
       transform.end(apply); setTransform(null);setClipMessage('');
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
-    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || (open==='startup' && status.kind!=='ready'), 'aria-busy':layerBusy, 'aria-label': 'Painting controls'},
+    }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || (open==='startup' && status.kind!=='ready'), 'aria-busy':layerBusy, 'aria-label': 'Painting controls',
+      onClick:e=>{
+        if (e.target===e.currentTarget || e.target.matches('.toolbar-group') || e.target.closest('.readout')) {
+          if (['tools','layers','pigment','surface','view','mixer'].includes(open)) {
+            openPanel.current=null;
+            setOpen(null);
+          }
+        }
+      }},
       h('div',{className:'toolbar-group bar-file',role:'group','aria-label':'File'},
         h('img', {src:'./favicon.ico', alt:'Painter', title:'Painter', width:16, height:16, draggable:false}),
         h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
-        cover && h('button',{type:'button',onClick:()=>setOpen('cover')},'Cover'),
-        open==='cover' && cover && h(CoverPanel,{studio:engine.current,close:()=>setOpen(null)}),
+        cover && h('button',{type:'button',onClick:()=>{setCoverSide('front');setOpen('cover');}},'Cover'),
+        open==='cover' && cover && h(CoverPanel,{studio:engine.current,initialSide:coverSide,close:()=>setOpen(null)}),
         (open === 'file' || open === 'new-canvas' || (open === 'startup' && status.kind === 'ready')) && engine.current &&
           h(FilePanel,{startup:open==='startup',startNew:open!=='file',studio:engine.current,name:paintingName,setName:setPaintingName,
           close:next=>{setOpen(next==='cover'?'cover':null);fileButton.current?.focus();}})),
@@ -651,7 +660,7 @@ function App({initialBrush}) {
             favorite:()=>setLists(prev=>({...prev,favorites:prev.favorites.includes(brush)
               ? prev.favorites.filter(id=>id!==brush) : [...prev.favorites,brush]})),close:closeTools,
             commands:[
-              ['Text',()=>{setOpen(null);setLayerError('');setLettering({});}],
+              ['Text',()=>{setOpen(null);setLayerError('');setLettering(engine.current.emptyCoverText(selected)?{template:layers[selected].coverRole}:{});}],
               ['Pick Color',startPick,undefined,isChinaMarker,isChinaMarker?fixedColorHint:'Pick a canvas color (I)'],
               ['Rectangle Select',()=>startRegion('rectangle'),undefined,!selectable || !pixelLayer,'Rectangle Select (M)'],
               ['Freehand Select',()=>startRegion('freehand'),undefined,!selectable || !pixelLayer],
@@ -730,7 +739,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=91');
+  const {openBenchmark}=await import('./benchmark.js?v=92');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

@@ -46,6 +46,14 @@ export function indexLayerArt(history) {
         art.get(upper.layer).push(upper);
       }
     }
+    // Cover replacements carry an image and its full-bleed placement together.
+    if (edit.materialEdits) {
+      for (const mark of edit.materialEdits) {
+        if (mark.tool==='clearLayer') {art.delete(mark.layer);continue;}
+        if (mark.intoBlank) art.set(mark.layer,[]);
+        art.get(mark.layer).push(mark);
+      }
+    }
     if (edit.tool === 'clearLayer') {
       art.delete(edit.layer);
       continue;

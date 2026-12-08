@@ -7,9 +7,10 @@ import {validStudioPaint} from './pigments.js?v=85';
 import {openImage} from './image-files.js?v=50';
 import {minScale,maxScale} from './layer-placement.js?v=91';
 
-import {validLettering} from './lettering.js?v=87';
+import {validLettering} from './lettering.js?v=92';
 
-import {dimensions,checkPhoto} from './paperback.js?v=88';
+import {dimensions,checkPhoto,coverParts,coverRoles,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=92';
+export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';
 export const coverSignature='RIDGEC01';
 export const textSnapshotSignature='RIDGEPTZ';
@@ -55,7 +56,17 @@ export async function packSnapshot(settings, capture, palette, signal) {
     signal?.throwIfAborted();
     const {pixels,photo,wash,film,flags}=await capture(slot);
     const surface={flags};
-    if (photo) surface.photo={image:await store(photo.image.blob,false),pose:photo.pose,text:photo.image.text};
+    if (photo) {
+      const material=photo.image.material;
+      surface.photo={pose:photo.pose,text:photo.image.text};
+      if (!material) surface.photo.image=await store(photo.image.blob,false);
+      else if (material.part==='background') surface.photo.material={part:material.part,...material.value};
+      else {
+        const {blob,x,y}=material.value;
+        surface.photo.material={part:material.part,x,y};
+        surface.photo.image=await store(blob,false);
+      }
+    }
     if (pixels) {
       const {x,y,width,height,color,depth,wax}=pixels;
       surface.pixels={x,y,width,height,color:await store(color)};
@@ -87,23 +98,19 @@ export async function packSnapshot(settings, capture, palette, signal) {
   }
   let cover;
   if (settings.cover) {
-    const {pages,paper,guides,backColor}=settings.cover;
-    cover={pages,paper,guides,backColor};
-    for (const side of ['back','front']) {
-      const photo=settings.cover[side];
-      if (photo) cover[side]={x:photo.x,y:photo.y,image:await store(photo.blob,false)};
-    }
+    const {pages,paper,guides}=settings.cover;
+    cover={pages,paper,guides};
   }
   const meta=text.encode(JSON.stringify({...settings,cover,surfaces,board}));
   const header=new Uint8Array(12);
-  const signature = surfaces.some(s=>s.photo?.pose?.flipX) ? mirrorSignature
-    : cover ? coverSignature : surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature;
+  const signature = (cover || surfaces.some(s=>s.photo?.material)) ? layeredCoverSignature : surfaces.some(s=>s.photo?.pose?.flipX) ? mirrorSignature
+    : surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature;
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,meta.length,true);
   return new Blob([header,meta,...parts],{type:'application/octet-stream'});
 }
 
-export async function readSnapshot(blob,p,start,maxDimension) {
+export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false) {
   check(validSize(p.size) && (!maxDimension || Math.max(p.size.width,p.size.height)<=maxDimension));
   check(Array.isArray(p.layers) && p.layers.length && p.layers.every(l=>l && typeof l.visible==='boolean' &&
     between(l.opacity,0,100) && modeIndex.has(l.mode) && (l.alphaLocked===undefined || typeof l.alphaLocked==='boolean')));
@@ -151,10 +158,27 @@ export async function readSnapshot(blob,p,start,maxDimension) {
         check(!pose || (Number.isFinite(pose.x) && Number.isFinite(pose.y) && between(pose.scale,minScale,maxScale) &&
           between(pose.scaleY??pose.scale,minScale,maxScale) && between(pose.angle,-Math.PI,Math.PI) &&
           (pose.flipX===undefined || typeof pose.flipX==='boolean')));
-        const part=block(image);check(!image.gzip && image.bytes===part.size);
-        const lettering=s.photo.text;
+        const {material,text:lettering}=s.photo;
         check(lettering===undefined || validLettering(lettering));
-        const decoded=await openImage(part,lettering ? null : p.size);
+        let decoded;
+        if (material) {
+          check(layeredCover && coverParts.includes(material.part) && !lettering);
+          let value;
+          if (material.part==='background') {
+            check(!image && hexColor(material.color) && (!material.backColor || hexColor(material.backColor)));
+            value={color:material.color,backColor:material.backColor,usePaper:material.usePaper===true};
+          } else {
+            check(between(material.x,0,1) && between(material.y,0,1));
+            const part=block(image);check(!image.gzip && image.bytes===part.size);
+            const original=await openImage(part,null); coverImages.push(original.bitmap);
+            if(material.part!=='logo') checkPhoto(original.bitmap);
+            value={...original,x:material.x,y:material.y};
+          }
+          decoded=await coverLayerImage(material.part,value,width);
+        } else {
+          const part=block(image);check(!image.gzip && image.bytes===part.size);
+          decoded=await openImage(part,lettering ? null : p.size);
+        }
         history.push({tool:'image',layer,image:decoded,marks:[],drawn:0});
         if (lettering) {
           check(!maxDimension || Math.max(decoded.bitmap.width,decoded.bitmap.height)<=maxDimension);
@@ -207,23 +231,66 @@ export async function readSnapshot(blob,p,start,maxDimension) {
       palette.push({board});
     }
     let cover;
+    const layers=p.layers.slice(), order=layers.map((_,i)=>i);
     if(p.cover) {
       const {pages,paper,guides,backColor}=p.cover, d=dimensions(p.cover);
-      check(width===d.width && height===d.height && p.size.dpi===300 && typeof guides==='boolean' && (backColor===null || hexColor(backColor)));
-      cover={pages,paper,guides,backColor};
-      for(const side of ['back','front']) {
-        const photo=p.cover[side];
-        if(!photo) continue;
-        check(between(photo.x,0,1) && between(photo.y,0,1));
-        const part=block(photo.image);
-        check(!photo.image.gzip && part.size===photo.image.bytes);
-        const decoded=await openImage(part,null);coverImages.push(decoded.bitmap);checkPhoto(decoded.bitmap);
-        cover[side]={...decoded,x:photo.x,y:photo.y};
+      check(width===d.width && height===d.height && p.size.dpi===300 && typeof guides==='boolean');
+      cover={pages,paper,guides};
+      if (!layeredCover) {
+        // These assets were formerly drawn under every real layer. Preserve their
+        // stacking, and honor the blank view if the artist had hidden every layer.
+        check(backColor===null || hexColor(backColor));
+        const visible=layers.some(l=>l.visible);
+        if (!visible) cover.guides=false;
+        const originalIds=order.slice();
+        const hasArt=new Set(history.map(edit=>edit.layer));
+        const textIds=new Set(history.filter(edit=>edit.image?.text).map(edit=>edit.layer));
+        const ids=new Map(), occupied=new Set();
+        const names={background:['background color'],front:['front image','front cover image','artwork'],back:['back image','back cover image'],
+          frontTitle:['front title','front title text'],frontAuthor:['front author','front author text'],
+          spineTitle:['spine title','spine title text'],spineAuthor:['spine author','spine author text'],
+          logo:['spine publisher logo image'],backText:['back cover text','back text']};
+        for (const role of coverRoles) {
+          const id=originalIds.find(i=>names[role].includes(layers[i].name?.toLowerCase()) &&
+            (!hasArt.has(i) || (textIds.has(i) && !coverParts.includes(role))));
+          const row=coverLayer(role);
+          if (id===undefined) {
+            if(!visible) row.visible=false;
+            ids.set(role,layers.length);layers.push(row);
+          } else {
+            ids.set(role,id);occupied.add(id);
+            layers[id]={...row,...layers[id],name:row.name,coverRole:role,
+              visible:visible && (hasArt.has(id) ? layers[id].visible : row.visible && layers[id].visible)};
+          }
+        }
+        for (const key of ['background','back','front']) {
+          let value=key==='background' ? {color:p.sheet.fill??'#ffffff',usePaper:p.sheet.fill===null,backColor} : p.cover[key];
+          if (!value) continue;
+          if (key!=='background') {
+            check(between(value.x,0,1) && between(value.y,0,1));
+            const part=block(value.image);
+            check(!value.image.gzip && part.size===value.image.bytes);
+            const decoded=await openImage(part,null);coverImages.push(decoded.bitmap);checkPhoto(decoded.bitmap);
+            value={...decoded,x:value.x,y:value.y};
+          }
+          const id=ids.get(key),image=await coverLayerImage(key,value,width);
+          layers[id].visible=visible;
+          history.push(...coverLayerEdits(id,image,width));
+        }
+        // Keep custom artwork in its original relative order above the cover images.
+        // Anchor extra layers beside the original text when they shared an overlap.
+        const restored=coverRoles.map(role=>ids.get(role));
+        for (const extra of originalIds.filter(i=>!occupied.has(i))) {
+          const nextText=originalIds.slice(originalIds.indexOf(extra)+1).find(i=>textIds.has(i) && occupied.has(i));
+          const at=nextText===undefined ? restored.length : restored.indexOf(nextText);
+          restored.splice(at,0,extra);
+        }
+        order.splice(0,order.length,...restored);
       }
     }
     check(start+consumed===blob.size);
-    return {cover,size:p.size,layers:p.layers,order:p.layers.map((_,i)=>i),selectedLayer:p.selectedLayer,
-      sheet:p.sheet,paint:p.paint,brushOpacity:p.brushOpacity,brush:p.brush,workspace:p.workspace,thickness:p.thickness,
+    return {cover,size:p.size,layers,order,selectedLayer:p.selectedLayer,
+      sheet:cover && !layeredCover ? {...p.sheet,fill:null} : p.sheet,paint:p.paint,brushOpacity:p.brushOpacity,brush:p.brush,workspace:p.workspace,thickness:p.thickness,
       rakeThickness:p.rakeThickness,lightDegrees:p.lightDegrees,view:p.view,mixer:p.mixer,palette,history,future:[]};
   } catch (error) { for (const bitmap of coverImages) bitmap.close();for (const e of history) e.image?.bitmap.close();throw error; }
 }

@@ -1,4 +1,4 @@
-import {readSnapshot,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=91';
+import {readSnapshot,layeredCoverSignature,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=92';
 import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=73';
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=85';
@@ -32,7 +32,7 @@ const clearLayerSignature = 'RIDGEPTU';
 const waxSignature = 'RIDGEPTV';
 const mixerKnifeSignature = 'RIDGEPTW';
 const opaqueFilmSignature = 'RIDGEPTX';
-const signatures = [mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature, opaqueFilmSignature, mixerKnifeSignature, waxSignature, clearLayerSignature, roundOilSignature, opaqueWatercolorSignature, thumbRubSignature, wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
+const signatures = [layeredCoverSignature,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature, opaqueFilmSignature, mixerKnifeSignature, waxSignature, clearLayerSignature, roundOilSignature, opaqueWatercolorSignature, thumbRubSignature, wetWashSignature, importSizeSignature, surfaceSignature, opacitySignature, originalSignature, stackSignature, alphaSignature, actionSignature, wetSignature, paletteSignature, rakeSignature, impastoSignature, piledSignature, bodySignature, pixelSignature, selectionSignature, clipboardSignature, rectangleSignature, freehandSignature, loadedSignature, pastelSignature, mistSignature, mediaSignature, watercolorSignature, flatWashSignature, dipPenSignature];
 
 
 
@@ -98,9 +98,9 @@ export async function unpackPainting(blob, maxDimension) {
   expect(offset <= blob.size);
   const p = JSON.parse(await blob.slice(12,offset).text());
   expect(p && validSize(p.size));
-  if (header===mirrorSignature || header===coverSignature || header===snapshotSignature || header===textSnapshotSignature) {
-    if (header!==mirrorSignature) expect((header===coverSignature)===Boolean(p.cover));
-    const project=await readSnapshot(blob,p,offset,maxDimension);
+  if (header===layeredCoverSignature || header===mirrorSignature || header===coverSignature || header===snapshotSignature || header===textSnapshotSignature) {
+    if (header!==layeredCoverSignature && header!==mirrorSignature) expect((header===coverSignature)===Boolean(p.cover));
+    const project=await readSnapshot(blob,p,offset,maxDimension,header===layeredCoverSignature);
     project.view=readView(project.view);
     return project;
   }

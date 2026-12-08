@@ -1,5 +1,5 @@
 // Re-anchor the two covers and remap only the pixels between the folds.
-import {panelWidth} from './paperback.js?v=88';
+import {panelWidth} from './paperback.js?v=92';
 import {tileSide,cellSize,tileKey,tileX,tileY} from './wash-field.js?v=73';
 import {initialPlacement} from './layer-placement.js?v=91';
 
@@ -69,7 +69,7 @@ export function reflowLayers(project,newSize,order) {
       const spine=edit.pose.x>=panelWidth && edit.pose.x<from-panelWidth;
       const image=images.get(edit.layer);
       let factor=1;
-      if(spine && image?.text && to<from) {
+      if(spine && (image?.text || image?.material?.part==='logo') && to<from) {
         const {angle,scale,scaleY=scale}=edit.pose;
         const across=Math.abs(Math.cos(angle))*image.bitmap.width*scale+Math.abs(Math.sin(angle))*image.bitmap.height*scaleY;
         const centered=mapX(edit.pose.x,from,to);

@@ -1,4 +1,4 @@
-import {BookFields,bookDefaults} from './cover-panel.js?v=90';
+import {BookFields,bookDefaults} from './cover-panel.js?v=92';
 import {h, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, printSize, validSize} from './sheet.js?v=18';
 

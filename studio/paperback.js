@@ -1,6 +1,6 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
-import {drawLettering} from './lettering.js?v=87';
-import {blankLayer} from './layer-stack.js?v=88';
+import {drawLettering} from './lettering.js?v=92';
+import {blankLayer} from './layer-stack.js?v=92';
 
 export const stocks = {
   'bw-white': ['Black ink · white paper', .002252, 24, 828],
@@ -29,49 +29,83 @@ export function checkPhoto(bitmap) {
   if(bitmap.width<panelWidth || bitmap.height<panelHeight)
     throw new Error('Both panels need at least 1838 × 2775 px. This image is '+bitmap.width+' × '+bitmap.height+' px.');
 }
-export function coverGround(cover) {
-  if (!cover || !(cover.front || cover.back || cover.backColor)) return null;
-  const {width,height}=dimensions(cover);
-  const canvas=document.createElement('canvas');
-  canvas.width=width; canvas.height=height;
-  const ctx=canvas.getContext('2d');
-  ctx.imageSmoothingQuality='high';
-  if (cover.backColor) { ctx.fillStyle=cover.backColor;ctx.fillRect(0,0,panelWidth,height); }
-  for(const side of ['back','front']) {
-    const photo=cover[side];
-    if(photo) ctx.drawImage(photo.bitmap,...cropRect(photo),side==='front'?width-panelWidth:0,0,panelWidth,height);
-  }
-  return canvas;
+// Panel artwork uses the same layer, transform and visibility path as any placed image.
+// Keep the original photo and crop so Cover can reposition it without resampling a crop.
+// Layer order is bottom to top. The Layers panel displays it in reverse.
+export const coverRoles=['background','front','frontAuthor','frontTitle','logo','spineAuthor','spineTitle','back','backText'];
+export const coverParts=['background','front','logo','back'];
+export const coverLayerNames={background:'Background color',front:'Front cover image',frontAuthor:'Front author text',
+  frontTitle:'Front title text',logo:'Spine publisher logo image',spineAuthor:'Spine author text',
+  spineTitle:'Spine title text',back:'Back cover image',backText:'Back cover text'};
+export function coverTextRole(role) {return coverRoles.includes(role) && !coverParts.includes(role);}
+export function coverLayer(role) {
+  return {...blankLayer(),coverRole:role,name:coverLayerNames[role],
+    visible:!['back','logo','frontTitle','frontAuthor'].includes(role)};
 }
-export async function newBook(options,limit) {
-  const {pages,paper}=options, size=dimensions(options);
-  const cover={pages,paper,guides:true,backColor:null};
-  const layers=[{...blankLayer(),name:'Artwork'}], history=[];
+export async function coverLayerImage(part,value,width) {
+  const canvas=document.createElement('canvas');
+  const logoScale=part==='logo' ? Math.min(1,512/Math.max(value.bitmap.width,value.bitmap.height)) : 1;
+  canvas.width=part==='background' ? width : part==='logo' ? Math.max(1,Math.round(value.bitmap.width*logoScale)) : panelWidth;
+  canvas.height=part==='logo' ? Math.max(1,Math.round(value.bitmap.height*logoScale)) : panelHeight;
   try {
+    const ctx=canvas.getContext('2d');
+    ctx.imageSmoothingQuality='high';
+    if (part==='background') {
+      if (!value.usePaper) {ctx.fillStyle=value.color;ctx.fillRect(0,0,width,panelHeight);}
+      if (value.backColor) {ctx.fillStyle=value.backColor;ctx.fillRect(0,0,panelWidth,panelHeight);}
+    } else if (part==='logo') {
+      ctx.drawImage(value.bitmap,0,0,canvas.width,canvas.height);
+    } else {
+      ctx.drawImage(value.bitmap,...cropRect(value),0,0,panelWidth,panelHeight);
+    }
+    return {bitmap:await createImageBitmap(canvas),material:{part,value}};
+  } finally {canvas.width=canvas.height=1;}
+}
+
+export function coverLayerEdits(layer,image,width) {
+  const part=image.material.part;
+  const x=part==='front' ? width-panelWidth/2 : part==='back' ? panelWidth/2 : width/2;
+  const scale=part==='logo' ? Math.max(1/64,Math.min(1,Math.max(1,width-2*panelWidth-37.5)/image.bitmap.width,160/image.bitmap.height)) : 1;
+  return [{tool:'image',layer,image,marks:[],drawn:0,intoBlank:true},
+    {tool:'transform',layer,pose:{x,y:part==='logo'?panelHeight-210:panelHeight/2,scale,angle:0}}];
+}
+export function coverTextSpec(role,color='#191919') {
+  const title=role.endsWith('Title');
+  return {value:'',weight:title?'bold':'regular',color,size:role.startsWith('spine')?14:title?34:role==='backText'?18:22};
+}
+export function coverTextPose(role,bitmap,width) {
+  const spine=role.startsWith('spine'),title=role.endsWith('Title'),back=role==='backText';
+  const room=spine?(title?1420:930):1575;
+  const scale=Math.max(1/64,Math.min(1,room/bitmap.width,(spine?Math.max(1,width-2*panelWidth-37.5):back?1850:500)/bitmap.height));
+  return {x:spine?width/2:back?panelWidth/2:width-panelWidth+900,y:spine?(title?860:2130):back?1120:title?480:2330,
+    scale,angle:spine?Math.PI/2:0};
+}
+
+export async function newBook(options,limit) {
+  const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
+  const layers=coverRoles.map(coverLayer),history=[];
+  try {
+    const image=await coverLayerImage('background',{color:'#ffffff'},size.width);
+    history.push(...coverLayerEdits(0,image,size.width));
     for (const area of ['front','spine']) {
       if(area==='spine' && size.printPages<80) continue;
       for (const field of ['title','author']) {
         const value=options[field]?.trim();
         if(!value || !options[area]) continue;
-        const spine=area==='spine', title=field==='title';
-        const spec={value,weight:title?'bold':'regular',color:'#191919',size:spine?14:(title?34:22)};
-        // Fit long titles before rasterizing so the intermediate bitmap fits the device too.
+        const role=area+(field==='title'?'Title':'Author'), layer=coverRoles.indexOf(role);
+        const spec={...coverTextSpec(role),value};
         const ctx=document.createElement('canvas').getContext('2d');
-        const font=(title?'700 ':'400 ')+'100px "Painter EB Garamond"';
+        const font=(field==='title'?'700 ':'400 ')+'100px "Painter EB Garamond"';
         await document.fonts.load(font,value);ctx.font=font;
-        const room=spine?(title?1420:930):1575;
+        const room=area==='spine'?(field==='title'?1420:930):1575;
         spec.size=Math.max(1,Math.min(spec.size,Math.floor(72*room/(3*ctx.measureText(value).width))));
         const image=await drawLettering(spec,300,limit);
-        const scale=Math.min(1,room/image.bitmap.width,(spine?(size.spine-.125)*300:500)/image.bitmap.height);
-        const x=spine ? size.width/2 : size.width-panelWidth+900;
-        const y=spine ? (title?860:2130) : (title?480:2330);
-        const layer=layers.length;
-        layers.push({...blankLayer(),name:(spine?'Spine ':'Front ')+field});
+        layers[layer].visible=true;
         history.push({tool:'image',image,layer,marks:[],drawn:0},
-          {tool:'transform',layer,pose:{x,y,scale,angle:spine?Math.PI/2:0}});
+          {tool:'transform',layer,pose:coverTextPose(role,image.bitmap,size.width)});
       }
     }
-    return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:0,
+    return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
       order:layers.map((_,i)=>i),future:[],sheet:{paper:'plain',fill:null}};
   } catch(error) { for(const e of history) e.image?.bitmap.close();throw error; }
 }

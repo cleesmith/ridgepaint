@@ -7,7 +7,7 @@ export function validLettering(spec) {
     /^#[0-9a-f]{6}$/i.test(spec.color);
 }
 
-export async function drawLettering(spec, dpi, limit) {
+export async function drawLettering(spec, dpi, limit, wrapWidth) {
   if (!validLettering(spec)) throw new Error('Enter text and a size between 1 and 600 pt.');
   const em = spec.size * dpi / 72;
   const font = (spec.weight === 'bold' ? '700 ' : '400 ') + em + 'px "' + textFamily + '"';
@@ -16,7 +16,17 @@ export async function drawLettering(spec, dpi, limit) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   ctx.font = font;
-  const lines = spec.value.split('\n'), step = Math.ceil(em * 1.2);
+  const lines = spec.value.split('\n').flatMap(paragraph=>{
+    if (!wrapWidth || ctx.measureText(paragraph).width<=wrapWidth) return [paragraph];
+    const wrapped=[];
+    let line='';
+    for (const word of paragraph.trim().split(/\s+/)) {
+      const candidate=line ? line+' '+word : word;
+      if (line && ctx.measureText(candidate).width>wrapWidth) {wrapped.push(line);line=word;}
+      else line=candidate;
+    }
+    return [...wrapped,line];
+  }), step = Math.ceil(em * 1.2);
   const metrics = lines.map(line => ctx.measureText(line));
   const left = Math.max(0, ...metrics.map(m => m.actualBoundingBoxLeft));
   const right = Math.max(...metrics.map(m => Math.max(m.width, m.actualBoundingBoxRight)));

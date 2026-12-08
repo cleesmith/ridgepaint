@@ -1,13 +1,14 @@
 import {h,useState,useEffect,useRef} from './vendor/react-ui.js';
-import {validLettering,textFamily} from './lettering.js?v=87';
+import {coverTextSpec} from './paperback.js?v=92';
+import {validLettering,textFamily} from './lettering.js?v=92';
 
-export function TextControls({studio,initial,ink,release,size,close,finish}) {
+export function TextControls({studio,initial,template,ink,release,size,close,finish}) {
   const [point,setPoint] = useState(null);
-  const [spec,setSpec] = useState(initial ?? {value:'',weight:'regular',size:32,color:ink});
+  const [spec,setSpec] = useState(initial ?? (template ? coverTextSpec(template,ink) : {value:'',weight:'regular',size:32,color:ink}));
   const [busy,setBusy] = useState(false), pending=useRef(false);
   const [error,setError] = useState('');
   const dialog=useRef(null), text=useRef(null);
-  const editing=Boolean(initial || point);
+  const editing=Boolean(initial || point || template);
   useEffect(()=>{
     studio.setFileOpen(true);
     return ()=>studio.setFileOpen(false);
@@ -32,7 +33,7 @@ export function TextControls({studio,initial,ink,release,size,close,finish}) {
     if (pending.current || !validLettering(spec)) return;
     pending.current=true;
     setBusy(true);
-    try { await studio.writeText(spec,point); finish(); }
+    try { await studio.writeText(spec,point,Boolean(template)); finish(); }
     catch (err) { setError(err.message); }
     finally { pending.current=false;setBusy(false); }
   }

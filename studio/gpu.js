@@ -70,7 +70,6 @@ const compositeShader = `
 @group(0) @binding(5) var<uniform> light: vec4f;
 @group(0) @binding(6) var paperGrain: texture_2d_array<f32>;
 @group(0) @binding(7) var<uniform> ground: vec4f;
-@group(0) @binding(8) var coverArtwork: texture_2d<f32>;
 fn elevation(xy: vec2i) -> f32 {
   let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
   let p = clamp(xy, vec2i(0), end);
@@ -108,11 +107,7 @@ fn paperColor(xy: vec2i) -> vec3f {
   return vec4f(paperColor(vec2i(pos.xy)),1);
 }
 fn layerColor(xy: vec2i) -> vec3f {
-  var backdrop = paperColor(xy);
-  if (textureDimensions(coverArtwork).x > 1u) {
-    let image = textureLoad(coverArtwork,xy,0);
-    backdrop = mix(backdrop,image.rgb,image.a);
-  }
+  let backdrop = paperColor(xy);
   let lower = paintOver(backdrop, textureLoad(base, xy, 0), settings.x, settings.y);
   if (settings.z == 0.0) { return lower; }
   return paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
@@ -323,18 +318,6 @@ export async function createRenderer(canvas, onLoss) {
     const scratch = [];
     const passes = new Map();
 
-    const coverUsage=GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST;
-    const noCover=device.createTexture({size:[1,1],format:'rgba8unorm',usage:coverUsage});
-    let coverTexture=noCover, shownCover=null;
-    function setCover(canvas) {
-      if (shownCover===canvas) return;
-      const next=canvas ? device.createTexture({size:[canvas.width,canvas.height],format:'rgba8unorm',usage:coverUsage}) : noCover;
-      if (canvas) device.queue.copyExternalImageToTexture({source:canvas},{texture:next},[canvas.width,canvas.height]);
-      for (const pass of passes.values()) if(pass.params!==settings) pass.params.destroy();
-      passes.clear();
-      if(coverTexture!==noCover) coverTexture.destroy();
-      coverTexture=next; shownCover=canvas;
-    }
     function blendPass(upper, final) {
       const key = upper * 2 + Number(final);
       if (passes.has(key)) return passes.get(key);
@@ -344,7 +327,7 @@ export async function createRenderer(canvas, onLoss) {
       const entries = [
         {binding:0,resource:lower.color}, {binding:1,resource:views[upper]}, {binding:2,resource:{buffer:params}},
         {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}},
-        {binding:5,resource:{buffer:light}},{binding:6,resource:paper.view},{binding:8,resource:coverTexture.createView()}
+        {binding:5,resource:{buffer:light}},{binding:6,resource:paper.view}
       ];
       const group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries});
       const pass = {pipeline,params,group};
@@ -527,7 +510,7 @@ export async function createRenderer(canvas, onLoss) {
       readClip:selection.readClip,
       bitmapClip:selection.bitmapClip,
       openMixer(canvas, log, steps) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log, steps); },
-      setSheet, setCover, paperTile,
+      setSheet, paperTile,
       clear(layer) {
         wax.drop(layer);
         wash?.clear(layer);

@@ -1,7 +1,7 @@
 import {blendModes} from './blend-modes.js?v=56';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
-import {layerName} from './layer-stack.js?v=88';
+import {layerName} from './layer-stack.js?v=92';
 import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
@@ -36,13 +36,17 @@ function selectName(input) {
   }
 }
 
-export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onEditText, onSelectContents, onRegion, onPaste, onBackground, onClose}) {
+export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onEditText, onCoverPart, onSelectContents, onRegion, onPaste, onBackground, onClose}) {
   const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
   const expanded = actionsFor === selected;
   const active = layers[selected];
   const textLayer=Boolean(studio?.textOnLayer(selected));
+  const role=active.coverRole;
+  const emptyText=studio?.emptyCoverText(selected);
+  const cover=studio?.cover;
+  const setupPart=['front','back','logo','background'].includes(role) && !!cover;
   const canDry=ready && active.visible && studio?.hasWetWatercolor(selected);
   useEffect(() => {
     if (ready && studio) return showLayerThumbnails(list.current,studio);
@@ -128,6 +132,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     else if (name === 'contents') onSelectContents();
     else if (name === 'transform') onTransform();
     else if (name === 'editText') onEditText();
+    else if (name === 'coverPart') onCoverPart(role);
     else if (name === 'rasterize') studio.rasterizeText();
     else if (name === 'background') onBackground();
     else if (name === 'clear') studio.clearLayer();
@@ -144,7 +149,7 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
 
   const rows = order.map(id => {
     const layer = layers[id], label = layerName(layer, id), current = id === selected;
-    const name = label + (studio?.textOnLayer(id) ? ' · Text' : studio?.hasImage(id) ? ' · Image' : '');
+    const name = label + (layer.coverRole ? '' : studio?.textOnLayer(id) ? ' · Text' : studio?.hasImage(id) ? ' · Image' : '');
     return h('div',{key:id,ref:current ? selectedRow : null,className:'layer-row','data-current':current},
       h('button',{type:'button',className:'layer-thumb',title:'Select '+label,
         'aria-label':'Select '+label,'aria-pressed':current,onClick:()=>{
@@ -167,11 +172,21 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
         'aria-expanded':current && expanded,'aria-controls':current && expanded ? 'layer-action-tray' : undefined,
         title:name+' actions',onClick:()=>toggle(id)},icon('more')),
       h('button',{type:'button',className:'layer-eye','aria-label':label+' visibility','aria-pressed':layer.visible,
-        title:(layer.visible ? 'Hide ' : 'Show ')+label,onClick:()=>patch(id,{visible:!layer.visible})},
+        title:(layer.visible ? 'Hide ' : 'Show ')+label,onClick:()=>studio.toggleLayerVisibility(id)},
         icon(layer.visible ? 'visible' : 'hidden')));
   }).reverse();
+  if (cover) {
+    const toggle=()=>studio.toggleCoverGuides();
+    rows.push(h('div',{key:'template',className:'layer-row template-row'},
+      h('span',{className:'layer-thumb','aria-hidden':true},icon('rectangle')),
+      h('button',{type:'button',className:'layer-name-button',title:'Print guides',onClick:toggle},'Cover template'),
+      h('button',{type:'button',className:'layer-eye','aria-label':'Cover template visibility','aria-pressed':cover.guides,
+        title:(cover.guides?'Hide ':'Show ')+'cover template',onClick:toggle},icon(cover.guides?'visible':'hidden'))));
+  }
   const actions = [
-    ...(textLayer ? [['editText','Edit text',!active.visible],['rasterize','Rasterize',!active.visible]] : []),
+    ...(setupPart ? [['coverPart',role==='background'?'Set background color':role==='logo'?'Place publisher logo…':'Place '+role+' image…',false]] : []),
+    ...(emptyText ? [['editText','Add text',false]] : []),
+    ...(textLayer ? [['editText','Edit text',!active.visible && !role],['rasterize','Rasterize',!active.visible]] : []),
     ['rename','Rename',false],
     ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
     ['duplicate','Duplicate',false],
@@ -181,11 +196,11 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
     ['paste','Paste',textLayer || !active.visible || !active.opacity || active.alphaLocked],
     ['transform','Transform',!active.visible || (!active.opacity && !studio?.canTransformImage(selected))],
     ['background','Remove Background',textLayer || !active.visible || active.alphaLocked],
-    ['delete','Delete',false],
+    ['delete','Delete',!!role],
     ['clear','Clear',false]
   ];
   return h('section',{ref:panel,id:'layers-panel',className:'panel','aria-label':'Layers',onKeyDown:close},
-    h('div',{ref:list,className:'layer-list',role:'group','aria-label':'Layer list, '+order.length+' layers'},...rows),
+    h('div',{ref:list,className:'layer-list',role:'group','aria-label':'Layer list, '+rows.length+' layers'},...rows),
     h('div',{className:'layer-water',role:'group','aria-label':'Watercolor'},
       h('button',{type:'button',disabled:!ready || !active.visible || textLayer,onClick:()=>studio.wetLayer()},'Wet the Layer'),
       h('button',{type:'button',disabled:!ready || !order.some(id=>layers[id].visible && !studio?.textOnLayer(id)),onClick:()=>studio.wetAllVisible()},'Wet All Visible'),
@@ -203,5 +218,5 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
           h('input',{type:'checkbox',checked:active.alphaLocked === true,
             onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}))),
       ...actions.map(([id,label,disabled])=>h('button',{key:id,type:'button',disabled:!ready || disabled,
-        onClick:()=>action(id)},icon(id),label))));
+        onClick:()=>action(id)},icon(id==='coverPart'?'background':id),label))));
 }
