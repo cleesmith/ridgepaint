@@ -193,6 +193,7 @@ canvas.pixel-tool { image-rendering: pixelated; }
   background: transparent; border: 0; padding: 3px 7px; text-align: left; border-radius: 4px; }
 #layer-action-tray .fill-row {display:grid;grid-template-columns:auto 1fr;gap:4px 8px;margin:0;padding:6px 4px;border-bottom:1px solid #c9d2c6;}
 #layer-action-tray .fill-row button {width:auto;justify-content:center;background:#fdfdf9;border:1px solid #b8c3b8;}
+.layer-fill-error { max-width: 25ch; margin: 4px; white-space: normal; }
 #layer-action-tray .fill-row button:last-child {grid-column:1 / -1;}
 #layer-action-tray button:not(:disabled):hover, #layer-action-tray button:focus-visible { background: #e7ece4; }
 @media(pointer:coarse) {

@@ -7,7 +7,7 @@ import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.j
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=92';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=93';
+import {createRenderer} from './gpu.js?v=94';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
@@ -101,7 +101,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const current = renderer;
     if (redrawRequested && current) { cancelAnimationFrame(frame); render(); }
     for (const [slot,id] of order.entries()) {
-      if (!layerArt(id).length) continue;
+      const art=layerArt(id);
+      if (!art.length) continue;
+      if (art.at(-1).tool==='fillLayer' && !art.at(-1).alphaLocked) return true;
       // Include artwork on hidden and zero-opacity layers. If the GPU is
       // reconnecting, protect any layer that still has drawing history.
       if (textOnLayer(id) || !current || await current.contentBounds(slot)) return true;
@@ -121,6 +123,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (!edit) continue;
       hasEdits=true;
       // A normal paint stroke adds material. No GPU readback on the drawing path.
+      if (edit.tool==='fillLayer' && !edit.alphaLocked) { callbacks.canvasContents(true); return; }
       if (edit.color && edit.tool!=='knife' && !edit.action && !edit.alphaLocked && !edit.clearWater && !edit.spotDry &&
           (edit===stroke || edit.marks?.length || edit.tiles?.size)) {
         callbacks.canvasContents(true);
@@ -1708,13 +1711,20 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (!renderer) throw new Error('The mixer is still starting.');
       return renderer.openMixer(canvas, palette, mixerUndo);
     },
-    fillLayer(color) {
-      if (!renderer || allocating || placement || fileOpen || active !== null || !/^#[0-9a-f]{6}$/i.test(color)) return;
-      const layer = selectedLayer, locked = Boolean(layers[layer].alphaLocked);
-      if (locked && !layerArt(layer).length) return;
+    async fillLayer(layer,color) {
+      if (!renderer || allocating || placement || fileOpen)
+        throw new Error('The canvas is busy. Try Fill Layer again.');
+      if (layer !== selectedLayer || !order.includes(layer))
+        throw new Error('Select the layer again before filling it.');
+      if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error('Choose a fill color.');
+      // A toolbar command ends any pending stroke, as a canvas fill does.
+      view.interrupt();
+      const locked = Boolean(layers[layer].alphaLocked);
+      if (locked && !layerArt(layer).length)
+        throw new Error('Turn off Alpha Lock to fill this empty layer.');
       const lettering = textOnLayer(layer);
       if (locked && lettering) {
-        if (lettering.color !== color) writeText({...lettering,color},null).catch(reportLayerError);
+        if (lettering.color !== color) await writeText({...lettering,color},null);
         return;
       }
       stopFlow();
@@ -1725,7 +1735,11 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         alphaLocked:locked, paperFilm:null, marks:[], drawn:0});
       repaintLayers.add(layer);
       historyState();
-      requestFrame();
+      // Commit this one-shot toolbar edit before its menu closes, even when
+      // the native color picker has paused animation frames.
+      cancelAnimationFrame(frame);
+      redrawRequested = true;
+      render();
       scheduleWash();
     },
     clearLayer() {

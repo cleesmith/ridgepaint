@@ -1,4 +1,4 @@
-import {FillControls} from './paint-controls.js?v=93';
+import {FillControls} from './paint-controls.js?v=94';
 import {blendModes} from './blend-modes.js?v=56';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
@@ -42,6 +42,7 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
   const [fillColor,setFillColor] = useState(pigment);
+  const [fillError,setFillError] = useState('');
   const expanded = actionsFor === selected;
   const active = layers[selected];
   const textLayer=Boolean(studio?.textOnLayer(selected));
@@ -120,6 +121,7 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
     selectedRow.current.querySelector('.layer-more').focus({preventScroll:true});
   }
   function toggle(id) {
+    setFillError('');
     if (id !== selected) updateLayers(layers,id);
     setActionsFor(expanded && id === selected ? null : id);
   }
@@ -220,7 +222,15 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
           h('input',{type:'checkbox',checked:active.alphaLocked === true,
             onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}))),
       h(FillControls,{target:'Layer',color:fillColor,setColor:setFillColor,pigment,disabled:!ready,
-        apply:value=>{studio.fillLayer(value);setActionsFor(null);}}),
+        apply:async value=>{
+          try {
+            await studio.fillLayer(selected,value);
+            setActionsFor(null);
+          } catch (error) {
+            setFillError(error.message);
+          }
+        }}),
+      fillError && h('p',{role:'alert',className:'layer-fill-error'},fillError),
       ...actions.map(([id,label,disabled])=>h('button',{key:id,type:'button',disabled:!ready || disabled,
         onClick:()=>action(id)},icon(id==='coverPart'?'background':id),label))));
 }

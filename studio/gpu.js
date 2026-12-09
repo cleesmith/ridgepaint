@@ -251,33 +251,40 @@ export async function createRenderer(canvas, onLoss) {
     const watercolor = () => wash ??= createWashRenderer(device,size,colors,paper);
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
     let lampAngle = 0;
-    let fillPipeline, fillBindings;
+    const fillPrograms = new Map();
     function fillLayer(slot, color, locked) {
-      const encoder = device.createCommandEncoder();
-      if (locked) {
-        // Source-atop with an opaque pigment recolors the existing coverage exactly.
-        if (!fillPipeline) {
-          const module = device.createShaderModule({code:`
-            @group(0) @binding(0) var<uniform> pigment: vec4f;
-            @fragment fn fill() -> @location(0) vec4f { return pigment; }`});
-          fillPipeline = device.createRenderPipeline({layout:'auto',vertex:fullScreen,
-            fragment:{module,entryPoint:'fill',targets:[{format:'rgba8unorm',blend:{
-              color:{srcFactor:'dst-alpha',dstFactor:'zero'},alpha:{srcFactor:'zero',dstFactor:'one'}
-            }}]}});
-          fillBindings = device.createBindGroup({layout:fillPipeline.getBindGroupLayout(0),
-            entries:[{binding:0,resource:{buffer:ink}}]});
-        }
-        device.queue.writeBuffer(ink,0,color);
-        const recolor = () => {
-          const pass = encoder.beginRenderPass({colorAttachments:[{view:views[slot],loadOp:'load',storeOp:'store'}]});
-          pass.setPipeline(fillPipeline); pass.setBindGroup(0,fillBindings); pass.draw(3); pass.end();
+      // Paint the same full-screen triangle for every fill. Alpha Lock changes
+      // only the blending rule, preserving the coverage of the existing marks.
+      let program = fillPrograms.get(locked);
+      if (!program) {
+        const module = device.createShaderModule({code:`
+          @group(0) @binding(0) var<uniform> pigment: vec4f;
+          @fragment fn fill() -> @location(0) vec4f { return pigment; }`});
+        const target = {format:'rgba8unorm'};
+        if (locked) target.blend = {
+          color:{srcFactor:'dst-alpha',dstFactor:'zero'},
+          alpha:{srcFactor:'zero',dstFactor:'one'}
         };
-        wax.into(slot,false,recolor);
-        if (wax.has(slot)) wax.into(slot,true,recolor);
-      } else {
-        encoder.beginRenderPass({colorAttachments:[{view:views[slot],loadOp:'clear',storeOp:'store',
-          clearValue:{r:color[0],g:color[1],b:color[2],a:1}}]}).end();
+        const pipeline = device.createRenderPipeline({layout:'auto',vertex:fullScreen,
+          fragment:{module,entryPoint:'fill',targets:[target]}});
+        const bindings = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+          entries:[{binding:0,resource:{buffer:ink}}]});
+        program = {pipeline,bindings};
+        fillPrograms.set(locked,program);
       }
+      device.queue.writeBuffer(ink,0,color);
+      const encoder = device.createCommandEncoder();
+      function paintPlane() {
+        const pass = encoder.beginRenderPass({colorAttachments:[
+          {view:views[slot],loadOp:'load',storeOp:'store'}
+        ]});
+        pass.setPipeline(program.pipeline);
+        pass.setBindGroup(0,program.bindings);
+        pass.draw(3);
+        pass.end();
+      }
+      wax.into(slot,false,paintPlane);
+      if (locked && wax.has(slot)) wax.into(slot,true,paintPlane);
       device.queue.submit([encoder.finish()]);
       if (locked) wax.combine(slot);
     }
