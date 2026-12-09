@@ -8,24 +8,24 @@ import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=57';
 import {defaultInkWater, isMediaTip} from './media-brushes.js?v=85';
 import {defaultRubMedium,isPastel} from './pastel.js?v=85';
 import {ivoryBlack} from './pigments.js?v=85';
-import {PigmentPanel,tiltControl} from './paint-controls.js?v=85';
+import {FillControls,PigmentPanel,tiltControl} from './paint-controls.js?v=93';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
 import {MixerPanel} from './mixer-panel.js?v=80';
-import {LayerPanel} from './layer-panel.js?v=92';
+import {LayerPanel} from './layer-panel.js?v=93';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=92';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=92';
+import {startStudio} from './brush.js?v=93';
 import {CoverPanel,CoverGuides} from './cover-panel.js?v=92';
 import {FilePanel} from './file-panel.js?v=92';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 92';
+const release = 'Stage 93';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -490,12 +490,8 @@ function App({initialBrush}) {
       h('label', {className: 'property'}, 'Paper', h('select', {value: sheet.paper,
         onChange: e => engine.current?.setPaper(e.target.value)},
         ...Object.entries(papers).map(([id, paper]) => h('option', {key: id, value: id}, paper.name)))),
-      h('div', {className: 'fill-row'},
-        h('label', {className: 'fill-picker'}, 'Color', h('span', {className: 'swatch', style: {'--ink': fillColor}},
-          h('input', {type: 'color', 'aria-label': 'Canvas fill color', value: fillColor,
-            onChange: e => setFillColor(e.target.value)}))),
-        h('button',{type:'button',onClick:()=>setFillColor(color),title:'Use the current pigment as the canvas fill color'},'Use pigment'),
-        h('button', {type: 'button', onClick: () => engine.current?.fillCanvas(fillColor)}, 'Fill Canvas'))),
+      h(FillControls,{target:'Canvas',color:fillColor,setColor:setFillColor,pigment:color,
+        apply:value=>engine.current?.fillCanvas(value)})),
     (watercolor || brush === 'dipPen') && h('label',{className:'property'},'Water',
       h('input',{type:'range',min:0,max:100,value:water,
         onChange:e=>engine.current.setPaint({...paint,[waterKey]:Number(e.target.value)})}),
@@ -590,7 +586,7 @@ function App({initialBrush}) {
   },[transform,regionTool,removing,layerBusy,open,picking,lettering]);
   const panel = open === 'layers' && h(LayerPanel,{
     layers, order, selected, studio:engine.current, ready:status.kind === 'ready' && !layerBusy,
-    updateLayers,
+    updateLayers, pigment:swatchColor,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
     onEditText:()=>{setLayerError('');setOpen(null);setLettering({initial:engine.current.textOnLayer(selected),template:layers[selected].coverRole});},
@@ -739,7 +735,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=92');
+  const {openBenchmark}=await import('./benchmark.js?v=93');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

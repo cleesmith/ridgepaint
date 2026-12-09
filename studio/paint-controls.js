@@ -1,6 +1,16 @@
 import {h,useState} from './vendor/react-ui.js';
 import {pigments,chromaPastels,finishes,downhill} from './pigments.js?v=85';
 
+export function FillControls({target, color, setColor, pigment, apply, disabled=false}) {
+  const label = target + ' fill color';
+  return h('div',{className:'fill-row',role:'group','aria-label':'Fill '+target},
+    h('label',{className:'fill-picker'},'Color',h('span',{className:'swatch',style:{'--ink':color}},
+      h('input',{type:'color','aria-label':label,value:color,onChange:e=>setColor(e.target.value)}))),
+    h('button',{type:'button',title:'Use the current pigment as the '+label.toLowerCase(),
+      onClick:()=>setColor(pigment)},'Use pigment'),
+    h('button',{type:'button',disabled,onClick:()=>apply(color)},'Fill '+target));
+}
+
 export function PigmentPanel({paint,update,close,colorOnly=false}) {
   const p=paint.current, [name,setName]=useState(p.name);
   function choose(value) { update({...paint,current:value}); setName(value.name); }

@@ -1,3 +1,4 @@
+import {FillControls} from './paint-controls.js?v=93';
 import {blendModes} from './blend-modes.js?v=56';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 
@@ -36,10 +37,11 @@ function selectName(input) {
   }
 }
 
-export function LayerPanel({layers, order, selected, studio, ready, updateLayers, onTransform, onEditText, onCoverPart, onSelectContents, onRegion, onPaste, onBackground, onClose}) {
+export function LayerPanel({layers, order, selected, studio, ready, pigment, updateLayers, onTransform, onEditText, onCoverPart, onSelectContents, onRegion, onPaste, onBackground, onClose}) {
   const panel = useRef(null), list = useRef(null), selectedRow = useRef(null), tray = useRef(null);
   const [actionsFor, setActionsFor] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [fillColor,setFillColor] = useState(pigment);
   const expanded = actionsFor === selected;
   const active = layers[selected];
   const textLayer=Boolean(studio?.textOnLayer(selected));
@@ -217,6 +219,8 @@ export function LayerPanel({layers, order, selected, studio, ready, updateLayers
         h('label',{className:'layer-alpha-lock'},'Alpha Lock',
           h('input',{type:'checkbox',checked:active.alphaLocked === true,
             onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}))),
+      h(FillControls,{target:'Layer',color:fillColor,setColor:setFillColor,pigment,disabled:!ready,
+        apply:value=>{studio.fillLayer(value);setActionsFor(null);}}),
       ...actions.map(([id,label,disabled])=>h('button',{key:id,type:'button',disabled:!ready || disabled,
         onClick:()=>action(id)},icon(id==='coverPart'?'background':id),label))));
 }

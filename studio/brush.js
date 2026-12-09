@@ -7,7 +7,7 @@ import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.j
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=92';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=92';
+import {createRenderer} from './gpu.js?v=93';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
@@ -1078,7 +1078,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         showCover(edit[direction]);reset=!!edit.resize || !!edit.materialEdits || reset;
       }
       else if (edit.tool === 'sheet') showSheet(edit[direction]);
-      else if (edit.tool === 'transform' || edit.tool === 'clearLayer' || editsPixels(edit)) repaintLayers.add(edit.layer);
+      else if (edit.tool === 'transform' || edit.tool === 'clearLayer' || edit.tool === 'fillLayer' || editsPixels(edit)) repaintLayers.add(edit.layer);
       else if (!layout) reset = true;
       historyState();
       requestFrame();
@@ -1477,7 +1477,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const role=layers[layer].coverRole;
     const emptySlot=template && coverTextRole(role) && !layerArt(layer).length;
     if (!current || allocating || placement || (!point && !emptySlot && !textOnLayer(layer))) throw new Error('Select an editable text layer.');
-    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,template && role==='backText' ? 1575 : undefined);
+    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,!point && role==='backText' ? 1575 : undefined);
     try {
       if (disposed || renderer!==current || documentKey!==key || selectedLayer!==layer || allocating || placement)
         throw new Error('The canvas changed. Try placing the text again.');
@@ -1707,6 +1707,26 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     openMixer(canvas) {
       if (!renderer) throw new Error('The mixer is still starting.');
       return renderer.openMixer(canvas, palette, mixerUndo);
+    },
+    fillLayer(color) {
+      if (!renderer || allocating || placement || fileOpen || active !== null || !/^#[0-9a-f]{6}$/i.test(color)) return;
+      const layer = selectedLayer, locked = Boolean(layers[layer].alphaLocked);
+      if (locked && !layerArt(layer).length) return;
+      const lettering = textOnLayer(layer);
+      if (locked && lettering) {
+        if (lettering.color !== color) writeText({...lettering,color},null).catch(reportLayerError);
+        return;
+      }
+      stopFlow();
+      if (washField?.layer === layer) stopWash();
+      preparedFields.delete(layer);
+      discardFuture();
+      history.push({tool:'fillLayer', layer, color:pigmentRGBA(color), intoBlank:!locked,
+        alphaLocked:locked, paperFilm:null, marks:[], drawn:0});
+      repaintLayers.add(layer);
+      historyState();
+      requestFrame();
+      scheduleWash();
     },
     clearLayer() {
       if (!renderer || allocating || placement || fileOpen || active !== null || !layerArt(selectedLayer).length) return;
