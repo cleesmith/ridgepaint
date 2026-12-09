@@ -43,6 +43,9 @@ export function waxOnWash(edit) {
 export function washTail(art) {
   return art.findLast(edit=>!waxOnWash(edit));
 }
+export function sameWashRange(a,b) {
+  return a?.[0]===b?.[0] && a?.[1]===b?.[1];
+}
 export function washRuns(art) {
   if (!art.some(e=>e.tool==='wetWash')) return art;
   const result=[];
@@ -53,21 +56,21 @@ export function washRuns(art) {
       if (!waxOnWash(edit)) run=null;
       continue;
     }
-    if (run?.tool!=='wetWash') {
-      run={tool:'wetWash',group:edit,tiles:new Map(),marks:[]};
+    if (!run || !sameWashRange(run.panelRange,edit.panelRange)) {
+      run={tool:'wetWash',group:edit,panelRange:edit.panelRange,tiles:new Map(),marks:[]};
       result.push(run);
     }
     for (const [key,tile] of edit.tiles) run.tiles.set(key,tile);
   }
   return result;
 }
-export function openWash(art,layer,size) {
+export function openWash(art,layer,size,range=washTail(art)?.panelRange) {
   const last=washTail(art);
   const tiles=new Map(), wet=new Map();
   let first;
   for (let i=art.length-1;i>=0;i--) {
     if (waxOnWash(art[i])) continue;
-    if (art[i].tool!=='wetWash') break;
+    if (art[i].tool!=='wetWash' || !sameWashRange(art[i].panelRange,range)) break;
     first=art[i];
     for (const [key,tile] of first.tiles) {
       if (tiles.has(key)) continue;
@@ -76,7 +79,7 @@ export function openWash(art,layer,size) {
       if (flags) wet.set(key,flags);
     }
   }
-  return {tiles,wet,first,owner:last?.tool==='wetWash'?last:null,layer,size,revision:0};
+  return {tiles,wet,first,owner:first?last:null,layer,size,revision:0};
 }
 export function ownTile(field,edit,key) {
   let tile=edit.tiles.get(key);
@@ -114,7 +117,8 @@ export function dryWashDab(field,edit,mark,now) {
   const {x,y,major,minor,angle}=mark, c=Math.cos(angle), s=Math.sin(angle);
   const rx=Math.hypot(major*c,minor*s), ry=Math.hypot(major*s,minor*c);
   const width=Math.ceil(field.size.width/2),height=Math.ceil(field.size.height/2);
-  const left=Math.max(0,Math.floor((x-rx)/2)),right=Math.min(width-1,Math.floor((x+rx)/2));
+  const left=Math.max(Math.floor((edit.panelRange?.[0] ?? 0)/2),Math.floor((x-rx)/2));
+  const right=Math.min(edit.panelRange ? Math.ceil(edit.panelRange[1]/2)-1 : width-1,Math.floor((x+rx)/2));
   const top=Math.max(0,Math.floor((y-ry)/2)),bottom=Math.min(height-1,Math.floor((y+ry)/2));
   const film=edit.paperFilm ?? edit.brushFilm;
   const onFilm=paperMoisture(film,now)>0;
@@ -143,7 +147,7 @@ export function dryWashDab(field,edit,mark,now) {
           if (onFilm) {
             const old=priorMask?.[cell] ?? 0, next=255-Math.round((255-old)*keep);
             if (next>old) {
-              edit.paperFilm??={...film,cells:width*height,dryCells:film.dryCells??0,excluded:new Map(film.excluded)};
+              edit.paperFilm??={...film,cells:(edit.panelRange ? Math.ceil(edit.panelRange[1]/2)-Math.floor(edit.panelRange[0]/2) : width)*height,dryCells:film.dryCells??0,excluded:new Map(film.excluded)};
               mask??=priorMask?.slice() ?? new Uint8Array(tileSide*tileSide);
               mask[cell]=next;
               if (next===255) edit.paperFilm.dryCells++;
@@ -166,7 +170,8 @@ export function addWashDab(field,edit,mark,dose,moisture=0) {
   const c=Math.cos(angle),s=Math.sin(angle);
   const halo=moisture>0 ? Math.min(18,6+.18*major) : 0;
   const reachX=Math.hypot(major*c,minor*s)+3+halo, reachY=Math.hypot(major*s,minor*c)+3+halo;
-  const loX=Math.max(0,Math.floor((x-reachX)/2)),hiX=Math.min(Math.ceil(field.size.width/2)-1,Math.ceil((x+reachX)/2));
+  const loX=Math.max(Math.floor((edit.panelRange?.[0] ?? 0)/2),Math.floor((x-reachX)/2));
+  const hiX=Math.min(Math.ceil((edit.panelRange?.[1] ?? field.size.width)/2)-1,Math.ceil((x+reachX)/2));
   const loY=Math.max(0,Math.floor((y-reachY)/2)),hiY=Math.min(Math.ceil(field.size.height/2)-1,Math.ceil((y+reachY)/2));
   const water=edit.water/100, strength=(edit.opacity/100)*Math.min(1,dose*2)*(0.52+0.65*pressure);
   // Most water in a loaded gouache brush stays in the paint. Strong dilution

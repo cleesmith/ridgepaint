@@ -6,11 +6,11 @@ import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
 import {createSelectionRenderer} from './selection-gpu.js?v=91';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
 import {createImageRenderer} from './image-renderer.js?v=91';
-import {createKnife} from './knife.js?v=85';
+import {createKnife} from './knife.js?v=95';
 import {createWaxLayers} from './wax-layer.js?v=73';
-import {createWashRenderer} from './wash-gpu.js?v=73';
+import {createWashRenderer} from './wash-gpu.js?v=95';
 import {createPaperGrain,paperTileSize} from './paper.js?v=80';
-import {createWaterGuide} from './water-guide.js?v=73';
+import {createWaterGuide} from './water-guide.js?v=95';
 import {papers, sheetColor} from './sheet.js?v=18';
 
 import {mediaTips} from './media-brushes.js?v=85';
@@ -63,8 +63,11 @@ ${brushTip}
 const compositeShader = `
 @group(0) @binding(0) var base: texture_2d<f32>;
 @group(0) @binding(1) var upper: texture_2d<f32>;
-// Each pair is effective opacity followed by the blend mode index.
-@group(0) @binding(2) var<uniform> settings: vec4f;
+struct StackSettings {
+  layers:vec4f, // Effective opacity and blend mode for each input.
+  paperTint:vec2f // A paperback background color can occur in either slot.
+};
+@group(0) @binding(2) var<uniform> settings: StackSettings;
 @group(0) @binding(3) var baseHeight: texture_2d<f32>;
 @group(0) @binding(4) var upperHeight: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> light: vec4f;
@@ -73,9 +76,9 @@ const compositeShader = `
 fn elevation(xy: vec2i) -> f32 {
   let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
   let p = clamp(xy, vec2i(0), end);
-  let lower = textureLoad(baseHeight, p, 0).r * settings.x;
-  if (settings.z == 0.0) { return lower; }
-  return lower + textureLoad(upperHeight, p, 0).r * settings.z;
+  let lower = textureLoad(baseHeight, p, 0).r * settings.layers.x;
+  if (settings.layers.z == 0.0) { return lower; }
+  return lower + textureLoad(upperHeight, p, 0).r * settings.layers.z;
 }
 @vertex fn fullScreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   let corners = array<vec2f,3>(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
@@ -94,23 +97,27 @@ fn paintOver(back: vec3f, paint: vec4f, opacity: f32, mode: f32) -> vec3f {
   return mix(back, blendColor(back, source, u32(mode)), coverage);
 }
 struct Stack { @location(0) pigment: vec4f, @location(1) height: f32 };
-fn paperColor(xy: vec2i) -> vec3f {
-  var exposed = ground.rgb;
+fn paperLight(xy: vec2i) -> f32 {
   let stock = i32(ground.a);
   if (stock != 3) {
     let slope = textureLoad(paperGrain, xy % vec2i(textureDimensions(paperGrain)), stock, 0).rg * 2.0 - vec2f(1);
-    exposed *= 1.0 + 0.13 * dot(slope, light.xy) - 0.012;
+    return 1.0 + 0.13 * dot(slope, light.xy) - 0.012;
   }
-  return exposed;
+  return 1.0;
 }
 @fragment fn paperSwatch(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  return vec4f(paperColor(vec2i(pos.xy)),1);
+  return vec4f(ground.rgb * paperLight(vec2i(pos.xy)),1);
 }
 fn layerColor(xy: vec2i) -> vec3f {
-  let backdrop = paperColor(xy);
-  let lower = paintOver(backdrop, textureLoad(base, xy, 0), settings.x, settings.y);
-  if (settings.z == 0.0) { return lower; }
-  return paintOver(lower, textureLoad(upper, xy, 0), settings.z, settings.w);
+  let grain = paperLight(xy);
+  let backdrop = ground.rgb * grain;
+  var bottom = textureLoad(base, xy, 0);
+  if (settings.paperTint.x != 0.0) { bottom = vec4f(bottom.rgb * grain, bottom.a); }
+  let lower = paintOver(backdrop, bottom, settings.layers.x, settings.layers.y);
+  if (settings.layers.z == 0.0) { return lower; }
+  var top = textureLoad(upper, xy, 0);
+  if (settings.paperTint.y != 0.0) { top = vec4f(top.rgb * grain, top.a); }
+  return paintOver(lower, top, settings.layers.z, settings.layers.w);
 }
 @fragment fn stackLayers(@builtin(position) pos: vec4f) -> Stack {
   let xy = vec2i(pos.xy);
@@ -243,7 +250,7 @@ export async function createRenderer(canvas, onLoss) {
       return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
     const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
-    const page = uniform(8), ink = uniform(96), settings = uniform(16), light = uniform(16);
+    const page = uniform(8), ink = uniform(96), settings = uniform(32), light = uniform(16);
     const ground = uniform(16);
     const [paper, images, opacity] = await Promise.all([createPaperGrain(device, fullScreen),
       createImageRenderer(device, size), createStrokeOpacity(device,fullScreen)]);
@@ -252,7 +259,7 @@ export async function createRenderer(canvas, onLoss) {
     const dragPaint = await createKnife(device, size, colors, relief, ink, paper.view);
     let lampAngle = 0;
     const fillPrograms = new Map();
-    function fillLayer(slot, color, locked) {
+    function fillLayer(slot, color, locked, range) {
       // Paint the same full-screen triangle for every fill. Alpha Lock changes
       // only the blending rule, preserving the coverage of the existing marks.
       let program = fillPrograms.get(locked);
@@ -278,6 +285,7 @@ export async function createRenderer(canvas, onLoss) {
         const pass = encoder.beginRenderPass({colorAttachments:[
           {view:views[slot],loadOp:'load',storeOp:'store'}
         ]});
+        if (range) pass.setScissorRect(range[0],0,range[1]-range[0],size[1]);
         pass.setPipeline(program.pipeline);
         pass.setBindGroup(0,program.bindings);
         pass.draw(3);
@@ -360,7 +368,7 @@ export async function createRenderer(canvas, onLoss) {
       if (passes.has(key)) return passes.get(key);
       const lower = upper === 1 ? {color:views[0],height:heights[0]} : scratch[(upper-2) % 2];
       const pipeline = final ? compositePipeline : stackPipeline;
-      const params = upper === 1 ? settings : uniform(16);
+      const params = upper === 1 ? settings : uniform(32);
       const entries = [
         {binding:0,resource:lower.color}, {binding:1,resource:views[upper]}, {binding:2,resource:{buffer:params}},
         {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}},
@@ -436,10 +444,11 @@ export async function createRenderer(canvas, onLoss) {
     const batchSize = 4096, floatsPerDab = 8;
     const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
-    function drawDabs(encoder, program, bindings, attachments, count) {
+    function drawDabs(encoder, program, bindings, attachments, count, range) {
       const pass = encoder.beginRenderPass({colorAttachments:attachments});
       pass.setPipeline(program);
       pass.setBindGroup(0, bindings);
+      if (range) pass.setScissorRect(range[0],0,range[1]-range[0],size[1]);
       pass.setVertexBuffer(0, instances);
       pass.draw(6, count);
       pass.end();
@@ -561,7 +570,7 @@ export async function createRenderer(canvas, onLoss) {
       retainStroke(marks) { opacity.retain(marks); waxOpacity?.retain(marks); dragPaint.retain(marks); },
       draw(stroke,start,transform=null,live=false) {
         const slot=stroke.layer, pencil=stroke.tool==='chinaMarker' && !stroke.action;
-        if (stroke.tool==='fillLayer') return fillLayer(slot,stroke.color,stroke.alphaLocked);
+        if (stroke.tool==='fillLayer') return fillLayer(slot,stroke.color,stroke.alphaLocked,stroke.panelRange);
         if (stroke.waxSnapshot) {
           wax.ensure(slot);
           wax.into(slot,true,()=>this.drawStroke(stroke,start,transform,false,opacity));
@@ -620,7 +629,7 @@ export async function createRenderer(canvas, onLoss) {
             const color = stroke.marks[i+7];
             let end=i+8;
             while (end<stroke.marks.length && stroke.marks[end+7]===color) end+=8;
-            this.drawFull({tool:'waterTrail',layer:stroke.layer,color:stroke.colors[color],
+            this.drawFull({tool:'waterTrail',layer:stroke.layer,panelRange:stroke.panelRange,color:stroke.colors[color],
               tufts:0,thickness:0,marks:stroke.marks.slice(i,end)},0,transform);
             i=end;
           }
@@ -704,17 +713,17 @@ export async function createRenderer(canvas, onLoss) {
           const height = {view:heights[stroke.layer], loadOp:'load', storeOp:'store'};
           const count = data.length / floatsPerDab;
           if (stroke.lockView) {
-            drawDabs(encoder,maskedWax,lockedWaxGroup(stroke.lockView),[color],count);
+            drawDabs(encoder,maskedWax,lockedWaxGroup(stroke.lockView),[color],count,stroke.panelRange);
           } else if (stroke.action === 'erase') {
-            drawDabs(encoder, erasePipeline, eraseGroup, [color,height], count);
+            drawDabs(encoder, erasePipeline, eraseGroup, [color,height], count,stroke.panelRange);
           } else if (stroke.alphaLocked) {
-            drawDabs(encoder, lockedColorPipeline, lockedColorGroup, [color], count);
+            drawDabs(encoder, lockedColorPipeline, lockedColorGroup, [color], count,stroke.panelRange);
             // The height pass can now read this layer's alpha without copying a mask.
             if (stroke.thickness && stroke.tool !== 'pencil' && stroke.tool !== 'charcoal') {
-              drawDabs(encoder, lockedHeightPipeline, lockedHeightGroup(color.view), [height], count);
+              drawDabs(encoder, lockedHeightPipeline, lockedHeightGroup(color.view), [height], count,stroke.panelRange);
             }
           } else {
-            drawDabs(encoder, pipeline, group, [color,height], count);
+            drawDabs(encoder, pipeline, group, [color,height], count,stroke.panelRange);
           }
           device.queue.submit([encoder.finish()]);
         }
@@ -744,7 +753,9 @@ export async function createRenderer(canvas, onLoss) {
             i === 1 ? (lower.visible ? lower.opacity / 100 : 0) : 1,
             i === 1 ? modeIndex.get(lower.mode) : 0,
             upper?.visible ? upper.opacity / 100 : 0,
-            upper ? modeIndex.get(upper.mode) : 0
+            upper ? modeIndex.get(upper.mode) : 0,
+            Number(i === 1 && lower.coverRole === 'background'),
+            Number(upper?.coverRole === 'background')
           ]);
           device.queue.writeBuffer(blend.params,0,values);
           const target = final ? [context.getCurrentTexture().createView()] :

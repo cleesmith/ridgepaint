@@ -1,5 +1,6 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
 import {drawLettering} from './lettering.js?v=92';
+import {initialSheet} from './sheet.js?v=18';
 import {blankLayer} from './layer-stack.js?v=92';
 
 export const stocks = {
@@ -9,6 +10,13 @@ export const stocks = {
   'premium-color': ['Premium color · white paper', .002347, 24, 828]
 };
 export const panelWidth = 1838, panelHeight = 2775;
+// The outer bleed belongs to the panel. Both fold coordinates are pixel edges.
+export function panelPaintRange(role, width) {
+  if (role==='front') return [width-panelWidth,width];
+  if (role==='back') return [0,panelWidth];
+  if (role==='logo') return [panelWidth,width-panelWidth];
+  return undefined;
+}
 export function dimensions({pages, paper}) {
   if (!Number.isInteger(pages) || pages < 24 || pages > 830 || !Object.hasOwn(stocks,paper))
     throw new Error('Enter a whole interior page count from 24 to 830 and select a paper.');
@@ -81,11 +89,11 @@ export function coverTextPose(role,bitmap,width) {
     scale,angle:spine?Math.PI/2:0};
 }
 
-export async function newBook(options,limit) {
+export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
   const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
   const layers=coverRoles.map(coverLayer),history=[];
   try {
-    const image=await coverLayerImage('background',{color:'#ffffff'},size.width);
+    const image=await coverLayerImage('background',{color:'#ffffff',usePaper:true},size.width);
     history.push(...coverLayerEdits(0,image,size.width));
     for (const area of ['front','spine']) {
       if(area==='spine' && size.printPages<80) continue;
@@ -106,7 +114,7 @@ export async function newBook(options,limit) {
       }
     }
     return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
-      order:layers.map((_,i)=>i),future:[],sheet:{paper:'plain',fill:null}};
+      order:layers.map((_,i)=>i),future:[],sheet:{paper:surfacePaper,fill:null}};
   } catch(error) { for(const e of history) e.image?.bitmap.close();throw error; }
 }
 

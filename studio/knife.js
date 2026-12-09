@@ -347,9 +347,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
         // Both endpoints of a paint transfer must fit in the same output patch.
         const carryReach = applyingKnife ? 1 : stroke.carryPaint ? Math.min(1, minor / Math.max(0.001, Math.hypot(dx,dy))) : 0;
         const sweepX = brush ? -dx * carryReach : dx, sweepY = brush ? -dy * carryReach : dy;
-        const left = Math.max(0, Math.floor(x + Math.min(0, sweepX) - spanX));
+        const left = Math.max(stroke.panelRange?.[0] ?? 0, Math.floor(x + Math.min(0, sweepX) - spanX));
         const top = Math.max(0, Math.floor(y + Math.min(0, sweepY) - spanY));
-        const right = Math.min(size[0], Math.ceil(x + Math.max(0, sweepX) + spanX) + 1);
+        const right = Math.min(stroke.panelRange?.[1] ?? size[0], Math.ceil(x + Math.max(0, sweepX) + spanX) + 1);
         const bottom = Math.min(size[1], Math.ceil(y + Math.max(0, sweepY) + spanY) + 1);
         if (right <= left || bottom <= top) continue;
         const base = regions.length * wordsPerStep;
@@ -396,6 +396,10 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   push.retain = marks => { if (marks!==activeMarks) activeMarks=null; };
   push.flow=function(stroke,start,transform) {
     const box=mapBounds(stroke.box,transform,size);
+    if (stroke.panelRange) {
+      box[0]=Math.max(box[0],stroke.panelRange[0]);
+      box[2]=Math.min(box[2],stroke.panelRange[1]);
+    }
     if(box[0]>=box[2] || box[1]>=box[3]) return;
     for(let at=start;at<stroke.marks.length;at+=2) {
       let gx=stroke.marks[at], gy=stroke.marks[at+1];

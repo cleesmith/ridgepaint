@@ -1,4 +1,4 @@
-import {TextControls} from './text-controls.js?v=92';
+import {TextControls} from './text-controls.js?v=96';
 import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=84';
 import {PickColor} from './pick-color.js?v=32';
@@ -18,14 +18,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=92';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=94';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=92';
-import {FilePanel} from './file-panel.js?v=92';
+import {startStudio} from './brush.js?v=96';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=96';
+import {FilePanel} from './file-panel.js?v=96';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 94';
+const release = 'Stage 96';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -735,7 +735,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=94');
+  const {openBenchmark}=await import('./benchmark.js?v=96');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

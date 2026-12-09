@@ -1,6 +1,6 @@
 // Re-anchor the two covers and remap only the pixels between the folds.
-import {panelWidth} from './paperback.js?v=92';
-import {tileSide,cellSize,tileKey,tileX,tileY} from './wash-field.js?v=73';
+import {panelWidth} from './paperback.js?v=96';
+import {tileSide,cellSize,tileKey,tileX,tileY} from './wash-field.js?v=95';
 import {initialPlacement} from './layer-placement.js?v=91';
 
 function mapX(x,from,to) {
@@ -56,6 +56,7 @@ export function reflowLayers(project,newSize,order) {
   const placed=new Set(project.history.filter(e=>e.tool==='transform').map(e=>order[e.layer]));
   for(const edit of project.history) {
     edit.layer=order[edit.layer];
+    if (edit.panelRange) edit.panelRange=edit.panelRange.map(x=>Math.round(mapX(x,from,to)));
     if(edit.clip && !reflowClip(edit,from,to)) continue;
     if(edit.tool==='image') {
       result.push(edit);

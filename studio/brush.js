@@ -1,5 +1,5 @@
 import {drawLettering} from './lettering.js?v=92';
-import {openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=73';
+import {sameWashRange,openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=95';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
 import {mapBounds} from './impasto.js?v=46';
@@ -7,16 +7,16 @@ import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.j
 import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=92';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=94';
+import {createRenderer} from './gpu.js?v=96';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=34';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=92';
-import {coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=92';
-import {reflowLayers} from './cover-reflow.js?v=92';
-import {unpackPainting,closeImages} from './painting-file.js?v=92';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=96';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=96';
+import {reflowLayers} from './cover-reflow.js?v=96';
+import {unpackPainting,closeImages} from './painting-file.js?v=96';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -288,7 +288,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         preparedFields.set(id,field);
       }
       if (field?.wet.size || film || (stack.length && last)) {
-        stack.push({slot,field,film,excluded:film ? paperFilm.excluded : null,opacity:layer.opacity/100});
+        stack.push({slot,field,film,panelRange:last?.panelRange ?? (film ? paintRange(id) : undefined),excluded:film ? paperFilm.excluded : null,opacity:layer.opacity/100});
         fadingFilm ||= film>0;
       }
     }
@@ -478,6 +478,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (washField) washField.revision++;
     washField = null;
   }
+  function paintRange(id) {
+    return cover ? panelPaintRange(layers[id]?.coverRole,docSize.width) : undefined;
+  }
   function filmOnLayer(id) {
     return layerArt(id).findLast(edit=>edit.paperFilm!==undefined)?.paperFilm;
   }
@@ -505,9 +508,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const duration=.64/evaporationRate(paint.drying??defaultDrying);
     const batch={};
     for (const id of ids) {
-      const field=openWash(layerArt(id),id,docSize);
+      const field=openWash(layerArt(id),id,docSize,paintRange(id) ?? null);
       const edit={tool:'wetWash',tip:field.owner?.tip??'wash',paper:sheet.paper,layer:id,
-        paperFilm:{until:now+duration,duration},batch,tiles:new Map(),pending:new Set(),marks:[],drawn:0};
+        panelRange:paintRange(id),paperFilm:{until:now+duration,duration},batch,tiles:new Map(),pending:new Set(),marks:[],drawn:0};
       edit.group=field.first??=edit;
       if (!layers[id].alphaLocked) wetExistingWash(field,edit);
       field.owner=edit;
@@ -523,12 +526,16 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     requestFrame();
     scheduleWash();
   }
-  function currentWash() {
+  function currentWash(forPainting=false) {
     const art=layerArt(selectedLayer);
-    if (!washField || washField.layer!==selectedLayer || washField.owner!==washTail(art)) {
+    const tail=washTail(art);
+    const range=forPainting ? paintRange(selectedLayer) : tail?.panelRange;
+    if (!washField || washField.layer!==selectedLayer || washField.owner!==tail ||
+        !sameWashRange(washField.owner?.panelRange,range)) {
       stopWash();
       const cached=preparedFields.get(selectedLayer);
-      washField=cached && cached.owner===washTail(art) ? cached : openWash(art,selectedLayer,docSize);
+      washField=cached && cached.owner===tail && sameWashRange(tail?.panelRange,range)
+        ? cached : openWash(art,selectedLayer,docSize,range ?? null);
       if (washField.first) repaintLayers.add(selectedLayer);
     }
     return washField;
@@ -607,6 +614,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       };
       const run=makeWaterFlow(art,...downhill(),selectedLayer);
       if (!run) return;
+      run.panelRange=paintRange(selectedLayer);
       const prior=history.at(-1);
       let committed=false;
       startFlowSteps(() => {
@@ -630,7 +638,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     }
     const box=wetBounds();
     if(!box) return;
-    const edit={tool:'flow',layer:selectedLayer,box,marks:[],drawn:0,alphaLocked:layers[selectedLayer].alphaLocked||undefined};
+    const edit={tool:'flow',layer:selectedLayer,panelRange:paintRange(selectedLayer),box,marks:[],drawn:0,alphaLocked:layers[selectedLayer].alphaLocked||undefined};
     startFlowSteps(() => {
       if(document.hidden || disposed || !renderer || active!==null || fileOpen || allocating || placement ||
          selectedLayer!==edit.layer || !layers[selectedLayer].visible || Math.hypot(...gravity)<0.09) return false;
@@ -875,7 +883,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     if (isWaterBrush(brushKind) && action==='paint' && (paint.clearWater || paint.spotDry) && !useWash) return;
     if (spotDry && !washTail(layerArt(selectedLayer))?.wetNow &&
         !paperMoisture(filmOnLayer(selectedLayer),performance.now())) return;
-    if (useWash) currentWash();
+    if (useWash) currentWash(true);
     else if (brushKind!=='chinaMarker' || action!=='paint' || layers[selectedLayer].alphaLocked) stopWash();
     stopFlow();
     callbacks.brushUsed?.(brushKind);
@@ -931,6 +939,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         washField.revision++;
       }
     }
+    stroke.panelRange=paintRange(selectedLayer);
     dryStroke = makeDryStroke(addDryMark, inputType);
     if (brushKind === 'pencil') stroke.grade = graphiteGrades.indexOf(pencilGrade) + 1;
     // Holds deposit or move real material with these tools. Preserve those gestures.
@@ -1050,7 +1059,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
           edit.batch={};
           for (const id of [source,layout.next]) {
             const field=openWash(layerArt(source),id,docSize);
-            const tail={tool:'wetWash',tip:last.tip,paper:last.paper,layer:id,batch:edit.batch,group:field.first,
+            const tail={tool:'wetWash',tip:last.tip,paper:last.paper,panelRange:last.panelRange,layer:id,batch:edit.batch,group:field.first,
               tiles:new Map(),pending:new Set(),marks:[],drawn:0,wetNow:field.wet.size>0};
             field.owner=tail;
             field.started=field.lastStep=performance.now();
@@ -1589,6 +1598,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         angle:tip.angle+map.angle,shape,action:brushAction};
     },
     get size() { return docSize; },
+    get surfacePaper() { return sheet.paper; },
     get maxDimension() { return renderer?.maxDimension; },
     newCanvas: createCanvas,
     get cover() { return coverSettings(); },
@@ -1606,7 +1616,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       return '';
     },
     async newPaperback(options) {
-      const book=await newBook(options,renderer.maxDimension);
+      const book=await newBook(options,renderer.maxDimension,options.surfacePaper ?? sheet.paper);
       try {
         await replacePainting({...book,lightDegrees,thickness,rakeThickness,brushOpacity,paint,palette,
           mixer:palettePrefs && {...palettePrefs,brush:brushHex}},true);
@@ -1676,7 +1686,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (washTail(layerArt(selectedLayer))?.tool==='wetWash') {
         const field=currentWash();
         const previous=field.owner;
-        const edit={tool:'wetWash',tip:previous.tip,layer:selectedLayer,paper:previous.paper,group:field.first,paperFilm:null,
+        const edit={tool:'wetWash',tip:previous.tip,layer:selectedLayer,paper:previous.paper,panelRange:previous.panelRange,group:field.first,paperFilm:null,
           tiles:new Map(),pending:new Set(),marks:[],drawn:0,wetNow:false};
         for (const key of field.wet.keys()) {
           const tile=frozenTile(field.tiles.get(key));
@@ -1731,7 +1741,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (washField?.layer === layer) stopWash();
       preparedFields.delete(layer);
       discardFuture();
-      history.push({tool:'fillLayer', layer, color:pigmentRGBA(color), intoBlank:!locked,
+      history.push({tool:'fillLayer', layer, panelRange:paintRange(layer), color:pigmentRGBA(color), intoBlank:!locked,
         alphaLocked:locked, paperFilm:null, marks:[], drawn:0});
       repaintLayers.add(layer);
       historyState();
@@ -1884,7 +1894,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       const value=color.toLowerCase();
       if (cover) {
         const book=coverSettings();
-        if (book.background?.color!==value || book.background?.backColor)
+        if (book.background?.usePaper || book.background?.color!==value || book.background?.backColor)
           this.updateCover({...book,background:{color:value}}).catch(reportLayerError);
       } else editSheet({...sheet,fill:value});
     },

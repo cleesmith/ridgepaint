@@ -1,6 +1,6 @@
 // A snapshot contains only the current material in each layer and on the palette.
 import {boardWidth,boardHeight,hexColor,mixerModes} from './mixer-data.js?v=77';
-import {tileSide,tileSpan,tileX,tileY,wetEdges} from './wash-field.js?v=73';
+import {tileSide,tileSpan,tileX,tileY,wetEdges} from './wash-field.js?v=95';
 import {validSize,papers} from './sheet.js?v=18';
 import {modeIndex} from './blend-modes.js?v=56';
 import {validStudioPaint} from './pigments.js?v=85';
@@ -9,7 +9,8 @@ import {minScale,maxScale} from './layer-placement.js?v=91';
 
 import {validLettering} from './lettering.js?v=92';
 
-import {dimensions,checkPhoto,coverParts,coverRoles,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=92';
+import {dimensions,checkPhoto,coverParts,coverRoles,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=96';
+export const boundedWashSignature='RIDGEC03';
 export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';
 export const coverSignature='RIDGEC01';
@@ -81,7 +82,7 @@ export async function packSnapshot(settings, capture, palette, signal) {
     if (wash) {
       const tiles=[];
       for (const [key,tile] of wash.tiles) if (tile.some(v=>v!==0)) tiles.push([key,await store(tile)]);
-      if (tiles.length || film) surface.wash={tip:wash.tip,paper:wash.paper,tiles};
+      if (tiles.length || film) surface.wash={tip:wash.tip,paper:wash.paper,panelRange:wash.panelRange,tiles};
     }
     if (film) {
       const excluded=[];
@@ -103,7 +104,7 @@ export async function packSnapshot(settings, capture, palette, signal) {
   }
   const meta=text.encode(JSON.stringify({...settings,cover,surfaces,board}));
   const header=new Uint8Array(12);
-  const signature = (cover || surfaces.some(s=>s.photo?.material)) ? layeredCoverSignature : surfaces.some(s=>s.photo?.pose?.flipX) ? mirrorSignature
+  const signature = surfaces.some(s=>s.wash?.panelRange) ? boundedWashSignature : (cover || surfaces.some(s=>s.photo?.material)) ? layeredCoverSignature : surfaces.some(s=>s.photo?.pose?.flipX) ? mirrorSignature
     : surfaces.some(s=>s.photo?.text) ? textSnapshotSignature : snapshotSignature;
   header.set(text.encode(signature));
   new DataView(header.buffer).setUint32(8,meta.length,true);
@@ -212,6 +213,11 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
         const tiles=await tilesOf(s.wash.tiles,cells*8,true);
         wash={tool:'wetWash',layer,tip:s.wash.tip,paper:s.wash.paper,tiles,pending:new Set(),marks:[],drawn:0,
           wetNow:Array.from(tiles.values()).some(t=>wetEdges(t)!==0)};
+        if (s.wash.panelRange) {
+          const r=s.wash.panelRange;
+          check(Array.isArray(r) && r.length===2 && whole(r[0],0,width-1) && whole(r[1],r[0]+1,width));
+          wash.panelRange=r;
+        }
         wash.group=wash;history.push(wash);
       }
       if (s.film) {

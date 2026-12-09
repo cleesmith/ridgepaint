@@ -1,10 +1,10 @@
-import {BookFields,bookDefaults} from './cover-panel.js?v=92';
+import {BookFields,bookDefaults} from './cover-panel.js?v=96';
 import {h, useRef, useState} from './vendor/react-ui.js';
-import {letter, maxDpi, printSize, validSize} from './sheet.js?v=18';
+import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
 export function NewCanvas({studio, busy, startup, create, openPainting, cancel}) {
   const [preset,setPreset] = useState('letter');
-  const [book,setBook]=useState(bookDefaults);
+  const [book,setBook]=useState(()=>({...bookDefaults,surfacePaper:studio.surfacePaper}));
   const paperback=preset==='paperback';
   const initial = startup ? letter : studio.size;
   const [width,setWidth] = useState(String(initial.width));
@@ -28,7 +28,10 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
         h('option',{value:'letter'},'Letter'),
         h('option',{value:'custom'},'Custom Size'),
         h('option',{value:'paperback'},'Paperback Cover'))),
-    paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book,change:setBook,lettering:true})),
+    paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book,change:setBook,lettering:true}),
+      h('label',null,'Painting surface',h('select',{value:book.surfacePaper,
+        onChange:e=>setBook({...book,surfacePaper:e.target.value})},
+        ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name))))),
     custom && h('div',{className:'pixel-fields'},field('Width (px)',width,setWidth,1,max),
       field('Height (px)',height,setHeight,1,max)),
     custom && field('Resolution (DPI)',dpi,setDpi,letter.dpi,maxDpi),

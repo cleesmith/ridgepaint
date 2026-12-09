@@ -1,7 +1,7 @@
-import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges,evaporationRate} from './wash-field.js?v=73';
+import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges,evaporationRate} from './wash-field.js?v=95';
 
 const solver = `
-struct Params { gravity:vec2f, size:vec2u, paper:i32, drying:f32, pad:vec2f };
+struct Params { gravity:vec2f, size:vec2u, paper:i32, drying:f32, columns:vec2i };
 @group(0) @binding(0) var prev: texture_2d_array<u32>;
 @group(0) @binding(1) var next: texture_storage_2d_array<rgba16uint,write>;
 @group(0) @binding(2) var grain: texture_2d_array<f32>;
@@ -45,14 +45,14 @@ fn transfer(donor:Cell,neighbor:Cell,dir:vec2f,wick:f32)->vec2f {
 @compute @workgroup_size(8,8) fn advance(@builtin(global_invocation_id) gid:vec3u) {
   let local=vec2i(gid.xy); let z=i32(gid.z);
   let world=vec2i(origins[gid.z])+local;
-  if(any(vec2u(world)>=p.size)) {textureStore(next,local,z,vec4u(0));return;}
+  if(world.x<p.columns.x || world.x>=p.columns.y || any(vec2u(world)>=p.size)) {textureStore(next,local,z,vec4u(0));return;}
   let a=loadCell(local,z); var water=a.w; var ink=a.ink;
   let stock=textureLoad(grain,(world*2)%vec2i(512),p.paper,0).b;
   let wick=channel(world);
   let dirs=array<vec2i,4>(vec2i(-1,0),vec2i(1,0),vec2i(0,-1),vec2i(0,1));
   for(var k=0;k<4;k++){
     let d=dirs[k]; let dest=world+d;
-    if(any(dest<vec2i(0))||any(vec2u(dest)>=p.size)){continue;}
+    if(dest.x<p.columns.x || dest.x>=p.columns.y || any(dest<vec2i(0))||any(vec2u(dest)>=p.size)){continue;}
     let b=loadCell(local+d,z);
     let outflow=transfer(a,b,vec2f(d),wick);
     let inflow=transfer(b,a,-vec2f(d),channel(dest));
@@ -142,6 +142,7 @@ export function createWashRenderer(device,size,colors,paper) {
       if(!count) continue;
       device.queue.writeBuffer(regions,0,new Float32Array(rects));
       const pass=encoder.beginRenderPass({colorAttachments:[{view,loadOp:'load',storeOp:'store'}]});
+      if (edit.panelRange) pass.setScissorRect(edit.panelRange[0],0,edit.panelRange[1]-edit.panelRange[0],size[1]);
       pass.setPipeline(brush);pass.setBindGroup(0,group);pass.draw(6,count);pass.end();
       device.queue.submit([encoder.finish()]);
     }
@@ -162,6 +163,8 @@ export function createWashRenderer(device,size,colors,paper) {
     try{
       const raw=new ArrayBuffer(32),f=new Float32Array(raw),u=new Uint32Array(raw);
       f.set(gravity);u.set([Math.ceil(size[0]/2),Math.ceil(size[1]/2),stock],2);
+      const range=field.owner?.panelRange;
+      u.set([Math.floor((range?.[0] ?? 0)/2),Math.ceil((range?.[1] ?? size[0])/2)],6);
       f[5]=evaporationRate(speed)*elapsed;
       device.queue.writeBuffer(params,0,raw);
       const group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
