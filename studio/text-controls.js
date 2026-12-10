@@ -1,5 +1,5 @@
 import {h,useState,useEffect,useRef} from './vendor/react-ui.js';
-import {coverTextSpec} from './paperback.js?v=97';
+import {coverTextSpec} from './paperback.js?v=100';
 import {validLettering,textFamily} from './lettering.js?v=92';
 
 export function TextControls({studio,initial,template,ink,release,size,close,finish}) {

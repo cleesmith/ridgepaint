@@ -93,8 +93,7 @@ export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
   const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
   const layers=coverRoles.map(coverLayer),history=[];
   try {
-    const image=await coverLayerImage('background',{color:'#ffffff',usePaper:true},size.width);
-    history.push(...coverLayerEdits(0,image,size.width));
+    // The selected paper already shows through an empty Background color layer.
     for (const area of ['front','spine']) {
       if(area==='spine' && size.printPages<80) continue;
       for (const field of ['title','author']) {

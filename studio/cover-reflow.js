@@ -1,5 +1,5 @@
 // Re-anchor the two covers and remap only the pixels between the folds.
-import {panelWidth} from './paperback.js?v=97';
+import {panelWidth} from './paperback.js?v=100';
 import {tileSide,cellSize,tileKey,tileX,tileY} from './wash-field.js?v=95';
 import {initialPlacement} from './layer-placement.js?v=91';
 

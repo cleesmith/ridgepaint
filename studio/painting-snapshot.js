@@ -9,7 +9,7 @@ import {minScale,maxScale} from './layer-placement.js?v=91';
 
 import {validLettering} from './lettering.js?v=92';
 
-import {dimensions,checkPhoto,coverParts,coverRoles,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=97';
+import {dimensions,checkPhoto,coverParts,coverRoles,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=100';
 export const boundedWashSignature='RIDGEC03';
 export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';
@@ -175,17 +175,22 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
             if(material.part!=='logo') checkPhoto(original.bitmap);
             value={...original,x:material.x,y:material.y};
           }
-          decoded=await coverLayerImage(material.part,value,width);
+          // Older covers stored a transparent image for the default paper.
+          // The existing layer row already represents it. Colored backgrounds still need their pixels.
+          if (material.part!=='background' || !value.usePaper || value.backColor)
+            decoded=await coverLayerImage(material.part,value,width);
         } else {
           const part=block(image);check(!image.gzip && image.bytes===part.size);
           decoded=await openImage(part,lettering ? null : p.size);
         }
-        history.push({tool:'image',layer,image:decoded,marks:[],drawn:0});
-        if (lettering) {
-          check(!maxDimension || Math.max(decoded.bitmap.width,decoded.bitmap.height)<=maxDimension);
-          decoded.text=lettering;
+        if (decoded) {
+          history.push({tool:'image',layer,image:decoded,marks:[],drawn:0});
+          if (lettering) {
+            check(!maxDimension || Math.max(decoded.bitmap.width,decoded.bitmap.height)<=maxDimension);
+            decoded.text=lettering;
+          }
+          if (pose) history.push({tool:'transform',layer,pose});
         }
-        if (pose) history.push({tool:'transform',layer,pose});
       }
       if (s.pixels) {
         const pix=s.pixels, {x,y,width:w,height:h}=pix;
@@ -279,8 +284,10 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
             const decoded=await openImage(part,null);coverImages.push(decoded.bitmap);checkPhoto(decoded.bitmap);
             value={...decoded,x:value.x,y:value.y};
           }
-          const id=ids.get(key),image=await coverLayerImage(key,value,width);
+          const id=ids.get(key);
           layers[id].visible=visible;
+          if (key==='background' && value.usePaper && !value.backColor) continue;
+          const image=await coverLayerImage(key,value,width);
           history.push(...coverLayerEdits(id,image,width));
         }
         // Keep custom artwork in its original relative order above the cover images.

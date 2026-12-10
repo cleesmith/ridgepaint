@@ -8,17 +8,17 @@ import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.j
 import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-stack.js?v=97';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=99';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=99';
+import {createRenderer} from './gpu.js?v=100';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=100';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=97';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=97';
-import {reflowLayers} from './cover-reflow.js?v=97';
-import {unpackPainting,closeImages} from './painting-file.js?v=97';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=100';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=100';
+import {reflowLayers} from './cover-reflow.js?v=100';
+import {unpackPainting,closeImages} from './painting-file.js?v=100';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -273,6 +273,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   // GPU slots follow the current order. Undo history always addresses stable layer IDs.
   function replayLayer(id, slot, omitTopWash=false, lamp=pigmentLight) {
     const art = washRuns(layerArt(id));
+    if (!art.length && placement?.layer !== id) {
+      renderer.releaseLayer(slot);
+      return;
+    }
     const omitted=omitTopWash ? washTail(art) : null;
     const target = placement?.layer === id && !placement.contents ? placement.pose : art.findLast(edit => edit.tool === 'transform')?.pose;
     let authored;
@@ -1205,10 +1209,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       else callbacks.status('error', error.message || 'WebGPU could not start.');
     }
   }
-  async function provision(count, dimensions) {
+  async function provision(count, dimensions, paintedSlots) {
     const current = renderer;
     if (!current) throw new Error('The paint surface is still unavailable.');
-    await current.prepareLayers(count, dimensions);
+    await current.prepareLayers(count, dimensions, paintedSlots);
     if (renderer !== current || disposed) throw new Error('The paint surface changed. Please try again.');
   }
   // A painted-over photo transforms as a single selection so its paint, relief,
@@ -1349,6 +1353,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
           try {
             if (apply && shown!==session.pose) draw(session.pose);
             else if (!apply && (pasting ? shown : shown!==initial)) restoreBase();
+            if (!apply && pasting && !base && !layerArt(layer).length) current.releaseLayer(slot);
             if (apply && (pasting || !samePlacement(initial,session.pose))) {
               discardFuture();
               const payload=pasting ? {tool:'paste',clip} : {tool:'contents',rect,partial:region?true:undefined};
@@ -1452,7 +1457,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const restoredOrder = project.order ?? project.layers.map((_,id) => id);
     allocating = true;
     try {
-      await provision(restoredOrder.length, nextSize);
+      const incomingArt = indexLayerArt(project.history);
+      const paintedSlots = restoredOrder.map((id,slot)=>incomingArt.get(id)?.length ? slot : -1).filter(slot=>slot>=0);
+      await provision(restoredOrder.length,nextSize,paintedSlots);
       view.interrupt();
       for (const edits of baseline.values()) releaseImages(edits); releaseImages(history); releaseImages(future);
       stopWash();
@@ -1461,7 +1468,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       preparedFields.clear();
       clearTimeout(filmTimer); filmTimer=null; hasPaperFilm=false;
-      baseline=openedFile ? indexLayerArt(project.history) : new Map();
+      baseline=openedFile ? incomingArt : new Map();
       committedCount=openedFile ? project.history.length : 0;
       committedWet=openedFile && containsWetMaterial(project.history);
       history=openedFile ? [] : project.history; future=openedFile ? [] : project.future;

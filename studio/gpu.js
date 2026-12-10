@@ -75,9 +75,10 @@ struct StackSettings {
 @group(0) @binding(6) var paperGrain: texture_2d_array<f32>;
 @group(0) @binding(7) var<uniform> ground: vec4f;
 fn elevation(xy: vec2i) -> f32 {
-  let end = vec2i(textureDimensions(baseHeight)) - vec2i(1);
+  let end = vec2i(max(textureDimensions(baseHeight), textureDimensions(upperHeight))) - vec2i(1);
   let p = clamp(xy, vec2i(0), end);
-  let lower = textureLoad(baseHeight, p, 0).r * settings.layers.x;
+  var lower = 0.0;
+  if (settings.layers.x != 0.0) { lower = textureLoad(baseHeight, p, 0).r * settings.layers.x; }
   if (settings.layers.z == 0.0) { return lower; }
   return lower + textureLoad(upperHeight, p, 0).r * settings.layers.z;
 }
@@ -112,9 +113,12 @@ fn paperLight(xy: vec2i) -> f32 {
 fn layerColor(xy: vec2i) -> vec3f {
   let grain = paperLight(xy);
   let backdrop = ground.rgb * grain;
-  var bottom = textureLoad(base, xy, 0);
-  if (settings.paperTint.x != 0.0) { bottom = vec4f(bottom.rgb * grain, bottom.a); }
-  let lower = paintOver(backdrop, bottom, settings.layers.x, settings.layers.y);
+  var lower = backdrop;
+  if (settings.layers.x != 0.0) {
+    var bottom = textureLoad(base, xy, 0);
+    if (settings.paperTint.x != 0.0) { bottom = vec4f(bottom.rgb * grain, bottom.a); }
+    lower = paintOver(backdrop, bottom, settings.layers.x, settings.layers.y);
+  }
   if (settings.layers.z == 0.0) { return lower; }
   var top = textureLoad(upper, xy, 0);
   if (settings.paperTint.y != 0.0) { top = vec4f(top.rgb * grain, top.a); }
@@ -364,12 +368,53 @@ export async function createRenderer(canvas, onLoss) {
     const scratch = [];
     const passes = new Map();
 
-    function blendPass(upper, final) {
-      const key = upper * 2 + Number(final);
+    // Empty slots share read-only one-pixel views. Only paint or a paste preview needs a private pair.
+    const empty = allocatePair([1,1],[]);
+    const hasBacking = slot => Boolean(colors[slot]);
+    function invalidatePasses() {
+      for (const pass of passes.values()) if (pass.params !== settings) releaseArt(pass.params);
+      passes.clear();
+    }
+    function newWorkingPair() {
+      const staged = [];
+      device.pushErrorScope('out-of-memory');
+      try {
+        return allocatePair(size,staged);
+      } catch (error) {
+        for (const textures of staged) for (const texture of textures) releaseArt(texture);
+        throw error;
+      } finally {
+        device.popErrorScope().then(error => {
+          if (error && !disposed) onLoss({reason:'out-of-memory',message:error.message});
+        });
+      }
+    }
+    function ensureLayer(slot) {
+      if (hasBacking(slot)) return;
+      bindLayer(slot,newWorkingPair());
+      invalidatePasses();
+    }
+    function bindLayer(slot,pair) {
+      [colors[slot], relief[slot]] = pair.textures;
+      views[slot] = pair.color;
+      heights[slot] = pair.height;
+    }
+    function releaseLayer(slot) {
+      if (!hasBacking(slot)) return;
+      wax.drop(slot);
+      releaseArt(colors[slot]);
+      releaseArt(relief[slot]);
+      colors[slot] = relief[slot] = null;
+      views[slot] = empty.color;
+      heights[slot] = empty.height;
+      invalidatePasses();
+    }
+    function blendPass(upper, source, final) {
+      const key = upper * 6 + (source + 1) * 2 + Number(final);
       if (passes.has(key)) return passes.get(key);
-      const lower = upper === 1 ? {color:views[0],height:heights[0]} : scratch[(upper-2) % 2];
+      const lower = source < 0 ? {color:views[0],height:heights[0]} : scratch[source];
       const pipeline = final ? compositePipeline : stackPipeline;
-      const params = upper === 1 ? settings : uniform(32);
+      const params = source < 0 ? settings : uniform(32);
       const entries = [
         {binding:0,resource:lower.color}, {binding:1,resource:views[upper]}, {binding:2,resource:{buffer:params}},
         {binding:3,resource:lower.height}, {binding:4,resource:heights[upper]}, {binding:7,resource:{buffer:ground}},
@@ -382,53 +427,46 @@ export async function createRenderer(canvas, onLoss) {
     }
     function trimLayers(count) {
       const keep = Math.max(2,count);
-      for (const [key,pass] of passes) {
-        if ((key >> 1) >= keep || (key >> 1) >= keep-1 && !(key & 1)) {
-          if (pass.params !== settings) releaseArt(pass.params);
-          passes.delete(key);
-        }
-      }
-      while (colors.length > keep) {
-        wax.drop(colors.length-1);
-        releaseArt(colors.pop()); releaseArt(relief.pop()); views.pop(); heights.pop();
-      }
+      if (colors.length <= keep) return;
+      invalidatePasses();
+      for (let slot=keep; slot<colors.length; slot++) releaseLayer(slot);
+      colors.length = relief.length = views.length = heights.length = keep;
       while (scratch.length > Math.min(2,keep-2)) {
-        for (const t of scratch.pop().textures) releaseArt(t);
+        for (const texture of scratch.pop().textures) releaseArt(texture);
       }
     }
-    async function prepareLayers(count, requested) {
+    async function prepareLayers(count, requested, paintedSlots=[]) {
       const dimensions = requested ? [requested.width, requested.height] : [...size];
       if (dimensions.some(n => !Number.isSafeInteger(n) || n < 1 || n > maxDimension)) {
         throw new Error('This device supports up to ' + maxDimension + ' pixels on either side.');
       }
       const resized = dimensions[0] !== size[0] || dimensions[1] !== size[1];
       const needed = Math.max(2,count);
-      if (!resized && needed <= colors.length) return;
+      const missing = paintedSlots.filter(slot=>resized || !hasBacking(slot));
+      if (!resized && needed <= colors.length && !missing.length) return;
       if (needed > 2 && !stackPipeline) stackPipeline = await device.createRenderPipelineAsync({
         layout:'auto',vertex:fullScreen,fragment:{module:mixModule,entryPoint:'stackLayers',
           targets:[{format:'rgba8unorm'},{format:'r16float'}]}});
-      const staged = [], layersToAdd = [], scratchToAdd = [];
-      try {
-        const existing = resized ? 0 : colors.length;
-        for (let i=existing; i<needed; i++) {
-          device.pushErrorScope('out-of-memory');
+      // Check the incoming document's painted layers before replacing the current artwork.
+      const staged = [], prepared = new Map();
+      if (missing.length) {
+        device.pushErrorScope('out-of-memory');
+        try {
           try {
-            layersToAdd.push(allocatePair(dimensions, staged));
-            if (i === 2 || i === 3) scratchToAdd.push(allocatePair(dimensions, staged));
+            for (const slot of missing) prepared.set(slot,allocatePair(dimensions,staged));
           } finally {
             const error = await device.popErrorScope();
-            if (error) throw new Error('Too little graphics memory for this canvas and its layers.');
+            if (error) throw new Error('Too little graphics memory for the painted layers in this canvas.');
           }
+        } catch (error) {
+          for (const textures of staged) for (const texture of textures) releaseArt(texture);
+          throw error;
         }
-      } catch (error) {
-        for (const pair of staged) for (const texture of pair) releaseArt(texture);
-        throw error;
       }
       if (resized) {
         wax.drop();
         wash?.clear();
-        for (const pass of passes.values()) if (pass.params !== settings) releaseArt(pass.params);
-        passes.clear();
+        invalidatePasses();
         for (const texture of [...colors,...relief]) releaseArt(texture);
         for (const item of scratch) for (const texture of item.textures) releaseArt(texture);
         colors.length = relief.length = views.length = heights.length = scratch.length = 0;
@@ -436,10 +474,12 @@ export async function createRenderer(canvas, onLoss) {
         size[0] = canvas.width = dimensions[0]; size[1] = canvas.height = dimensions[1];
         device.queue.writeBuffer(page,0,new Float32Array(size));
       }
-      for (const pair of layersToAdd) {
-        colors.push(pair.textures[0]); relief.push(pair.textures[1]); views.push(pair.color); heights.push(pair.height);
+      while (colors.length < needed) {
+        colors.push(null); relief.push(null);
+        views.push(empty.color); heights.push(empty.height);
       }
-      scratch.push(...scratchToAdd);
+      if (prepared.size) invalidatePasses();
+      for (const [slot,pair] of prepared) bindLayer(slot,pair);
     }
     await prepareLayers(1);
     const batchSize = 4096, floatsPerDab = 8;
@@ -472,13 +512,14 @@ export async function createRenderer(canvas, onLoss) {
     }
     device.lost.then(info => { if (!disposed) onLoss(info); });
     let thumbnailReader,waterGuide;
-    return {get memoryBytes() { return graphicsBytes(device); }, prepareLayers, trimLayers, maxDimension, hasWax:wax.has,
+    return {get memoryBytes() { return graphicsBytes(device); }, prepareLayers, trimLayers, releaseLayer, maxDimension, hasWax:wax.has,
       showWater(stack) {
         waterGuide??=createWaterGuide(device,fullScreen,format,wax);
         waterGuide.draw(context.getCurrentTexture(),stack,views);
       },
       hideWater() { waterGuide?.release(); },
       drawWet(edit,slot,...args) {
+        ensureLayer(slot);
         wax.into(slot,false,()=>watercolor().draw(edit,slot,...args));
         wax.combine(slot);
       },
@@ -486,7 +527,7 @@ export async function createRenderer(canvas, onLoss) {
       releaseWet() { wash?.clear(); }, setLamp(degrees) { lampAngle=degrees*Math.PI/180; }, forgetImage: images.forget,
       readThumbnail(slot) {
         thumbnailReader ??= createThumbnailReader(device, fullScreen);
-        return thumbnailReader(colors[slot]);
+        return thumbnailReader(colors[slot] ?? empty.textures[0]);
       },
       whenIdle() { return device.queue.onSubmittedWorkDone(); },
       async saveLampColor(slot,rect,signal) {
@@ -501,6 +542,7 @@ export async function createRenderer(canvas, onLoss) {
         } finally { releaseArt(copy); }
       },
       async saveLayer(slot,freeze,signal) {
+        if (!hasBacking(slot)) return null;
         const [width,height]=size;
         const pair=wax.has(slot) ? wax.ensure(slot) : null;
         let planes=[pair?.under??colors[slot],relief[slot]];
@@ -542,18 +584,27 @@ export async function createRenderer(canvas, onLoss) {
             depth:hasDepth?crop(depth,2):null,wax:hasWax?crop(waxBytes,4):null};
         } finally { for (const t of copies) releaseArt(t); }
       },
-      readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
+      async readLayer(slot,signal) {
+        if (!hasBacking(slot)) return new Uint8Array(size[0]*size[1]*4);
+        return readPixels(device,colors[slot],size[0],size[1],signal);
+      },
       async contentBounds(slot,region) {
+        if (!hasBacking(slot)) return null;
         device.pushErrorScope('validation');
         const result = selection.bounds(slot,region);
         const [rect,error] = await Promise.all([result,device.popErrorScope()]);
         if (error) throw new Error('The graphics device could not read this selection.');
         return rect;
       },
-      captureRectangle(slot,rect) { return checkedPatch(()=>selection.rectangle(slot,rect)); },
-      clearRect:selection.clearRect,
+      captureRectangle(slot,rect) {
+        if (!hasBacking(slot)) throw new Error('No paint in that area of this layer.');
+        return checkedPatch(()=>selection.rectangle(slot,rect));
+      },
+      clearRect(slot,rect) { if (hasBacking(slot)) selection.clearRect(slot,rect); },
       captureContents(slot,rect) { return checkedPatch(()=>selection.capture(slot,rect)); },
-      preparePaste(slot,clip) { return checkedPatch(()=>selection.paste(slot,clip)); },
+      preparePaste(slot,clip) {
+        return checkedPatch(()=>{ ensureLayer(slot); return selection.paste(slot,clip); });
+      },
       readClip:selection.readClip,
       bitmapClip:selection.bitmapClip,
       openMixer(canvas, log, steps) { return createMixBoard(device, format, fullScreen, dragPaint, canvas, log, steps); },
@@ -561,16 +612,22 @@ export async function createRenderer(canvas, onLoss) {
       clear(layer) {
         wax.drop(layer);
         wash?.clear(layer);
-        const encoder = device.createCommandEncoder();
-        for (const view of layer === undefined ? [...views, ...heights] : [views[layer], heights[layer]]) {
-          encoder.beginRenderPass({colorAttachments: [{view, loadOp: 'clear', storeOp: 'store',
-            clearValue: {r: 0, g: 0, b: 0, a: 0}}]}).end();
+        let encoder;
+        for (let slot=layer ?? 0; slot<(layer===undefined ? colors.length : layer+1); slot++) {
+          if (!hasBacking(slot)) continue;
+          encoder ??= device.createCommandEncoder();
+          encoder.beginRenderPass({colorAttachments:[views[slot],heights[slot]].map(view=>({
+            view, loadOp:'clear', storeOp:'store', clearValue:[0,0,0,0]
+          }))}).end();
         }
-        device.queue.submit([encoder.finish()]);
+        if (encoder) device.queue.submit([encoder.finish()]);
       },
       retainStroke(marks) { opacity.retain(marks); waxOpacity?.retain(marks); dragPaint.retain(marks); },
       draw(stroke,start,transform=null,live=false) {
         const slot=stroke.layer, pencil=stroke.tool==='chinaMarker' && !stroke.action;
+        if (stroke.tool==='dryWater') return;
+        if (!hasBacking(slot) && (stroke.action==='erase' || stroke.alphaLocked || stroke.tool==='cut')) return;
+        ensureLayer(slot);
         if (stroke.tool==='fillLayer') return fillLayer(slot,stroke.color,stroke.alphaLocked,stroke.panelRange);
         if (stroke.waxSnapshot) {
           wax.ensure(slot);
@@ -746,21 +803,33 @@ export async function createRenderer(canvas, onLoss) {
         const angle = lightDegrees * Math.PI / 180;
         device.queue.writeBuffer(light, 0, new Float32Array([Math.cos(angle), Math.sin(angle),loadedLight ? 2 : Number(wetSurface),Number(piledRake)]));
         const encoder = device.createCommandEncoder();
-        const top = Math.max(1,layers.length-1);
+        // Keep the original first blend and final lighting pass. Intermediate transparent
+        // overlays copy an already rounded color/height pair and can be skipped exactly.
+        const visible = i => hasBacking(i) && layers[i]?.visible && layers[i].opacity > 0;
+        const top = layers.some((_,i)=>visible(i)) ? Math.max(1,layers.length-1) : 1;
+        let source = -1;
         for (let i=1; i<=top; i++) {
-          const final = i === top, blend = blendPass(i,final);
+          const final = i === top;
+          if (i > 1 && !final && !visible(i)) continue;
+          const blend = blendPass(i,source,final);
           const lower = layers[0], upper = layers[i];
           const values = new Float32Array([
-            i === 1 ? (lower.visible ? lower.opacity / 100 : 0) : 1,
+            i === 1 ? (visible(0) ? lower.opacity / 100 : 0) : 1,
             i === 1 ? modeIndex.get(lower.mode) : 0,
-            upper?.visible ? upper.opacity / 100 : 0,
+            visible(i) ? upper.opacity / 100 : 0,
             upper ? modeIndex.get(upper.mode) : 0,
             Number(i === 1 && lower.coverRole === 'background'),
             Number(upper?.coverRole === 'background')
           ]);
           device.queue.writeBuffer(blend.params,0,values);
-          const target = final ? [context.getCurrentTexture().createView()] :
-            [scratch[(i-1)%2].color,scratch[(i-1)%2].height];
+          let target;
+          if (final) {
+            target = [context.getCurrentTexture().createView()];
+          } else {
+            source = source===0 ? 1 : 0;
+            const pair = scratch[source] ??= newWorkingPair();
+            target = [pair.color,pair.height];
+          }
           const pass = encoder.beginRenderPass({colorAttachments: target.map(view => ({
             view,loadOp:'clear',storeOp:'store',clearValue:{r:0,g:0,b:0,a:0}
           }))});
