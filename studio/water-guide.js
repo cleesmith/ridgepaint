@@ -1,3 +1,4 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 import {tileSide, tileX, tileY, waterAt} from './wash-field.js?v=95';
 
 // Wetness is composited for display only. Paint textures are read-only here.
@@ -77,7 +78,7 @@ export function createWaterGuide(device,vertex,format,waxLayers) {
   const mixWater=pipeline('layerWetness',{format:'r8unorm',blend:{
     color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'zero'}}});
   const sampler=device.createSampler({minFilter:'linear',magFilter:'linear'});
-  const params=device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const params=artBuffer(device,{size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const cache=new Map(),bytes=new Uint8Array(tileSide*tileSide*2);
   const empty=bytes.slice();
   let mask,combined,soft,directGroup,stackGroup,width,height;
@@ -85,7 +86,7 @@ export function createWaterGuide(device,vertex,format,waxLayers) {
     return [{binding:0,resource:source},{binding:1,resource:sampler},{binding:2,resource:{buffer:params}}];
   }
   function release() {
-    mask?.destroy(); combined?.destroy(); soft?.destroy();
+    releaseArt(mask); releaseArt(combined); releaseArt(soft);
     mask=combined=soft=directGroup=stackGroup=null;
     cache.clear();
   }
@@ -101,8 +102,8 @@ export function createWaterGuide(device,vertex,format,waxLayers) {
   function resize(screen) {
     release();width=screen.width;height=screen.height;
     const size=[Math.ceil(width/2),Math.ceil(height/2)];
-    mask=device.createTexture({size,format:'rg8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
-    soft=device.createTexture({size:[Math.ceil(width/4),Math.ceil(height/4)],format:'rgba8unorm',
+    mask=artTexture(device,{size,format:'rg8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+    soft=artTexture(device,{size:[Math.ceil(width/4),Math.ceil(height/4)],format:'rgba8unorm',
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
     directGroup=displayGroup(mask);
   }
@@ -139,7 +140,7 @@ export function createWaterGuide(device,vertex,format,waxLayers) {
       device.queue.writeBuffer(params,0,new Float32Array([width,height,film,opacity,...(panelRange ?? [0,width])]));
     } else {
       if (!combined) {
-        combined=device.createTexture({size:[mask.width,mask.height],format:'r8unorm',
+        combined=artTexture(device,{size:[mask.width,mask.height],format:'r8unorm',
           usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
         stackGroup=displayGroup(combined);
       }

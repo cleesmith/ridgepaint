@@ -1,22 +1,23 @@
+import {retainedBytes} from './artwork-memory.js?v=97';
 import {drawLettering} from './lettering.js?v=92';
 import {sameWashRange,openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=95';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
 import {mapBounds} from './impasto.js?v=46';
 import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.js?v=85';
-import {blankLayer, planLayerChange, indexLayerArt} from './layer-stack.js?v=92';
+import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-stack.js?v=97';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=96';
+import {createRenderer} from './gpu.js?v=97';
 import {pixelGrid} from './pixel.js?v=24';
-import {selectBackground} from './background-gpu.js?v=34';
+import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=96';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=96';
-import {reflowLayers} from './cover-reflow.js?v=96';
-import {unpackPainting,closeImages} from './painting-file.js?v=96';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=97';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=97';
+import {reflowLayers} from './cover-reflow.js?v=97';
+import {unpackPainting,closeImages} from './painting-file.js?v=97';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -53,7 +54,8 @@ function dab(mark, destination, deposit, tipValue = mark.pressure ?? 0.5) {
 
 export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   const events = new AbortController();
-  let baseline = [], history = [], future = [], palette = [], mixerUndo = [];
+  let baseline = new Map(), committedCount = 0, committedWet = false;
+  let history = [], future = [], palette = [], mixerUndo = [];
   let palettePrefs = null, brushHex = '#213029';
   let paint=initialBrush?.paint ?? freshPaint();
   let gravity=[0,0], flowTimer=null;
@@ -140,10 +142,37 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       },200);
     }
   }
+  let memoryRevision = 0, sampledRevision = -1, retained = 0, sampledClipboard, sampledPalette, sampledPaletteLength, sampledPathLength;
+  function artworkBytes() {
+    if (!renderer) return null;
+    const pathLength = palette.at(-1)?.path?.length;
+    if (sampledRevision !== memoryRevision || active !== null || washField?.wet.size || preparedFields.size || flowTimer !== null ||
+        sampledClipboard !== clipboard || sampledPalette !== palette || sampledPaletteLength !== palette.length || sampledPathLength !== pathLength) {
+      retained = retainedBytes([baseline,history,future,palette,mixerUndo,clipboard?.clip,washField,preparedFields,cover]);
+      sampledRevision = memoryRevision;
+      sampledClipboard = clipboard;
+      sampledPalette = palette;
+      sampledPaletteLength = palette.length;
+      sampledPathLength = pathLength;
+    }
+    return renderer.memoryBytes + retained;
+  }
+  function containsWetMaterial(edits) {
+    return edits.some(e => e.preserved?.some(p => p.clip?.wet) || (e.load!==undefined && e.thickness>0) || e.clip?.wet);
+  }
   function historyState() {
     indexedArt = null;
-    const material=[...baseline,...history];
-    wetSurface=material.some(e=>e.preserved?.some(p=>p.clip?.wet)) || material.some(e=>(e.load!==undefined && e.thickness>0) || e.clip?.wet);
+    if (active === null) {
+      const older = olderEdits(history);
+      if (older) {
+        const sealed = history.splice(0,older);
+        committedWet ||= containsWetMaterial(sealed);
+        indexLayerArt(sealed,baseline);
+        committedCount += older;
+      }
+    }
+    memoryRevision++;
+    wetSurface = committedWet || containsWetMaterial(history);
     piledLayers.clear();
     loadedLayers.clear();
     if (wetSurface) {
@@ -193,7 +222,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     return changed;
   }
   function layerArt(id) {
-    indexedArt ??= indexLayerArt(baseline.length ? baseline.concat(history) : history);
+    indexedArt ??= indexLayerArt(history,new Map(baseline),baseline);
     return indexedArt.get(id) || [];
   }
   function textOnLayer(id) {
@@ -1399,16 +1428,20 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     try {
       await provision(restoredOrder.length, nextSize);
       view.interrupt();
-      releaseImages(baseline); releaseImages(history); releaseImages(future);
+      for (const edits of baseline.values()) releaseImages(edits); releaseImages(history); releaseImages(future);
       stopWash();
       documentKey = {};
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       preparedFields.clear();
       clearTimeout(filmTimer); filmTimer=null; hasPaperFilm=false;
-      baseline=openedFile ? project.history : [];
+      baseline=openedFile ? indexLayerArt(project.history) : new Map();
+      committedCount=openedFile ? project.history.length : 0;
+      committedWet=openedFile && containsWetMaterial(project.history);
       history=openedFile ? [] : project.history; future=openedFile ? [] : project.future;
       palette=project.palette??[];mixerUndo=[];
-      for (const e of baseline) if (e.paperFilm?.remaining!==undefined) {
+      const excessRedo=olderEdits(future);
+      if (excessRedo) releaseImages(future.splice(0,excessRedo));
+      for (const e of openedFile ? project.history : []) if (e.paperFilm?.remaining!==undefined) {
         e.paperFilm.until=performance.now()+e.paperFilm.remaining; hasPaperFilm=true;
       }
       if (openedFile && project.workspace) callbacks.restoreWorkspace?.(project.workspace);
@@ -1467,7 +1500,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   }
   // The opt-in benchmark drives the same input handlers and waits for submitted GPU work.
   callbacks.benchmark?.({begin, move, end,
-    get editCount() { return history.length; },
+    get editCount() { return committedCount + history.length; },
     get washSteps() { return washField?.steps??0; },
     get wetTiles() { return washField?.wet.size??0; },
     async whenPainted() {
@@ -1597,6 +1630,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       return {x:center.x-map.left,y:center.y-map.top,width:2*tip.major*map.scale,height:2*tip.minor*map.scale,
         angle:tip.angle+map.angle,shape,action:brushAction};
     },
+    artworkBytes,
     get size() { return docSize; },
     get surfacePaper() { return sheet.paper; },
     get maxDimension() { return renderer?.maxDimension; },
@@ -1784,7 +1818,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     hasCanvasContents,
     hasPainting() {
       const layer = layers[selectedLayer];
-      return !!cover || paint.custom.length>0 || palette.length > 0 || baseline.length > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
+      return !!cover || paint.custom.length>0 || palette.length > 0 || committedCount > 0 || history.length > 0 || future.length > 0 || order.length > 1 ||
         Boolean(layer.name || layer.alphaLocked || !layer.visible || layer.opacity !== 100 || layer.mode !== 'normal');
     },
     async exportFile(format,signal,layersOnly=false) {
@@ -1947,5 +1981,5 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       scheduleWash();
       requestFrame();
     },
-    dispose() { clearTimeout(contentsTimer); shapeHold?.finish(false); shapeHold=null; clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); releaseImages(baseline); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
+    dispose() { clearTimeout(contentsTimer); shapeHold?.finish(false); shapeHold=null; clearTimeout(guideTimer); clearTimeout(filmTimer); preparedFields.clear(); stopWash(); placement?.release?.(); placement=null; stopFlow(); disposed = true; resetLighting(); clearTimeout(reconnectTimer); for (const edits of baseline.values()) releaseImages(edits); releaseImages(history); releaseImages(future); clearInterval(sprayTimer); events.abort(); cancelAnimationFrame(frame); renderer?.dispose(); }};
 }

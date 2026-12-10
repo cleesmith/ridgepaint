@@ -1,3 +1,4 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 const maskShader = `
 struct Params { linear: vec2f, shift: vec2f, size: vec2f, targetSize: vec2f, invert: f32 };
 @group(0) @binding(0) var bits: texture_2d<u32>;
@@ -22,13 +23,13 @@ export function createMaskRenderer(device) {
   const module=device.createShaderModule({code:maskShader});
   const pipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'position'},
     fragment:{module,entryPoint:'clearSelected',targets:[{format:'rgba8unorm'},{format:'r16float'}]}});
-  const params=device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const params=artBuffer(device,{size:48,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   let texture, group, lastMask;
   return (mask, size, transform, color, height, targetSize=size, invert=false) => {
     const [width,rows]=size, bytes=Math.ceil(width/8);
     if (texture?.width!==bytes || texture?.height!==rows) {
-      texture?.destroy();
-      texture=device.createTexture({size:[bytes,rows],format:'r8uint',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+      releaseArt(texture);
+      texture=artTexture(device,{size:[bytes,rows],format:'r8uint',usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
       group=device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
         {binding:0,resource:texture.createView()},{binding:1,resource:{buffer:params}}]});
       lastMask=null;
@@ -51,7 +52,7 @@ export async function readPixels(device, texture, width, height, signal, origin 
   const rowBytes=width*bytesPerPixel, pitch=Math.ceil(rowBytes/256)*256;
   const band=Math.max(1,Math.min(height,Math.floor(4*1024*1024/pitch)));
   const pixels=new Uint8Array(rowBytes*height);
-  const staging=device.createBuffer({size:pitch*band,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+  const staging=artBuffer(device,{size:pitch*band,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   try {
     for (let y=0;y<height;y+=band) {
       signal?.throwIfAborted();
@@ -65,7 +66,7 @@ export async function readPixels(device, texture, width, height, signal, origin 
       staging.unmap();
     }
     return pixels;
-  } finally { staging.destroy(); }
+  } finally { releaseArt(staging); }
 }
 
 export function selectBackground(pixels,width,height,seed,tolerance,signal) {

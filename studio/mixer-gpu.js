@@ -1,5 +1,7 @@
-import {readPixels} from './background-gpu.js?v=34';
-import {createMixerKnife} from './mixer-knife.js?v=79';
+import {undoLimit} from './layer-stack.js?v=97';
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
+import {readPixels} from './background-gpu.js?v=97';
+import {createMixerKnife} from './mixer-knife.js?v=97';
 import {boardWidth, boardHeight, starterPaint, knifeDrag} from './mixer-data.js?v=77';
 
 const boardShader = `
@@ -34,12 +36,12 @@ export async function createMixBoard(device, format, fullScreen, pushPaint, canv
   context?.configure({device, format, alphaMode:'premultiplied'});
   const size = [boardWidth,boardHeight];
   const usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT;
-  const color = device.createTexture({size,format:'rgba8unorm',usage:usage | GPUTextureUsage.COPY_SRC});
-  const height = device.createTexture({size,format:'r16float',usage});
-  const body=device.createTexture({size,format:'rgba16float',usage});
+  const color = artTexture(device,{size,format:'rgba8unorm',usage:usage | GPUTextureUsage.COPY_SRC});
+  const height = artTexture(device,{size,format:'r16float',usage});
+  const body=artTexture(device,{size,format:'rgba16float',usage});
   const bodyView=body.createView();
   const target = {size,colors:[color],heights:[height]};
-  const params = device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+  const params = artBuffer(device,{size:32,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   const group = (pipeline,binding,resource) => device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[{binding,resource}]});
   const colorView = color.createView(), heightView = height.createView();
   const dabGroup = group(dabPipeline,0,{buffer:params}), viewGroup = group(viewPipeline,1,colorView);
@@ -69,7 +71,7 @@ export async function createMixBoard(device, format, fullScreen, pushPaint, canv
   try {
     knife=await createMixerKnife(device,fullScreen,colorView,heightView,bodyView,size);
   } catch (error) {
-    context?.unconfigure(); params.destroy(); color.destroy(); height.destroy(); body.destroy(); throw error;
+    context?.unconfigure(); releaseArt(params); releaseArt(color); releaseArt(height); releaseArt(body); throw error;
   }
   function finish() { stroke=null; }
   function replay() {
@@ -113,7 +115,10 @@ export async function createMixBoard(device, format, fullScreen, pushPaint, canv
     device.queue.submit([enc.finish()]);
     knife.wipe();
   }
-  function remember(mode,knifeAction) { undoSteps.push({length:log.length,mode,knifeAction}); }
+  function remember(mode,knifeAction,removed) {
+    undoSteps.push({length:log.length,mode,knifeAction,removed});
+    if (undoSteps.length > undoLimit) undoSteps.shift();
+  }
   replay();
   present();
   return {
@@ -145,7 +150,7 @@ export async function createMixBoard(device, format, fullScreen, pushPaint, canv
     },
     clear(mode) {
       finish();
-      if (log.length) undoSteps.push({removed:log.slice(),mode});
+      if (log.length) remember(mode,undefined,log.slice());
       log.length=0; resetBoard();
       refresh();
     },
@@ -186,7 +191,7 @@ export async function createMixBoard(device, format, fullScreen, pushPaint, canv
       knife.wipe();
     },
     async pick(x,y) {
-      const buffer = device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+      const buffer = artBuffer(device,{size:4,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
       try {
         const enc = device.createCommandEncoder();
         enc.copyTextureToBuffer({texture:color,origin:[x,y]},{buffer},[1,1]);
@@ -195,12 +200,12 @@ export async function createMixBoard(device, format, fullScreen, pushPaint, canv
         const [r,g,b,a] = new Uint8Array(buffer.getMappedRange());
         if (closed || a === 0) return null;
         return '#' + [r,g,b].map(v=>Math.min(255,Math.round(255*v/a)).toString(16).padStart(2,'0')).join('');
-      } finally { buffer.destroy(); }
+      } finally { releaseArt(buffer); }
     },
     close() {
       if (closed) return;
       finish(); knife.destroy(); closed = true; cancelAnimationFrame(frame);
-      context?.unconfigure(); params.destroy(); color.destroy(); height.destroy(); body.destroy();
+      context?.unconfigure(); releaseArt(params); releaseArt(color); releaseArt(height); releaseArt(body);
     }
   };
 }

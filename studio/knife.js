@@ -1,3 +1,4 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 import {impastoShader,flowTiles,mapBounds} from './impasto.js?v=46';
 import {wetShader} from './wet-paint.js?v=17';
 import {brushTip} from './brush-tip.js?v=84';
@@ -243,7 +244,7 @@ function bristleStep(marks, at) {
 
 export async function createKnife(device, size, colors, heights, ink, paper) {
   const module = device.createShaderModule({code: knifeShader});
-  const params = device.createBuffer({size: batchSize * wordsPerStep * 4,
+  const params = artBuffer(device,{size: batchSize * wordsPerStep * 4,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const sampler = device.createSampler({minFilter: 'linear', magFilter: 'linear'});
   async function makeProgram(entryPoint, extra, sample=true, writeMask=GPUColorWrite.ALL) {
@@ -271,7 +272,7 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   ]);
   const bundleCount = 24;
   function makeBristleLoad() {
-    const buffers = Array.from({length:2},()=>device.createBuffer({
+    const buffers = Array.from({length:2},()=>artBuffer(device,{
       size:bundleCount*16,usage:GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
     }));
     const pairs = buffers.map((buffer,i)=>{
@@ -291,9 +292,9 @@ export async function createKnife(device, size, colors, heights, ink, paper) {
   let patchSize = 0, patches = [], attachments = [];
   function fitPatches(length) {
     if (length <= patchSize) return;
-    for (const texture of patches) texture.destroy();
+    for (const texture of patches) releaseArt(texture);
     patchSize = 2 ** Math.ceil(Math.log2(Math.max(16, length)));
-    patches = ['rgba8unorm', 'r16float'].map(format => device.createTexture({
+    patches = ['rgba8unorm', 'r16float'].map(format => artTexture(device,{
       size: [patchSize, patchSize], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC}));
     attachments = patches.map(texture => ({view: texture.createView(), loadOp: 'load', storeOp: 'store'}));
   }

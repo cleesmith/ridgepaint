@@ -1,6 +1,6 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {boardWidth, boardHeight} from './mixer-data.js?v=77';
-import {paperTileSize} from './paper.js?v=80';
+import {paperTileSize} from './paper.js?v=97';
 import {sheetColor} from './sheet.js?v=18';
 import {useMixerWindow} from './mixer-window.js?v=80';
 

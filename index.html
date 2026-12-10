@@ -7,15 +7,15 @@
   <meta name="color-scheme" content="light">
   <title>Painter</title>
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64" href="./favicon.ico">
-  <link rel="stylesheet" href="./studio/studio.css?v=94">
+  <link rel="stylesheet" href="./studio/studio.css?v=98">
 </head>
 <body>
   <div id="studio"></div>
   <noscript>This canvas needs JavaScript to run the brush.</noscript>
-  <script type="module" src="./studio/app.js?v=96"></script>
+  <script type="module" src="./studio/app.js?v=98"></script>
   <script>
     if ('serviceWorker' in navigator && window.isSecureContext) {
-      navigator.serviceWorker.register('./sw.js?v=96', {updateViaCache: 'none'})
+      navigator.serviceWorker.register('./sw.js?v=98', {updateViaCache: 'none'})
         .catch(error => console.warn('Painter offline setup:', error));
     }
   </script>

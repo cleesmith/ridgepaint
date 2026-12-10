@@ -1,3 +1,4 @@
+import {artTexture, artBuffer} from './artwork-memory.js?v=97';
 // Red and green store slope for lighting. Blue stores tooth height and alpha stores fine surface grain for dry media.
 export const paperTileSize = 512;
 const paperShader = `
@@ -58,11 +59,11 @@ export async function createPaperGrain(device, fullScreen) {
     fragment: {module: device.createShaderModule({code: paperShader}),
       entryPoint: 'makePaper', targets: [{format: 'rgba8unorm'}]}
   });
-  const texture = device.createTexture({size: [paperTileSize, paperTileSize, 4], format: 'rgba8unorm',
+  const texture = artTexture(device,{size: [paperTileSize, paperTileSize, 4], format: 'rgba8unorm',
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
   const view = texture.createView({dimension:'2d-array'});
   const generated = new Set();
-  const stock = device.createBuffer({size: 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+  const stock = artBuffer(device,{size: 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   const group = device.createBindGroup({layout: pipeline.getBindGroupLayout(0),
     entries: [{binding: 0, resource: {buffer: stock}}]});
   return {view, generate(code) {

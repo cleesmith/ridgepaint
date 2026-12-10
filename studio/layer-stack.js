@@ -35,15 +35,34 @@ export function planLayerChange(action, order, selected, unusedId) {
 
 // A duplicate inherits an immutable prefix of brush and image operations. Subsequent
 // edits append to its own list. Imported bitmap data is stored once in the project.
-export function indexLayerArt(history) {
-  const art = new Map();
+export const undoLimit = 3;
+
+// An import and its placement, for example, are one user change.
+export function olderEdits(stack) {
+  let i = stack.length;
+  for (let count=0; i && count<undoLimit; count++) {
+    const batch = stack[--i].batch;
+    while (i && batch && stack[i-1].batch === batch) i--;
+  }
+  return i;
+}
+
+export function indexLayerArt(history, art = new Map(), shared) {
+  // Only copy a committed layer's edit list when the live window writes to it.
+  function append(id, edit) {
+    let entries = art.get(id);
+    if (!entries || entries === shared?.get(id)) {
+      entries = entries ? entries.slice() : [];
+      art.set(id,entries);
+    }
+    entries.push(edit);
+  }
   for (const edit of history) {
     if (edit.resize && (edit.resize.before.width !== edit.resize.after.width ||
                         edit.resize.before.height !== edit.resize.after.height)) {
       art.clear();
       for (const upper of edit.preserved ?? []) {
-        if (!art.has(upper.layer)) art.set(upper.layer,[]);
-        art.get(upper.layer).push(upper);
+        append(upper.layer,upper);
       }
     }
     // Cover replacements carry an image and its full-bleed placement together.
@@ -51,7 +70,7 @@ export function indexLayerArt(history) {
       for (const mark of edit.materialEdits) {
         if (mark.tool==='clearLayer') {art.delete(mark.layer);continue;}
         if (mark.intoBlank) art.set(mark.layer,[]);
-        art.get(mark.layer).push(mark);
+        append(mark.layer,mark);
       }
     }
     if (edit.tool === 'clearLayer') {
@@ -59,13 +78,15 @@ export function indexLayerArt(history) {
       continue;
     }
     if (edit.intoBlank) art.delete(edit.layer);
+    if (edit.layout) {
+      for (const id of edit.layout.before) if (!edit.layout.after.includes(id)) art.delete(id);
+    }
     if (edit.tool === 'stack') {
       if (edit.copyFrom !== undefined) {
         art.set(edit.layout.next, [...(art.get(edit.copyFrom) || [])]);
       }
     } else if (edit.layer !== undefined) {
-      if (!art.has(edit.layer)) art.set(edit.layer, []);
-      art.get(edit.layer).push(edit);
+      append(edit.layer,edit);
     }
   }
   return art;

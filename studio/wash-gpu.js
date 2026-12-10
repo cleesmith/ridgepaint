@@ -1,3 +1,4 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 import {tileSide,tileSpan,tileX,tileY,paddedTiles,activeTiles,wetEdges,evaporationRate} from './wash-field.js?v=95';
 
 const solver = `
@@ -97,22 +98,22 @@ fn colorAt(cell:vec2i,slice:u32)->vec4f {
 const perBatch=16;
 export function createWashRenderer(device,size,colors,paper) {
   const usage=GPUTextureUsage,buf=GPUBufferUsage;
-  const uniform=bytes=>device.createBuffer({size:bytes,usage:buf.UNIFORM|buf.COPY_DST});
+  const uniform=bytes=>artBuffer(device,{size:bytes,usage:buf.UNIFORM|buf.COPY_DST});
   const mod=code=>device.createShaderModule({code});
   const module=mod(display);
   const brush=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vertex'},
     fragment:{module,entryPoint:'fragment',targets:[{format:'rgba8unorm',blend:{
       color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}}]}});
-  const pigment=device.createTexture({size:[tileSide,tileSide,perBatch],format:'rgba16uint',usage:usage.COPY_DST|usage.TEXTURE_BINDING});
+  const pigment=artTexture(device,{size:[tileSide,tileSide,perBatch],format:'rgba16uint',usage:usage.COPY_DST|usage.TEXTURE_BINDING});
   const pose=uniform(32);
-  const regions=device.createBuffer({size:perBatch*16,usage:buf.STORAGE|buf.COPY_DST});
+  const regions=artBuffer(device,{size:perBatch*16,usage:buf.STORAGE|buf.COPY_DST});
   const group=device.createBindGroup({layout:brush.getBindGroupLayout(0),entries:[
     {binding:0,resource:pigment.createView({dimension:'2d-array'})},{binding:1,resource:{buffer:pose}},{binding:2,resource:{buffer:regions}}]});
   const bases=new Map();
   let owner=null,slot=-1,compute;
   function clear(index) {
     if(index!==undefined && index!==slot) return;
-    for(const t of bases.values()) t.destroy();
+    for(const t of bases.values()) releaseArt(t);
     bases.clear(); owner=null; slot=-1;
   }
   function draw(edit,index,t,keys,remember) {
@@ -133,7 +134,7 @@ export function createWashRenderer(device,size,colors,paper) {
           const copy=bases.get(key);
           if(copy) encoder.copyTextureToTexture({texture:copy},{texture:dest,origin:[x,y]},[w,h]);
           else {
-            const base=device.createTexture({size:[w,h],format:'rgba8unorm',usage:usage.COPY_SRC|usage.COPY_DST});
+            const base=artTexture(device,{size:[w,h],format:'rgba8unorm',usage:usage.COPY_SRC|usage.COPY_DST});
             encoder.copyTextureToTexture({texture:dest,origin:[x,y]},{texture:base},[w,h]);
             bases.set(key,base);
           }
@@ -155,11 +156,11 @@ export function createWashRenderer(device,size,colors,paper) {
     if(!valid()) return null;
     paper.generate(stock);
     const side=tileSide+2, n=Math.min(perBatch,keys.length);
-    const src=device.createTexture({size:[side,side,n],format:'rgba16uint',usage:usage.COPY_DST|usage.TEXTURE_BINDING});
-    const dst=device.createTexture({size:[tileSide,tileSide,n],format:'rgba16uint',usage:usage.STORAGE_BINDING|usage.COPY_SRC});
-    const origins=device.createBuffer({size:n*8,usage:buf.STORAGE|buf.COPY_DST});
+    const src=artTexture(device,{size:[side,side,n],format:'rgba16uint',usage:usage.COPY_DST|usage.TEXTURE_BINDING});
+    const dst=artTexture(device,{size:[tileSide,tileSide,n],format:'rgba16uint',usage:usage.STORAGE_BINDING|usage.COPY_SRC});
+    const origins=artBuffer(device,{size:n*8,usage:buf.STORAGE|buf.COPY_DST});
     const params=uniform(32),byteSize=tileSide*tileSide*8;
-    const read=device.createBuffer({size:n*byteSize,usage:buf.MAP_READ|buf.COPY_DST});
+    const read=artBuffer(device,{size:n*byteSize,usage:buf.MAP_READ|buf.COPY_DST});
     try{
       const raw=new ArrayBuffer(32),f=new Float32Array(raw),u=new Uint32Array(raw);
       f.set(gravity);u.set([Math.ceil(size[0]/2),Math.ceil(size[1]/2),stock],2);
@@ -191,7 +192,7 @@ export function createWashRenderer(device,size,colors,paper) {
         read.unmap();
       }
       return changed;
-    } finally {src.destroy();dst.destroy();params.destroy();origins.destroy();read.destroy();}
+    } finally {releaseArt(src);releaseArt(dst);releaseArt(params);releaseArt(origins);releaseArt(read);}
   }
   return {draw,step,clear};
 }

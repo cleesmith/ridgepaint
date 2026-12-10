@@ -1,3 +1,4 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 // Composite a stroke once even when its dabs overlap or arrive in separate frames.
 // Tiles hold the original layer and the full-strength stroke, including relief.
 const tileSize = 128;
@@ -45,10 +46,10 @@ export async function createStrokeOpacity(device,vertex) {
 }
 
 function makeOpacityCache(device,pipeline) {
-  const weight=device.createBuffer({size:4,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+  const weight=artBuffer(device,{size:4,usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   let active=null;
   function disposeTiles(tiles) {
-    for (const {before,after} of tiles.values()) for (const texture of [...before,...after]) texture.destroy();
+    for (const {before,after} of tiles.values()) for (const texture of [...before,...after]) releaseArt(texture);
   }
   function retain(marks) {
     if (active && active.marks!==marks) { disposeTiles(active.tiles); active=null; }
@@ -57,13 +58,13 @@ function makeOpacityCache(device,pipeline) {
     const extent=[Math.min(tileSize,width-x),Math.min(tileSize,height-y)];
     const textures=[];
     try {
-      for (const format of [...formats,...formats]) textures.push(device.createTexture({format,size:extent,
+      for (const format of [...formats,...formats]) textures.push(artTexture(device,{format,size:extent,
         usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC}));
       const entries=textures.map((t,binding)=>({binding,resource:t.createView()}));
       entries.push({binding:4,resource:{buffer:weight}});
       return {origin:[x,y],extent,before:textures.slice(0,2),after:textures.slice(2),
         group:device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries})};
-    } catch(error) { for (const t of textures) t.destroy(); throw error; }
+    } catch(error) { for (const t of textures) releaseArt(t); throw error; }
   }
   function copy(encoder,layer,tile,pair,toTile) {
     for (let i=0;i<2;i++) {

@@ -1,12 +1,13 @@
+import {artTexture, releaseArt} from './artwork-memory.js?v=97';
 // Watercolor and moving oil work on the underpaint. Wax has its own premultiplied
 // color so neither a water update nor a wet bristle can pick up pencil pigment.
 export function createWaxLayers(device, vertex, size, colors, relief, views, heights) {
   const layers = new Map();
   const usage = GPUTextureUsage;
-  const empty = device.createTexture({format:'rgba8unorm',size:[1,1],usage:usage.TEXTURE_BINDING}).createView();
+  const empty = artTexture(device,{format:'rgba8unorm',size:[1,1],usage:usage.TEXTURE_BINDING}).createView();
   let program;
   function texture(format) {
-    return device.createTexture({format,size,usage:usage.RENDER_ATTACHMENT|usage.TEXTURE_BINDING|usage.COPY_SRC|usage.COPY_DST});
+    return artTexture(device,{format,size,usage:usage.RENDER_ATTACHMENT|usage.TEXTURE_BINDING|usage.COPY_SRC|usage.COPY_DST});
   }
   function ensure(slot) {
     if (layers.has(slot)) return layers.get(slot);
@@ -50,7 +51,7 @@ export function createWaxLayers(device, vertex, size, colors, relief, views, hei
   }
   function drop(slot) {
     for(const [id,p] of layers) if (slot===undefined || slot===id) {
-      p.under.destroy();p.wax.destroy();p.spare.destroy();layers.delete(id);
+      releaseArt(p.under);releaseArt(p.wax);releaseArt(p.spare);layers.delete(id);
     }
   }
   return {ensure,into,combine,drop,has:slot=>layers.has(slot),view:slot=>layers.get(slot)?.waxView??empty,empty};

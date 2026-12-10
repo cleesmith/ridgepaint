@@ -1,4 +1,4 @@
-import {readSnapshot,boundedWashSignature,layeredCoverSignature,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=96';
+import {readSnapshot,boundedWashSignature,layeredCoverSignature,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=97';
 import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=95';
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=85';

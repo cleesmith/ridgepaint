@@ -1,6 +1,7 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 import {boundsAfterPlacement,samePlacement} from './layer-placement.js?v=91';
 import {freehandMask} from './freehand.js?v=27';
-import {createMaskRenderer,readPixels} from './background-gpu.js?v=34';
+import {createMaskRenderer,readPixels} from './background-gpu.js?v=97';
 
 // Each group examines a 64-by-32 strip. Only four integers leave the GPU.
 const boundsCode = `
@@ -72,9 +73,9 @@ export function createSelectionRenderer(device, size, colors, relief) {
   async function bounds(slot, rect = {x:0,y:0,width:size[0],height:size[1]}, pigment=colors[slot]) {
     boundsPipeline ??= device.createComputePipeline({layout:'auto',
       compute:{module:device.createShaderModule({code:boundsCode}),entryPoint:'findBounds'}});
-    const result=device.createBuffer({size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-    const readback=device.createBuffer({size:16,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
-    const region=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    const result=artBuffer(device,{size:16,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+    const readback=artBuffer(device,{size:16,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+    const region=artBuffer(device,{size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     try {
       device.queue.writeBuffer(region,0,new Uint32Array([rect.x,rect.y,rect.width,rect.height]));
       device.queue.writeBuffer(result,0,new Uint32Array([size[0],size[1],0,0]));
@@ -88,11 +89,11 @@ export function createSelectionRenderer(device, size, colors, relief) {
       await readback.mapAsync(GPUMapMode.READ);
       const [x,y,right,bottom]=new Uint32Array(readback.getMappedRange());
       return right>x && bottom>y ? {x,y,width:right-x,height:bottom-y} : null;
-    } finally {readback.destroy();result.destroy();region.destroy();}
+    } finally {releaseArt(readback);releaseArt(result);releaseArt(region);}
   }
   function pipelineFor(paste,fragment='transfer') {
     module ??= device.createShaderModule({code:placementCode});
-    params ??= device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    params ??= artBuffer(device,{size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     sampler ??= device.createSampler({minFilter:'linear',magFilter:'linear'});
     const targets=[{format:'rgba8unorm'},{format:'r16float'}];
     if (paste) {
@@ -146,18 +147,18 @@ export function createSelectionRenderer(device, size, colors, relief) {
       const {x,y,width,height}=area, scratch=[];
       try {
         if (!original) {
-          for (const source of sources) scratch.push(device.createTexture({size:[width,height],format:source.format,
+          for (const source of sources) scratch.push(artTexture(device,{size:[width,height],format:source.format,
             usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC}));
           drawOver({...pose,x:pose.x-x,y:pose.y-y},scratch,[width,height],'clear');
         }
         return await readPair(original?textures:scratch,width,height,[0,0],signal);
-      } finally {for(const t of scratch)t.destroy();}
+      } finally {for(const t of scratch)releaseArt(t);}
     }
-    function dispose() { for (const t of textures) t.destroy(); }
+    function dispose() { for (const t of textures) releaseArt(t); }
     try {
       const encoder=device.createCommandEncoder();
       for (const source of sources) {
-        const t=device.createTexture({size:extent,format:source.format,
+        const t=artTexture(device,{size:extent,format:source.format,
           usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_SRC|
             (rect.path?GPUTextureUsage.RENDER_ATTACHMENT:0)});
         textures.push(t);encoder.copyTextureToTexture({texture:source,origin},{texture:t},extent);
@@ -243,9 +244,9 @@ export function createSelectionRenderer(device, size, colors, relief) {
     function transfer(area,save) {
       const extent=[area.width,area.height], origin=[area.x,area.y];
       if (save && (area.width>capacity[0] || area.height>capacity[1])) {
-        for(const t of backup)t.destroy();
+        for(const t of backup)releaseArt(t);
         backup.length=0;
-        for(const target of targets)backup.push(device.createTexture({size:extent,format:target.format,
+        for(const target of targets)backup.push(artTexture(device,{size:extent,format:target.format,
           usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST}));
         capacity=extent;
       }
@@ -275,7 +276,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
       const original=samePlacement(initial,pose), area=original?rect:footprint(pose);
       if(!area)throw new Error('Move the selection onto the canvas before copying.');
       return {area,clip:await piece.copyAt(pose,area,original,signal)};
-    }, dispose(){piece.dispose();for(const t of backup)t.destroy();}};
+    }, dispose(){piece.dispose();for(const t of backup)releaseArt(t);}};
   }
   async function readPair(textures,width,height,origin,signal) {
     const color=await readPixels(device,textures[0],width,height,signal,origin);
@@ -288,23 +289,23 @@ export function createSelectionRenderer(device, size, colors, relief) {
   }
   async function bitmapClip(bitmap,signal) {
     const {width,height}=bitmap;
-    const texture=device.createTexture({size:[width,height],format:'rgba8unorm',
+    const texture=artTexture(device,{size:[width,height],format:'rgba8unorm',
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_DST|GPUTextureUsage.COPY_SRC});
     try {
       device.queue.copyExternalImageToTexture({source:bitmap},{texture,premultipliedAlpha:true},[width,height]);
       const color=await readPixels(device,texture,width,height,signal);
       return {width,height,color,depth:null};
-    } finally { texture.destroy(); }
+    } finally { releaseArt(texture); }
   }
   let snapshotPipeline;
   function paste(slot,clip,snapshotPixels=false) {
     pastePipeline ??= pipelineFor(true);
     const extent=[clip.width,clip.height], textures=[];
     const attachments=[colors[slot],relief[slot]].map(texture=>({view:texture.createView(),loadOp:'load',storeOp:'store'}));
-    function dispose() { for (const texture of textures) texture.destroy(); }
+    function dispose() { for (const texture of textures) releaseArt(texture); }
     try {
       for (const [format,data,bytes] of [['rgba8unorm',clip.color,4],['r16float',clip.depth,2]]) {
-        const texture=device.createTexture({size:data?extent:[1,1],format,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+        const texture=artTexture(device,{size:data?extent:[1,1],format,usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
         textures.push(texture);
         if (data) device.queue.writeTexture({texture},data,{bytesPerRow:clip.width*bytes},extent);
       }
@@ -328,8 +329,8 @@ export function createSelectionRenderer(device, size, colors, relief) {
   let coverPipeline;
   function coverWithImage(slot,image,pose) {
     const extent=[image.width,image.height],usage=GPUTextureUsage;
-    const source=device.createTexture({size:extent,format:'rgba8unorm',usage:usage.TEXTURE_BINDING|usage.COPY_DST|usage.RENDER_ATTACHMENT});
-    const blank=device.createTexture({size:[1,1],format:'r16float',usage:usage.TEXTURE_BINDING});
+    const source=artTexture(device,{size:extent,format:'rgba8unorm',usage:usage.TEXTURE_BINDING|usage.COPY_DST|usage.RENDER_ATTACHMENT});
+    const blank=artTexture(device,{size:[1,1],format:'r16float',usage:usage.TEXTURE_BINDING});
     try {
       if(image.color) device.queue.writeTexture({texture:source},image.color,{bytesPerRow:image.width*4},extent);
       else device.queue.copyExternalImageToTexture({source:image},{texture:source,premultipliedAlpha:true},extent);
@@ -344,7 +345,7 @@ export function createSelectionRenderer(device, size, colors, relief) {
       const encoder=device.createCommandEncoder();
       const pass=encoder.beginRenderPass({colorAttachments:[colors[slot],relief[slot]].map(t=>({view:t.createView(),loadOp:'load',storeOp:'store'}))});
       quad(pass,pose);pass.end();device.queue.submit([encoder.finish()]);
-    } finally { source.destroy();blank.destroy(); }
+    } finally { releaseArt(source);releaseArt(blank); }
   }
   return {bounds,capture,rectangle,clearRect,paste,readClip,bitmapClip,coverWithImage};
 }

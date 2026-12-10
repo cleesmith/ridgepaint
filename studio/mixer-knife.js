@@ -1,3 +1,4 @@
+import {artBuffer, releaseArt} from './artwork-memory.js?v=97';
 // The palette knife exchanges a finite amount of pigment with the paint under its face.
 import {wetShader} from './wet-paint.js?v=17';
 
@@ -157,10 +158,10 @@ export async function createMixerKnife(device, fullScreen, colorView, heightView
     device.createRenderPipelineAsync({layout:'auto',vertex:fullScreen,fragment:{module,entryPoint:'stamp',
       targets:[{format:'rgba8unorm'},{format:'r16float'},{format:'rgba16float'}]}})
   ]);
-  const blade=device.createBuffer({size:32,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
-  const patch=device.createBuffer({size:side*side*32,usage:GPUBufferUsage.STORAGE});
+  const blade=artBuffer(device,{size:32,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC|GPUBufferUsage.COPY_DST});
+  const patch=artBuffer(device,{size:side*side*32,usage:GPUBufferUsage.STORAGE});
   const stride=Math.max(32,device.limits.minUniformBufferOffsetAlignment);
-  const commands=device.createBuffer({size:stride*batchSize,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  const commands=artBuffer(device,{size:stride*batchSize,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
   const groups=Array.from({length:batchSize},(_,i)=>{
     const uniform={binding:0,resource:{buffer:commands,offset:i*stride,size:32}};
     return [
@@ -207,14 +208,14 @@ export async function createMixerKnife(device, fullScreen, colorView, heightView
       const color=state ? '#'+[r,g,b].map(v=>Math.round(255*v).toString(16).padStart(2,'0')).join('') : null;
       return {color,loaded:state>0.75};
     },
-    destroy() { commands.destroy(); patch.destroy(); blade.destroy(); }
+    destroy() { releaseArt(commands); releaseArt(patch); releaseArt(blade); }
   };
   async function readBlade() {
-    const read=device.createBuffer({size:32,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    const read=artBuffer(device,{size:32,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
     try {
       const enc=device.createCommandEncoder(); enc.copyBufferToBuffer(blade,0,read,0,32); device.queue.submit([enc.finish()]);
       await read.mapAsync(GPUMapMode.READ);
       return new Uint8Array(read.getMappedRange()).slice();
-    } finally { read.destroy(); }
+    } finally { releaseArt(read); }
   }
 }

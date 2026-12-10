@@ -1,4 +1,5 @@
-import {readPixels} from './background-gpu.js?v=34';
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
+import {readPixels} from './background-gpu.js?v=97';
 
 const shader = `
 @group(0) @binding(0) var paint: texture_2d<f32>;
@@ -24,14 +25,14 @@ export function createThumbnailReader(device, vertex) {
   const pipeline = device.createRenderPipeline({layout:'auto', vertex,
     fragment:{module, entryPoint:'thumbnail', targets:[{format:'rgba8unorm'}]}});
   const sampler = device.createSampler({magFilter:'linear', minFilter:'linear'});
-  const dimensions = device.createBuffer({size:8, usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+  const dimensions = artBuffer(device,{size:8, usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
 
   return async function readThumbnail(source) {
     // At most two display pixels per CSS pixel in a 36 × 24 preview.
     const scale = Math.min(1, 72 / source.width, 48 / source.height);
     const width = Math.max(1, Math.round(source.width * scale));
     const height = Math.max(1, Math.round(source.height * scale));
-    const target = device.createTexture({size:[width,height], format:'rgba8unorm',
+    const target = artTexture(device,{size:[width,height], format:'rgba8unorm',
       usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
     try {
       device.queue.writeBuffer(dimensions, 0, new Float32Array([width,height]));
@@ -50,7 +51,7 @@ export function createThumbnailReader(device, vertex) {
       const color = await readPixels(device, target, width, height);
       return {width,height,color};
     } finally {
-      target.destroy();
+      releaseArt(target);
     }
   };
 }

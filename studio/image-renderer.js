@@ -1,3 +1,4 @@
+import {artTexture, artBuffer, releaseArt} from './artwork-memory.js?v=97';
 // Transform the original fitted bitmap directly. Repeated edits never resample a prior preview.
 const shader = `
 struct Placement { center: vec2f, xAxis: vec2f, paper: vec2f, aspect: f32, xDirection: f32 };
@@ -22,17 +23,17 @@ export async function createImageRenderer(device, size) {
   const pipeline = await device.createRenderPipelineAsync({layout:'auto',
     vertex:{module, entryPoint:'placeImage'},
     fragment:{module, entryPoint:'imageColor', targets:[{format:'rgba8unorm'}]}});
-  const uniform = device.createBuffer({size:32, usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+  const uniform = artBuffer(device,{size:32, usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
   const sampler = device.createSampler({minFilter:'linear',magFilter:'linear'});
   let source = null, texture = null, group = null;
   function forget(bitmap) {
     if (source !== bitmap) return;
-    texture?.destroy(); texture = group = source = null;
+    releaseArt(texture); texture = group = source = null;
   }
   function draw(bitmap, pose, destination) {
     if (source !== bitmap) {
       forget(source);
-      texture = device.createTexture({size:[bitmap.width,bitmap.height],format:'rgba8unorm',
+      texture = artTexture(device,{size:[bitmap.width,bitmap.height],format:'rgba8unorm',
         usage:GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT});
       device.queue.copyExternalImageToTexture({source:bitmap},{texture,premultipliedAlpha:true},[bitmap.width,bitmap.height]);
       group = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[

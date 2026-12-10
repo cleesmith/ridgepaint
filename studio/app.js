@@ -1,4 +1,4 @@
-import {TextControls} from './text-controls.js?v=96';
+import {TextControls} from './text-controls.js?v=97';
 import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=84';
 import {PickColor} from './pick-color.js?v=32';
@@ -11,21 +11,21 @@ import {ivoryBlack} from './pigments.js?v=85';
 import {FillControls,PigmentPanel,tiltControl} from './paint-controls.js?v=94';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
-import {MixerPanel} from './mixer-panel.js?v=80';
-import {LayerPanel} from './layer-panel.js?v=94';
+import {MixerPanel} from './mixer-panel.js?v=97';
+import {LayerPanel} from './layer-panel.js?v=97';
 import {BackgroundControls} from './background-controls.js?v=23';
-import {blankLayer, layerName} from './layer-stack.js?v=92';
+import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=96';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=96';
-import {FilePanel} from './file-panel.js?v=96';
+import {startStudio} from './brush.js?v=97';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=97';
+import {FilePanel} from './file-panel.js?v=97';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const release = 'Stage 96';
+const stage = 'Stage 98';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -110,6 +110,22 @@ function HistoryButtons({buttons, step}) {
     },label)));
 }
 
+function useArtworkMemory(engine, ready) {
+  const [label,setLabel] = useState('');
+  useEffect(() => {
+    if (!ready) return;
+    function refresh() {
+      if (document.hidden) return;
+      const bytes = engine.current?.artworkBytes();
+      setLabel(bytes == null ? '' : (bytes / 1e6).toFixed(1) + ' MB');
+    }
+    refresh();
+    const timer = setInterval(refresh, 30_000);
+    return () => clearInterval(timer);
+  }, [engine, ready]);
+  return ready ? label : '';
+}
+
 function App({initialBrush}) {
   const canvas = useRef(null), engine = useRef(null), input = useRef(null), layersButton = useRef(null);
   const [layers, setLayers] = useState(() => [blankLayer()]);
@@ -168,6 +184,10 @@ function App({initialBrush}) {
   const [flowing, setFlowing] = useState(false);
   const [lightAngle, setLightAngle] = useState(0);
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
+  const memory = useArtworkMemory(engine, status.kind === 'ready' && open !== 'startup');
+  const release = h('span',{className:'stage-readout'},
+    h('span',null,stage), memory && h('span',{className:'art-memory',
+      title:'Estimated artwork memory, including paint data and graphics buffers.'},memory));
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState(initialBrush.brush);
   const [action, setAction] = useState(initialBrush.action);
@@ -731,11 +751,11 @@ function App({initialBrush}) {
         action === 'erase' && layers[selected].alphaLocked && h('span',{role:'status'}, 'Turn off Alpha Lock to erase'),
         clipMessage && !layerError && h('span',{role:'status'},clipMessage),
         layerError && h('span',{role:'alert'}, layerError),
-        h('span', {ref: input, className: 'input-status'}),h('span',null,release))));
+        h('span', {ref: input, className: 'input-status'}),release)));
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=96');
+  const {openBenchmark}=await import('./benchmark.js?v=98');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

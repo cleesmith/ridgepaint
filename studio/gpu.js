@@ -1,16 +1,17 @@
-import {createStrokeOpacity} from './stroke-opacity.js?v=85';
-import {createMixBoard} from './mixer-gpu.js?v=80';
+import {artTexture, artBuffer, releaseArt, graphicsBytes} from './artwork-memory.js?v=97';
+import {createStrokeOpacity} from './stroke-opacity.js?v=97';
+import {createMixBoard} from './mixer-gpu.js?v=97';
 import {brushTip} from './brush-tip.js?v=84';
-import {createThumbnailReader} from './thumbnail-gpu.js?v=34';
-import {createMaskRenderer, readPixels} from './background-gpu.js?v=34';
-import {createSelectionRenderer} from './selection-gpu.js?v=91';
+import {createThumbnailReader} from './thumbnail-gpu.js?v=97';
+import {createMaskRenderer, readPixels} from './background-gpu.js?v=97';
+import {createSelectionRenderer} from './selection-gpu.js?v=97';
 import {blendShader, modeIndex} from './blend-modes.js?v=56';
-import {createImageRenderer} from './image-renderer.js?v=91';
-import {createKnife} from './knife.js?v=95';
-import {createWaxLayers} from './wax-layer.js?v=73';
-import {createWashRenderer} from './wash-gpu.js?v=95';
-import {createPaperGrain,paperTileSize} from './paper.js?v=80';
-import {createWaterGuide} from './water-guide.js?v=95';
+import {createImageRenderer} from './image-renderer.js?v=97';
+import {createKnife} from './knife.js?v=97';
+import {createWaxLayers} from './wax-layer.js?v=97';
+import {createWashRenderer} from './wash-gpu.js?v=97';
+import {createPaperGrain,paperTileSize} from './paper.js?v=97';
+import {createWaterGuide} from './water-guide.js?v=97';
 import {papers, sheetColor} from './sheet.js?v=18';
 
 import {mediaTips} from './media-brushes.js?v=85';
@@ -244,12 +245,12 @@ export async function createRenderer(canvas, onLoss) {
       const textures = [];
       staged.push(textures); // Keep both handles reachable if the second allocation fails.
       for (const format of ['rgba8unorm','r16float']) {
-        textures.push(device.createTexture({size:dimensions,format,
+        textures.push(artTexture(device,{size:dimensions,format,
           usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC}));
       }
       return {textures,color:textures[0].createView(),height:textures[1].createView()};
     }
-    const uniform = bytes => device.createBuffer({size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
+    const uniform = bytes => artBuffer(device,{size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST});
     const page = uniform(8), ink = uniform(96), settings = uniform(32), light = uniform(16);
     const ground = uniform(16);
     const [paper, images, opacity] = await Promise.all([createPaperGrain(device, fullScreen),
@@ -383,16 +384,16 @@ export async function createRenderer(canvas, onLoss) {
       const keep = Math.max(2,count);
       for (const [key,pass] of passes) {
         if ((key >> 1) >= keep || (key >> 1) >= keep-1 && !(key & 1)) {
-          if (pass.params !== settings) pass.params.destroy();
+          if (pass.params !== settings) releaseArt(pass.params);
           passes.delete(key);
         }
       }
       while (colors.length > keep) {
         wax.drop(colors.length-1);
-        colors.pop().destroy(); relief.pop().destroy(); views.pop(); heights.pop();
+        releaseArt(colors.pop()); releaseArt(relief.pop()); views.pop(); heights.pop();
       }
       while (scratch.length > Math.min(2,keep-2)) {
-        for (const t of scratch.pop().textures) t.destroy();
+        for (const t of scratch.pop().textures) releaseArt(t);
       }
     }
     async function prepareLayers(count, requested) {
@@ -420,16 +421,16 @@ export async function createRenderer(canvas, onLoss) {
           }
         }
       } catch (error) {
-        for (const pair of staged) for (const texture of pair) texture.destroy();
+        for (const pair of staged) for (const texture of pair) releaseArt(texture);
         throw error;
       }
       if (resized) {
         wax.drop();
         wash?.clear();
-        for (const pass of passes.values()) if (pass.params !== settings) pass.params.destroy();
+        for (const pass of passes.values()) if (pass.params !== settings) releaseArt(pass.params);
         passes.clear();
-        for (const texture of [...colors,...relief]) texture.destroy();
-        for (const item of scratch) for (const texture of item.textures) texture.destroy();
+        for (const texture of [...colors,...relief]) releaseArt(texture);
+        for (const item of scratch) for (const texture of item.textures) releaseArt(texture);
         colors.length = relief.length = views.length = heights.length = scratch.length = 0;
         // Knife and image transforms share this array.
         size[0] = canvas.width = dimensions[0]; size[1] = canvas.height = dimensions[1];
@@ -442,7 +443,7 @@ export async function createRenderer(canvas, onLoss) {
     }
     await prepareLayers(1);
     const batchSize = 4096, floatsPerDab = 8;
-    const instances = device.createBuffer({size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
+    const instances = artBuffer(device,{size: batchSize * floatsPerDab * Float32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST});
     function drawDabs(encoder, program, bindings, attachments, count, range) {
       const pass = encoder.beginRenderPass({colorAttachments:attachments});
@@ -471,7 +472,7 @@ export async function createRenderer(canvas, onLoss) {
     }
     device.lost.then(() => { if (!disposed) onLoss(); });
     let thumbnailReader,waterGuide;
-    return {prepareLayers, trimLayers, maxDimension, hasWax:wax.has,
+    return {get memoryBytes() { return graphicsBytes(device); }, prepareLayers, trimLayers, maxDimension, hasWax:wax.has,
       showWater(stack) {
         waterGuide??=createWaterGuide(device,fullScreen,format,wax);
         waterGuide.draw(context.getCurrentTexture(),stack,views);
@@ -491,13 +492,13 @@ export async function createRenderer(canvas, onLoss) {
       async saveLampColor(slot,rect,signal) {
         const source=wax.has(slot) ? wax.ensure(slot).under : colors[slot];
         const extent=[rect.width,rect.height];
-        const copy=device.createTexture({size:extent,format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+        const copy=artTexture(device,{size:extent,format:source.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
         try {
           const encoder=device.createCommandEncoder();
           encoder.copyTextureToTexture({texture:source,origin:[rect.x,rect.y]},{texture:copy},extent);
           device.queue.submit([encoder.finish()]);
           return await readPixels(device,copy,...extent,signal);
-        } finally { copy.destroy(); }
+        } finally { releaseArt(copy); }
       },
       async saveLayer(slot,freeze,signal) {
         const [width,height]=size;
@@ -510,7 +511,7 @@ export async function createRenderer(canvas, onLoss) {
           if (freeze) {
             const encoder=device.createCommandEncoder();
             for (const src of planes) {
-              const t=device.createTexture({size:[width,height],format:src.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
+              const t=artTexture(device,{size:[width,height],format:src.format,usage:GPUTextureUsage.COPY_SRC|GPUTextureUsage.COPY_DST});
               copies.push(t);encoder.copyTextureToTexture({texture:src},{texture:t},[width,height]);
             }
             device.queue.submit([encoder.finish()]);planes=copies;
@@ -539,7 +540,7 @@ export async function createRenderer(canvas, onLoss) {
           }
           return {x:left,y:top,width:cols,height:rows,color:crop(color,4),
             depth:hasDepth?crop(depth,2):null,wax:hasWax?crop(waxBytes,4):null};
-        } finally { for (const t of copies) t.destroy(); }
+        } finally { for (const t of copies) releaseArt(t); }
       },
       readLayer(slot,signal) { return readPixels(device, colors[slot], size[0], size[1], signal); },
       async contentBounds(slot,region) {
@@ -730,7 +731,7 @@ export async function createRenderer(canvas, onLoss) {
       },
       // Called in the same task as present, while the displayed texture is still current.
       async readCanvasPixel(x,y) {
-        const buffer=device.createBuffer({size:4,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
+        const buffer=artBuffer(device,{size:4,usage:GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ});
         try {
           const encoder=device.createCommandEncoder();
           encoder.copyTextureToBuffer({texture:context.getCurrentTexture(),origin:[x,y]}, {buffer}, [1,1]);
@@ -739,7 +740,7 @@ export async function createRenderer(canvas, onLoss) {
           const [first,green,third]=new Uint8Array(buffer.getMappedRange());
           const rgb=format==='bgra8unorm' ? [third,green,first] : [first,green,third];
           return '#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
-        } finally { buffer.destroy(); }
+        } finally { releaseArt(buffer); }
       },
       present(layers, lightDegrees, wetSurface=false, piledRake=false, loadedLight=false) {
         const angle = lightDegrees * Math.PI / 180;

@@ -362,3 +362,6 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .cover-warning { color:#873e21; }
 .cover-guides { position:absolute; transform-origin:0 0; pointer-events:none; color:#304952; filter:drop-shadow(0 0 1px white); }
 .cover-guides text { fill:#253d45; paint-order:stroke; stroke:#ffffffe8; stroke-width:5px; font:36px system-ui,sans-serif; }
+
+.stage-readout { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.art-memory { font-variant-numeric: tabular-nums; }

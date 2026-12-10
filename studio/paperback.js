@@ -1,7 +1,7 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
 import {drawLettering} from './lettering.js?v=92';
 import {initialSheet} from './sheet.js?v=18';
-import {blankLayer} from './layer-stack.js?v=92';
+import {blankLayer} from './layer-stack.js?v=97';
 
 export const stocks = {
   'bw-white': ['Black ink · white paper', .002252, 24, 828],
