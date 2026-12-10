@@ -4,7 +4,19 @@ export const textFamily = 'Painter EB Garamond';
 export function validLettering(spec) {
   return spec && typeof spec.value === 'string' && spec.value.length <= 4096 && !!spec.value.trim() &&
     ['regular','bold'].includes(spec.weight) && Number.isFinite(spec.size) && spec.size >= 1 && spec.size <= 600 &&
+    (spec.shadow === undefined || typeof spec.shadow === 'boolean') &&
+    [spec.shadowXPt,spec.shadowYPt].every(value=>value===undefined || Number.isFinite(value)) &&
     /^#[0-9a-f]{6}$/i.test(spec.color);
+}
+
+export function shadowInk(hex) {
+  const [r,g,b]=hex.slice(1).match(/../g).map(channel=>parseInt(channel,16)/255);
+  return .2126*r+.7152*g+.0722*b > .55 ? '#000000' : '#ffffff';
+}
+// Keep offsets in print points so zooming the editor does not change the saved shadow.
+export function letteringShadow(spec) {
+  const initial=Math.max(.25,Math.round(spec.size*.03*4)/4);
+  return {color:shadowInk(spec.color)+'80', x:spec.shadowXPt??initial, y:spec.shadowYPt??initial};
 }
 
 export async function drawLettering(spec, dpi, limit, wrapWidth) {
@@ -32,14 +44,23 @@ export async function drawLettering(spec, dpi, limit, wrapWidth) {
   const right = Math.max(...metrics.map(m => Math.max(m.width, m.actualBoundingBoxRight)));
   const top = Math.max(0, ...metrics.map((m, i) => m.actualBoundingBoxAscent - i * step));
   const bottom = Math.max(0, ...metrics.map((m, i) => m.actualBoundingBoxDescent + i * step));
-  const width = Math.ceil(left + right) + 4, height = Math.ceil(top + bottom) + 4;
+  const shadow = spec.shadow && letteringShadow(spec);
+  const dx=shadow ? shadow.x*dpi/72 : 0, dy=shadow ? shadow.y*dpi/72 : 0;
+  // Equal padding on opposite sides keeps the foreground anchored as the shadow moves.
+  const padX=2+Math.ceil(Math.abs(dx)), padY=2+Math.ceil(Math.abs(dy));
+  const width = Math.ceil(left + right) + 2*padX, height = Math.ceil(top + bottom) + 2*padY;
   if (Math.max(width,height) > limit || width * height > 32000000)
     throw new Error('This text is too large to render. Reduce the size or split it across text layers.');
   canvas.width = width;
   canvas.height = height;
   ctx.font = font;
-  ctx.fillStyle = spec.color;
-  for (const [i,line] of lines.entries()) ctx.fillText(line, 2 + left, 2 + top + i * step);
+  if (shadow) {
+    ctx.shadowColor=shadow.color;
+    ctx.shadowOffsetX=dx;
+    ctx.shadowOffsetY=dy;
+  }
+  ctx.fillStyle=spec.color;
+  for (const [i,line] of lines.entries()) ctx.fillText(line,padX+left,padY+top+i*step);
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('The browser could not render the text at this size.');
   return {blob, bitmap:await createImageBitmap(blob), text:{...spec}};

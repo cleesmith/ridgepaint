@@ -1,5 +1,5 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {stocks,dimensions,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=100';
+import {stocks,dimensions,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=102';
 import {openImage} from './image-files.js?v=50';
 
 export const bookDefaults={pages:200,paper:'bw-white',title:'',author:'',front:false,spine:true};
@@ -111,12 +111,13 @@ export function CoverGuides({book,view}) {
       height:hgt*map.scale+'px', transform:'rotate('+map.angle+'rad)'});
   }),[view,w,hgt]);
   const b=37.5, l=6.125*300, r=w-l, margin=18.75;
+  const back=backCoverGuide(hgt), barcode=backCoverBarcode(hgt);
   function rect(x,y,width,height,dashed=false) {return h('rect',{x,y,width,height,vectorEffect:'non-scaling-stroke',strokeDasharray:dashed?'5 4':undefined});}
   function line(x) {return h('line',{x1:x,y1:0,x2:x,y2:hgt,vectorEffect:'non-scaling-stroke'});}
   function label(x,y,t) {return h('text',{x,y,textAnchor:'middle'},t);}
   return h('svg',{ref:svg,viewBox:'0 0 '+w+' '+hgt,className:'cover-guides','aria-hidden':true},
     h('g',{fill:'none',stroke:'currentColor'},rect(b,b,w-2*b,hgt-2*b),line(l),line(r),
-      rect(2*b,2*b,l-3*b,hgt-4*b,true),rect(r+b,2*b,l-3*b,hgt-4*b,true),
-      r-l>2*margin&&rect(l+margin,2*b,r-l-2*margin,hgt-4*b,true),rect(l-675,hgt-b-435,600,360,true)),
+      rect(back.left,back.top,back.right-back.left,back.bottom-back.top,true),rect(r+b,2*b,l-3*b,hgt-4*b,true),
+      r-l>2*margin&&rect(l+margin,2*b,r-l-2*margin,hgt-4*b,true),rect(barcode.x,barcode.y,barcode.width,barcode.height,true)),
     label(l/2,140,'Back cover'),label(r+l/2,140,'Front cover'),label(l-375,hgt-b-235,'KDP barcode'));
 }

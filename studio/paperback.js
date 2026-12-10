@@ -1,5 +1,5 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
-import {drawLettering} from './lettering.js?v=92';
+import {drawLettering} from './lettering.js?v=102';
 import {initialSheet} from './sheet.js?v=18';
 import {blankLayer} from './layer-stack.js?v=97';
 
@@ -77,13 +77,47 @@ export function coverLayerEdits(layer,image,width) {
   return [{tool:'image',layer,image,marks:[],drawn:0,intoBlank:true},
     {tool:'transform',layer,pose:{x,y:part==='logo'?panelHeight-210:panelHeight/2,scale,angle:0}}];
 }
+export const backTextWidth=1575;
+export function backCoverGuide(height) {
+  const bleed=37.5, fold=6.125*300;
+  return {left:2*bleed,right:fold-bleed,top:2*bleed,bottom:height-2*bleed};
+}
+
+export function backCoverBarcode(height) {
+  return {x:6.125*300-675,y:height-37.5-435,width:600,height:360};
+}
+
+// Fit above or beside the barcode, using the closest position at the largest allowed scale.
+// The entire rotated bitmap, including the shadow, stays 1/16 inch inside the guides.
+export function backTextPlacement(pose,bitmap,height,allowShrink=false) {
+  const guide=backCoverGuide(height), inset=300/16;
+  const c=Math.abs(Math.cos(pose.angle)), s=Math.abs(Math.sin(pose.angle));
+  const w=bitmap.width*pose.scale, h=bitmap.height*(pose.scaleY ?? pose.scale);
+  const width=c*w+s*h, depth=s*w+c*h;
+  const barcode=backCoverBarcode(height);
+  let best=null, bestFactor=0, bestDistance=Infinity;
+  for (const area of [{...guide,bottom:barcode.y},{...guide,right:barcode.x}]) {
+    const factor=Math.min(1,(area.right-area.left-2*inset)/width,(area.bottom-area.top-2*inset)/depth);
+    if (factor<1-1e-10 && (!allowShrink || factor*Math.min(pose.scale,pose.scaleY??pose.scale)<1/64)) continue;
+    const halfW=width*factor/2, halfH=depth*factor/2;
+    const x=Math.max(area.left+inset+halfW,Math.min(area.right-inset-halfW,pose.x));
+    const y=Math.max(area.top+inset+halfH,Math.min(area.bottom-inset-halfH,pose.y));
+    const distance=Math.hypot(x-pose.x,y-pose.y);
+    if (factor<bestFactor || (factor===bestFactor && distance>=bestDistance)) continue;
+    bestFactor=factor; bestDistance=distance;
+    best={...pose,x,y,scale:pose.scale*factor};
+    if (pose.scaleY!==undefined) best.scaleY=pose.scaleY*factor;
+  }
+  return best;
+}
+
 export function coverTextSpec(role,color='#191919') {
   const title=role.endsWith('Title');
   return {value:'',weight:title?'bold':'regular',color,size:role.startsWith('spine')?14:title?34:role==='backText'?18:22};
 }
 export function coverTextPose(role,bitmap,width) {
   const spine=role.startsWith('spine'),title=role.endsWith('Title'),back=role==='backText';
-  const room=spine?(title?1420:930):1575;
+  const room=spine?(title?1420:930):backTextWidth;
   const scale=Math.max(1/64,Math.min(1,room/bitmap.width,(spine?Math.max(1,width-2*panelWidth-37.5):back?1850:500)/bitmap.height));
   return {x:spine?width/2:back?panelWidth/2:width-panelWidth+900,y:spine?(title?860:2130):back?1120:title?480:2330,
     scale,angle:spine?Math.PI/2:0};

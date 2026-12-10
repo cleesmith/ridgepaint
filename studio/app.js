@@ -1,4 +1,4 @@
-import {TextControls} from './text-controls.js?v=100';
+import {TextControls} from './text-controls.js?v=104';
 import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=84';
 import {PickColor} from './pick-color.js?v=32';
@@ -18,14 +18,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=100';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=100';
-import {FilePanel} from './file-panel.js?v=100';
+import {startStudio} from './brush.js?v=104';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=102';
+import {FilePanel} from './file-panel.js?v=102';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const stage = 'Stage 100';
+const stage = 'Stage 104';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -625,7 +625,7 @@ function App({initialBrush}) {
     updateLayers, pigment:swatchColor,
     onBackground:()=>{ setOpen(null);setRemoving(true); },
     onClose:()=>{ setOpen(null); layersButton.current?.focus(); },
-    onEditText:()=>{setLayerError('');setOpen(null);setLettering({initial:engine.current.textOnLayer(selected),template:layers[selected].coverRole});},
+    onEditText:()=>{setLayerError('');setOpen(null);setLettering({initial:engine.current.textOnLayer(selected),template:layers[selected].coverRole,textScale:engine.current.lastLayerEdit(selected)?.pose?.scale});},
     onCoverPart:role=>{setCoverSide(role);setOpen('cover');},
     onPaste:paste,
     onRegion:startRegion,onSelectContents:selectContents,onTransform:transformActive
@@ -646,7 +646,7 @@ function App({initialBrush}) {
       h('button',{type:'button',className:'sidebar-pick',disabled:isChinaMarker,title:isChinaMarker?fixedColorHint:'Pick a canvas color','aria-label':'Pick a canvas color',
         ref:sidebarPicker,onClick:()=>startPick(true),style:{'--ink':swatchColor}},h('span',{'aria-hidden':true})),
       h(SidebarSlider,{label:'Opacity',input:opacityInput})),
-    lettering ? h(TextControls,{studio:engine.current,initial:lettering.initial,template:lettering.template,ink:swatchColor,size:dimensions,release,
+    lettering ? h(TextControls,{studio:engine.current,initial:lettering.initial,template:lettering.template,textScale:lettering.textScale,ink:swatchColor,size:dimensions,release,
       close:()=>{setLettering(null);toolsButton.current?.focus();},
       finish:()=>{setLettering(null);transformImage();}}) : picking ? h(PickColor,{studio:engine.current,release,reading:pickingRead,apply:hex=>{
       ++lastPick.current; engine.current.setColor(hex); closeTools();
@@ -772,7 +772,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=100');
+  const {openBenchmark}=await import('./benchmark.js?v=104');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

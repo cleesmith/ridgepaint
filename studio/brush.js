@@ -1,5 +1,5 @@
 import {retainedBytes} from './artwork-memory.js?v=97';
-import {drawLettering} from './lettering.js?v=92';
+import {drawLettering} from './lettering.js?v=102';
 import {sameWashRange,openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=95';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
@@ -9,16 +9,16 @@ import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-st
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=100';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=100';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=104';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=100';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=100';
-import {reflowLayers} from './cover-reflow.js?v=100';
-import {unpackPainting,closeImages} from './painting-file.js?v=100';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=102';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=102';
+import {reflowLayers} from './cover-reflow.js?v=102';
+import {unpackPainting,closeImages} from './painting-file.js?v=102';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -1232,6 +1232,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const session = {layer, lettering:Boolean(image.text), bitmap: image.bitmap, pose: initial, mapping: view.mapping,
       preview(pose) {
         if (placement !== session) return;
+        if (image.text && layers[layer].coverRole==='backText') {
+          pose=backTextPlacement(pose,image.bitmap,docSize.height,true);
+          if (!pose) return;
+        }
         session.pose = pose;
         repaintLayers.add(layer);
         requestFrame();
@@ -1556,7 +1560,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const role=layers[layer].coverRole;
     const emptySlot=template && coverTextRole(role) && !layerArt(layer).length;
     if (!current || allocating || placement || (!point && !emptySlot && !textOnLayer(layer))) throw new Error('Select an editable text layer.');
-    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,!point && role==='backText' ? 1575 : undefined);
+    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,!point && role==='backText' ? backTextWidth : undefined);
     try {
       if (disposed || renderer!==current || documentKey!==key || selectedLayer!==layer || allocating || placement)
         throw new Error('The canvas changed. Try placing the text again.');
@@ -1564,8 +1568,12 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         await changeStack('add',image,{x:Math.round(point.x-image.bitmap.width/2)+image.bitmap.width/2,
           y:Math.round(point.y-image.bitmap.height/2)+image.bitmap.height/2,scale:1,angle:0});
       } else {
-        const pose=emptySlot ? coverTextPose(role,image.bitmap,docSize.width) :
+        let pose=emptySlot ? coverTextPose(role,image.bitmap,docSize.width) :
           layerArt(layer).findLast(e=>e.tool==='transform')?.pose ?? initialPlacement(imageOnLayer(layer).bitmap,docSize);
+        if (role==='backText') {
+          pose=backTextPlacement(emptySlot ? {...pose,scale:1} : pose,image.bitmap,docSize.height);
+          if (!pose) throw new Error('The text is too large for the back-cover safe area. Reduce Size (pt) or shorten the text.');
+        }
         const batch={};
         discardFuture();
         const visibility=template && !layers[layer].visible ? [{id:layer,before:false,after:true}] : undefined;
