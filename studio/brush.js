@@ -8,7 +8,8 @@ import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.j
 import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-stack.js?v=97';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=97';
+import {createRenderer} from './gpu.js?v=99';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=99';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
@@ -71,6 +72,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   let active = null, last = null, stroke = null;
   let penSample = null, shapeHold = null;
   let spray = null, sprayTimer = null;
+  const graphics = createGraphicsReport();
   let renderer = null, disposed = false, reset = true, frame = 0;
   const dirty = new Set();
   let cover=null;
@@ -341,6 +343,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const lightingChanged = !lightInFlight && updateLighting();
     if (!redrawRequested && !lightingChanged) return;
     redrawRequested = false;
+    const timing = graphics.measuring ? graphics.beginSample(stroke && dirty.has(stroke) && !reset && !clean) : null;
     renderer.setLamp?.(pigmentLight);
     renderer.setSheet(sheet);
     if (reset) {
@@ -377,8 +380,10 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     placement?.drawPreview?.();
     const piledRake = Boolean(placement?.pasting && placement.bitmap.piled) || order.some(id => piledLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
     const loadedLight = Boolean(placement?.pasting && placement.bitmap.loadedBristles) || order.some(id => loadedLayers.has(id) && layers[id].visible && layers[id].opacity > 0);
+    timing?.brushDone(renderer);
     renderer.present(order.map(id => layers[id]), surfaceLight, wetSurface || Boolean(placement?.pasting && placement.bitmap.wet), piledRake, loadedLight);
     if (!clean) drawWaterGuide();
+    timing?.frameDone(renderer);
     for (const item of dirty) item.pending?.clear();
     dirty.clear();
     repaintLayers.clear();
@@ -779,6 +784,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     requestFrame();
   }
   function sample(event, map, time = event.timeStamp) {
+    if (graphics.measuring) graphics.input();
     const point = readPoint(event, map, brushSize);
     if (inputType === 'pen') penSample = event;
     if (shapeHold?.point(point)) return;
@@ -1136,17 +1142,22 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   });
   function retryConnection(retries) {
     if (retries === 0) {
-      callbacks.status('error', 'The graphics connection was lost and the canvas could not be restored.');
+      graphics.finishRecovery(false);
+      callbacks.status('error', 'The graphics connection was lost and the canvas could not be restored.', true);
       return;
     }
     reconnectTimer = setTimeout(() => connect(true, retries - 1), (3 - retries) * 500);
   }
   async function connect(restoring = false, retries = 2) {
     const attempt = ++connectionAttempt;
+    let recoveryStep = 'Opening WebGPU';
+    let recoveryReady = false;
     try {
-      const next = await createRenderer(canvas, () => {
+      const next = await createRenderer(canvas, info => {
         if (disposed || attempt !== connectionAttempt) return;
-        const wasReady = Boolean(renderer);
+        const freshLoss = !restoring || recoveryReady;
+        if (freshLoss) graphics.lost(info, docSize, order.length, brushKind);
+        else graphics.attemptFailed(recoveryStep + ' — ' + describeLoss(info));
         connectionAttempt++;
         finish();
         stopWash();
@@ -1160,22 +1171,37 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         renderer?.dispose();
         renderer = null;
         callbacks.status('starting', 'Restoring canvas…');
-        if (wasReady || !restoring) connect(true);
+        if (freshLoss) connect(true);
         else retryConnection(retries);
       });
       if (disposed || attempt !== connectionAttempt) { next.dispose(); return; }
+      recoveryStep = 'Preparing artwork layers';
       try { await next.prepareLayers(order.length); }
       catch (error) { next.dispose(); throw error; }
       if (disposed || attempt !== connectionAttempt) { next.dispose(); return; }
       renderer = next;
       resetLighting();
       reset = true;
-      requestFrame();
+      if (restoring) {
+        recoveryStep = 'Redrawing the canvas';
+        cancelAnimationFrame(frame);
+        redrawRequested = true;
+        render();
+        await next.whenIdle();
+        if (disposed || attempt !== connectionAttempt) return;
+        recoveryReady = true;
+        graphics.finishRecovery(true);
+      } else requestFrame();
       scheduleWash();
       callbacks.status('ready', '');
     } catch (error) {
       if (disposed || attempt !== connectionAttempt) return;
-      if (restoring) retryConnection(retries);
+      if (restoring) {
+        renderer?.dispose();
+        renderer = null;
+        graphics.attemptFailed(recoveryStep + ' — ' + (error?.message || String(error)));
+        retryConnection(retries);
+      }
       else callbacks.status('error', error.message || 'WebGPU could not start.');
     }
   }
@@ -1431,6 +1457,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       for (const edits of baseline.values()) releaseImages(edits); releaseImages(history); releaseImages(future);
       stopWash();
       documentKey = {};
+      graphics.resetCanvas();
       docSize = {width:nextSize.width,height:nextSize.height,dpi:nextSize.dpi};
       preparedFields.clear();
       clearTimeout(filmTimer); filmTimer=null; hasPaperFilm=false;
@@ -1630,7 +1657,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       return {x:center.x-map.left,y:center.y-map.top,width:2*tip.major*map.scale,height:2*tip.minor*map.scale,
         angle:tip.angle+map.angle,shape,action:brushAction};
     },
-    artworkBytes,
+    graphics, artworkBytes,
     get size() { return docSize; },
     get surfacePaper() { return sheet.paper; },
     get maxDimension() { return renderer?.maxDimension; },

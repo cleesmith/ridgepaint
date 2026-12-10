@@ -18,14 +18,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=97';
+import {startStudio} from './brush.js?v=99';
 import {CoverPanel,CoverGuides} from './cover-panel.js?v=97';
 import {FilePanel} from './file-panel.js?v=97';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const stage = 'Stage 98';
+const stage = 'Stage 99';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -117,13 +117,16 @@ function useArtworkMemory(engine, ready) {
     function refresh() {
       if (document.hidden) return;
       const bytes = engine.current?.artworkBytes();
-      setLabel(bytes == null ? '' : (bytes / 1e6).toFixed(1) + ' MB');
+      if (bytes != null) {
+        engine.current.graphics.rememberMemory(bytes);
+        setLabel((bytes / 1e6).toFixed(1) + ' MB');
+      }
     }
     refresh();
     const timer = setInterval(refresh, 30_000);
     return () => clearInterval(timer);
   }, [engine, ready]);
-  return ready ? label : '';
+  return label;
 }
 
 function App({initialBrush}) {
@@ -186,7 +189,7 @@ function App({initialBrush}) {
   const [status, setStatus] = useState({kind: 'starting', text: 'Preparing canvas…'});
   const memory = useArtworkMemory(engine, status.kind === 'ready' && open !== 'startup');
   const release = h('span',{className:'stage-readout'},
-    h('span',null,stage), memory && h('span',{className:'art-memory',
+    h('span',null,stage), open !== 'startup' && memory && h('span',{className:'art-memory',
       title:'Estimated artwork memory, including paint data and graphics buffers.'},memory));
   const [buttons, setButtons] = useState([false, false]);
   const [brush, setBrush] = useState(initialBrush.brush);
@@ -308,9 +311,9 @@ function App({initialBrush}) {
         setOpen(null);
         return true;
       },
-      status: (kind, text) => {
+      status: (kind, text, recoveryFailed = false) => {
         if (kind!=='ready') { setLettering(null); setRegionTool(null); setPicking(false); ++lastPick.current; }
-        setStatus({kind,text});
+        setStatus({kind,text,recoveryFailed});
       },
       history: (undo, redo) => setButtons([undo, redo]),
       input: text => { if (input.current) input.current.textContent = text; }
@@ -476,6 +479,11 @@ function App({initialBrush}) {
     return h('button', {type: 'button', title, 'aria-label': title,
       onClick: () => engine.current?.view[action]()}, label);
   }
+  const graphics = engine.current?.graphics;
+  const [,updateGraphics] = useState(0);
+  useEffect(() => {
+    if (open === 'view' && graphics) return graphics.watch(() => updateGraphics(n => n + 1));
+  }, [open,graphics]);
   const viewPanel = open === 'view' && h('section', {id: 'view-panel', className: 'panel', 'aria-label': 'Canvas view',
     onKeyDown: e => { if (e.key === 'Escape') closeView(); }},
     h('div', {className: 'view-status'},
@@ -490,6 +498,14 @@ function App({initialBrush}) {
       h('option',{value:'left'},'Left'), h('option',{value:'right'},'Right'), h('option',{value:'none'},'None'))),
     h('label', {className:'cursor-choice'}, h('input',{type:'checkbox',checked:showCursor,
       onChange:e=>changeCursor(e.target.checked)}), 'Show brush cursor'),
+    graphics && h('details',{className:'graphics-report'},
+      h('summary',null,'Graphics report'),
+      h('label',{className:'cursor-choice'},h('input',{type:'checkbox',checked:graphics.measuring,
+        onChange:e=>{graphics.setMeasuring(e.target.checked);updateGraphics(n=>n+1);}}),'Measure paint timing'),
+      (graphics.measuring || graphics.timings()) && h('p',null,
+        'Paint a continuous stroke, then reopen View. Both queue times start at the beginning of the redraw and include earlier work still waiting.'),
+      graphics.timings() && h('pre',null,graphics.timings()),
+      graphics.lastIssue && h('pre',null,graphics.lastIssue)),
     h('div', {className: 'view-actions'}, viewAction('Fit canvas', 'fit', 'Fit canvas'),
       h('button', {type: 'button', onClick: closeView}, 'Done')));
 
@@ -623,7 +639,8 @@ function App({initialBrush}) {
       cover?.guides && engine.current && h(CoverGuides,{book:cover,view:engine.current.view}),
       cursorEnabled && h('span',{ref:cursorNode,hidden:true,className:'brush-cursor','aria-hidden':true},
         h('span',{className:'brush-outline'})),
-      status.kind === 'error' && h('p', {className: 'notice', role: 'alert'}, status.text)),
+      status.kind === 'error' && h('div', {className: 'notice', role: 'alert'}, status.text,
+        status.recoveryFailed && h('pre',null,graphics?.lastIssue))),
     available && !picking && sidebarSide !== 'none' && h('aside',{className:'brush-sidebar '+sidebarSide,'aria-label':'Brush controls'},
       h(SidebarSlider,{label:'Brush size',input:sizeInput}),
       h('button',{type:'button',className:'sidebar-pick',disabled:isChinaMarker,title:isChinaMarker?fixedColorHint:'Pick a canvas color','aria-label':'Pick a canvas color',
@@ -755,7 +772,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=98');
+  const {openBenchmark}=await import('./benchmark.js?v=99');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

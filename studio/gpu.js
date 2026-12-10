@@ -470,7 +470,7 @@ export async function createRenderer(canvas, onLoss) {
       }
       return patch;
     }
-    device.lost.then(() => { if (!disposed) onLoss(); });
+    device.lost.then(info => { if (!disposed) onLoss(info); });
     let thumbnailReader,waterGuide;
     return {get memoryBytes() { return graphicsBytes(device); }, prepareLayers, trimLayers, maxDimension, hasWax:wax.has,
       showWater(stack) {

@@ -1,26 +1,26 @@
 // Painter caches each release separately, within this deployment's scope.
 const APP_ROOT = self.registration.scope;
 const CACHE_PREFIX = 'ridgepaint-' + encodeURIComponent(new URL(APP_ROOT).pathname) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'stage-98-3904bb8e414b';
+const CACHE_NAME = CACHE_PREFIX + 'stage-99-169dfe5aa6f5';
 const INDEX = new URL('index.html', APP_ROOT).href;
 
 // Exact URLs used by this release, including the on-demand image worker.
 const PRECACHE = new Map([
   ["favicon.ico","sha256-zGreFAUNi4S97l/EFmMIThHLZEFInUKWQk76zkFxKSM="],
-  ["index.html","sha256-AfQxAn/YIqpgWUi3E1B/lXFewLRkRTW0ma8F8SF+rXc= sha256-eyokLoaY/qEk92WUlnHxsZc0dMIyY9DGVIhltqD8P8A="],
+  ["index.html","sha256-BE4z253WVR985fKVAnU6h0/uTCkc84sv4xkmfT4sbK8= sha256-8/YT1fDw5I02ZRLYG8dT9kb0x3nBPuwvGilHzaPzO7o="],
   ["studio/airbrush.js?v=34","sha256-3PhI8QXDyg63tu2r/ssoPP1xyF3ah891+2sDqZSnPoI= sha256-UCd94DCFgYplpnCVU7x68b4AaUv1uBLCyJRCDC9NzX4="],
-  ["studio/app.js?v=98","sha256-f/TwNgtYfW6S4zbvndVA/f9x2D1flAtXI4+XlTas+EE= sha256-5NvgdptDnr/LNOycT0t7Yi/zYgTO/62cQragPsMqGsc="],
+  ["studio/app.js?v=99","sha256-uWb6QDnAwdwHf9Gb+Z3qXt5DOOhxT/Xl76+BL74+4y8= sha256-f35OeuYf3G4IE5sitcJBxKsB1UIWokPPJ3VplvtHlAU="],
   ["studio/artwork-memory.js?v=97","sha256-8M2s/W4PUm+NWFGiK23BYY0CU1nJfh7uygGvzRFs07U= sha256-JoePyc45QBz63RidSJnZc2HwZiebXzYrg6DkYDiHzgc="],
   ["studio/background-controls.js?v=23","sha256-19JmJFhoy33IpZIqjr9fRmy9WAQNTwoF3QcFnAWFWGA= sha256-JbsADrU5BS+PUanR2XIV1ZeI2EBqsTUZUXOdjSd83vQ="],
   ["studio/background-gpu.js?v=97","sha256-U01RKceGq9diKJGAy3Zpa5iXvKaiPoOT1Cs5ZuQp3O8= sha256-hTU4ASEhm7HV8m31Ss6UvIhYUkjqV/Y4StAnBsuFCOo="],
   ["studio/background-selection.js?v=23","sha256-a2DxgSasPsLJJqHLq2mQKzmUfR3oxPRAOa5dXzi20Tg= sha256-HvAAQQmZyj6hzxyIxnk6SvDH8KN3ijtx3JTQDCVSkgw="],
   ["studio/background-worker.js?v=23","sha256-ObswZvSwo523+J1SYYvBo7N5glz8dsVYZjiy5iMuzyo= sha256-PpgqBmAmWucAxMplEDuCzObQuGG9RFNb24MVzLGBYVs="],
-  ["studio/benchmark.js?v=98","sha256-zx6CQxIn+KyiVcqf1ZMyLtKOEOhACtf4excxmDemnPs= sha256-H6AJJ3evOkUQ41jXtERrYmoCcsX+8296Ug+YRB3JoNU="],
+  ["studio/benchmark.js?v=99","sha256-8Mt5AkcmUO6YZbmr5vnOOYV5Y5i8FzM/wHJNJV1SONM= sha256-8/qMypbxlTE4Hed+eNHLZlXcBb2SUw4HIPjqa70bYm8="],
   ["studio/blend-modes.js?v=56","sha256-4s8CkLZht+Lit5RZ4UCuu/sZd4/vjtiFEfWACQiLx5g= sha256-dX96rJ2b/dUUzGmxnZRLawfm3HiVwB4Az8Fl8k6IGMs="],
   ["studio/brush-cursor.js?v=37","sha256-6DuowtKBPTQy9xdhVEFmozK8qowAIP4HAmlzXpcCTqM= sha256-B//d4a5WHcyFXwRCBdyR8ihaOfud28mreuQ+3niF+ig="],
   ["studio/brush-memory.js?v=85","sha256-RHlSfMVnv+P8y/U07YuHuYGYxpbsiPEoToXCBdh4y3c= sha256-eDm8m/0dJFepTnCzvnwLy3/WsQbnVUnxUoTyelLYnwo="],
   ["studio/brush-tip.js?v=84","sha256-fBTPt6J4BVTFAKm0AhgMxx8f/rZC9RJijdBEg0tqUxM= sha256-s3sXkechA3SK8nu7SuRoSXQH8HOwXwsC4Y1IhfTS2us="],
-  ["studio/brush.js?v=97","sha256-z48TwFPhYdAFnptblmQNDwLvebjSO9qz43+hdHbffFE= sha256-MLKceE0yjnHiax3Oqgz7RTJTI5wPlscWJfrh2NAp7VY="],
+  ["studio/brush.js?v=99","sha256-7uzFFqiXD2R0FGOAYpCA5X3evoUpT/KKk0q4idYyi7U= sha256-bH9Pv6veN6hKlZ+jAzVb0jHGphFeVS7wKo5xNnYLSQU="],
   ["studio/charcoal.js?v=85","sha256-6ugs4pxN561F9YpTHQ3XA70+c7BBYahTqJ5ZJ2yb/0o= sha256-AYJkjmdcDOvZBmd1Mm3nWWVzWONKGhRC1h5YmuOXuqQ="],
   ["studio/clipboard.js?v=48","sha256-ZtTFLSW75TCTsQSAlWf2mjnlNborp4luervam7ill70= sha256-7Jfpjj4S9aT7PJpa21GnZdtSRuiTwAoEmRh0tg58ksE="],
   ["studio/cover-panel.js?v=97","sha256-v0iO5rnQNAT5l4OGJQZtx2CAmjkniKvgJ9scnwm8pMI= sha256-lwkgm3eNXbUAYZUByMGQ4a2Xd+oRwdgyQd9wItt0d68="],
@@ -28,7 +28,7 @@ const PRECACHE = new Map([
   ["studio/dry-stroke.js?v=85","sha256-VNQaLDjH5BtHz72dVKCfJh8tsF3SPE/oCYFNPO2wQYA= sha256-8/O+2sJeAZQZOMB9NTGbESEUFlqVZbp7EYBqt0DBGqo="],
   ["studio/file-panel.js?v=97","sha256-hurEvaCXtBqmsQ/lJy3PBIfuq20WdDsp/wXLgRAkIbY= sha256-BA98Z5gRoUetWK1WZsy0iFUH12jpWO1Ha5ap8T5tjSI="],
   ["studio/freehand.js?v=27","sha256-wSujemtJYeYKc3CmFcFfaSLG1GwFk4BGGizor7VN0Rg= sha256-B3ktCJh386PmevbcIhWyw/YDlt0p15unAHVmhjLVf6k="],
-  ["studio/gpu.js?v=97","sha256-p9q+W+YFLIrmarq0XqDzKIL+fqSwXIFfnm1IcuRoahw= sha256-YgBgilDoLwjhKaeoCkytv+413g7qmu5E+ZyVHwu7G7U="],
+  ["studio/gpu.js?v=99","sha256-bEGOnIFI8yOIc/1FeNW5tfU+B6n00zSyVpynrQho+sM= sha256-W9u01E8kq9Azb44c+Mmp6FhTFEWvvViU1riZ134/d/c="],
   ["studio/image-files.js?v=50","sha256-znZpKRAoghZhvogfQGD6whJsOakd8L1W+ljDR8T8SlA= sha256-sg84uwIac8/PGYebi/T3UM+ZumtIlx6wLHGUUE/YJKQ="],
   ["studio/image-renderer.js?v=97","sha256-mh7uKuZR1h3CWzw4T1826Z1xAkbi6A+TfUyNpIFU600= sha256-zwW1akhb7JMDZus6eR1HYc2ws9ZUUU9IxO35+wn/sKc="],
   ["studio/impasto.js?v=46","sha256-q5lMCKqVAnEjnLp8NFh/LydYOymUECGLrJzEFx4WJb4= sha256-RuqnsST72K9oonqrEgD9qYIflipQwFv+CIx4DzVAerQ="],
@@ -63,7 +63,7 @@ const PRECACHE = new Map([
   ["studio/shape-assist.js?v=74","sha256-2vJlEdb69GRgYAbt2+IjSIp+N6N3+wEqShm/Rg6tU00= sha256-dSOorE0hDwJqPcHYb+aZa/ZftpF47Z0kHbqQi2iwZlg="],
   ["studio/sheet.js?v=18","sha256-wLDfzv1ny6edktmvq/MwOSrSHub+PsFB8gq00n/Lp2A= sha256-onSuBBREdkWQFNjIEUDZGCBG7geiZjl6FfRgNWSOivQ="],
   ["studio/stroke-opacity.js?v=97","sha256-KFARdOBSgHumjnmxLwD95xYWIS65CkA5h+71kuE3O3M= sha256-nESVSVj61n2ucbMhB70mIEhKO1G6ckrNV8HkaHrMSFg="],
-  ["studio/studio.css?v=98","sha256-cilT7LIXla1vXZc/GpQYG0YttxXV87X0nxWZ546ZhzE= sha256-SwdRDr/9rZO3prFL6jXAOLWwC3ieKYUl03GIuy+FoPA="],
+  ["studio/studio.css?v=99","sha256-kKW/kBcQQY+5DsKnLLuxH8Gg+CYN0QXE+p51ZuNIrzM= sha256-RGezOUe9fuN+ogMtGmRYFqzdgJPwG2g3gIieXAx4bjo="],
   ["studio/text-controls.js?v=97","sha256-TIu701upB8wXkkJiyPpD1UBckythuU8Byn2cvgFhfRM= sha256-dp1gP1pmH+SKg0jAMMAYH0vqIATJw5mASQLwXC3icGA="],
   ["studio/thumbnail-gpu.js?v=97","sha256-NwN0F3X+OmD18ORJlgodv4a8eBW+T5lCprqeHgQIWHg= sha256-as367+shTX0KyB/SsnWD6aS3jZVScA8l3VSpyoVbABw="],
   ["studio/tool-keys.js?v=85","sha256-x+n8NXpFyGystW5kTcrl1Xab/7qKkBVX+4u+FEDOlJI= sha256-oOQv9LqXHd0ATd7tnklW1fGQlVUFh78a6e7h5q/kvQE="],
@@ -79,7 +79,8 @@ const PRECACHE = new Map([
   ["studio/water-guide.js?v=97","sha256-jD4BnXSNeS8+Iygo2+m6SFxrb29oRzRJhoLgC3FffQE= sha256-Llo4T6MpTYjQlDtAOV0/Xisghy3hyhVBap8FprZOsaI="],
   ["studio/watercolor.js?v=57","sha256-LPYCkiNb3mpt0aieZBkJldCk0Bef++ue21HdV73cqrw= sha256-A96KHcYaD+0wUw9xeuXUoj5c6BZEYYvB+SRg+Vmb9SE="],
   ["studio/wax-layer.js?v=97","sha256-sv4LdO6aXJt0HW4NSzArrMQ7+crr2no3COPfEYH6TYg= sha256-VdZCi/fvr5D9qNmhS93SB+j6nGTuPAdOwPMYAva7MqY="],
-  ["studio/wet-paint.js?v=17","sha256-rUicPSIkhk5xnPiO0p1A5CpvfZt8ZCXMkfS8WDsoarc= sha256-EDgZTR+JGk3OokaIbFpMHvaKgTU/cIrLjZ+NK4/jwD4="]
+  ["studio/wet-paint.js?v=17","sha256-rUicPSIkhk5xnPiO0p1A5CpvfZt8ZCXMkfS8WDsoarc= sha256-EDgZTR+JGk3OokaIbFpMHvaKgTU/cIrLjZ+NK4/jwD4="],
+  ["studio/graphics-report.js?v=99","sha256-QG8YdQ25jiCTKsDBCM3JDOJdbTPYNNgC0BREi9MXiX0= sha256-XORwxrUOiHq6vJ570wI6kILfcXyqEF1CxIqVRTIXLLo="]
 ].map(([path, integrity]) =>
   [new URL(path, APP_ROOT).href, integrity]
 ));

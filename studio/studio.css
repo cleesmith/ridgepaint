@@ -365,3 +365,9 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 
 .stage-readout { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
 .art-memory { font-variant-numeric: tabular-nums; }
+
+.graphics-report { margin-top: 10px; font-size: 13px; }
+.graphics-report summary { cursor: pointer; }
+.graphics-report .cursor-choice { margin-top: 8px; }
+.graphics-report pre, .notice pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; text-align: left; }
+.notice:has(pre) { max-height: 85%; overflow: auto; user-select: text; }
