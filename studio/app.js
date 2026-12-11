@@ -18,14 +18,14 @@ import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=110';
+import {startStudio} from './brush.js?v=112';
 import {CoverPanel,CoverGuides} from './cover-panel.js?v=102';
 import {FilePanel} from './file-panel.js?v=107';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const stage = 'Stage 110';
+const stage = 'Stage 112';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -664,79 +664,79 @@ function App({initialBrush}) {
       requestAnimationFrame(()=>layersButton.current?.focus({preventScroll:true}));
     }}) : h('div', {ref: toolbar, className: 'controls', role: 'group', inert:layerBusy || (open==='startup' && status.kind!=='ready'), 'aria-busy':layerBusy, 'aria-label': 'Painting controls',
       onClick:e=>{
-        if (e.target===e.currentTarget || e.target.matches('.toolbar-group') || e.target.closest('.readout')) {
+        if (e.target===e.currentTarget || e.target.matches('.toolbar-group, .toolbar-start') || e.target.closest('.readout')) {
           if (['tools','layers','pigment','surface','view','mixer'].includes(open)) {
             openPanel.current=null;
             setOpen(null);
           }
         }
       }},
-      h('div',{className:'toolbar-group bar-file',role:'group','aria-label':'File'},
-        h('img', {src:'./favicon.ico', alt:'Painter', title:'Painter', width:16, height:16, draggable:false}),
-        h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
-        cover && h('button',{type:'button',onClick:()=>{setCoverSide('front');setOpen('cover');}},'Cover'),
-        open==='cover' && cover && h(CoverPanel,{studio:engine.current,initialSide:coverSide,close:()=>setOpen(null)}),
-        (open === 'file' || open === 'new-canvas' || (open === 'startup' && status.kind === 'ready')) && engine.current &&
-          h(FilePanel,{startup:open==='startup',startNew:open!=='file',studio:engine.current,name:paintingName,setName:setPaintingName,
-          close:next=>{setOpen(next==='cover'?'cover':null);fileButton.current?.focus();}})),
-      h('div',{className:'toolbar-group bar-tools',role:'group','aria-label':'Tools and actions'},
-        h('div',{className:'layers'},h('button',{type:'button',ref:toolsButton,className:'layers-button',
-          disabled:status.kind!=='ready','aria-expanded':open==='tools','aria-controls':'tools-panel',
-          title:'Tools (F3)',onClick:tools.current.toggle},'Tools - '+brushLabel(brush)),
-          open==='tools' && h(ToolsPanel,{brush,action:watercolor && watercolorMode!=='paint' && action==='paint' ? null : action,
-            choose:chooseBrush,lists,
-            changeAction:value=>{
-              if (watercolor && value==='paint') chooseWatercolorMode('paint');
-              else chooseAction(value);
-              closeTools();
-            },
-            favorite:()=>setLists(prev=>({...prev,favorites:prev.favorites.includes(brush)
-              ? prev.favorites.filter(id=>id!==brush) : [...prev.favorites,brush]})),close:closeTools,
-            commands:[
-              ['Text',()=>{setOpen(null);setLayerError('');setLettering(engine.current.emptyCoverText(selected)?{template:layers[selected].coverRole}:{});}],
-              ['Pick Color',startPick,undefined,isChinaMarker,isChinaMarker?fixedColorHint:'Pick a canvas color (I)'],
-              ['Rectangle Select',()=>startRegion('rectangle'),undefined,!selectable || !pixelLayer,'Rectangle Select (M)'],
-              ['Freehand Select',()=>startRegion('freehand'),undefined,!selectable || !pixelLayer],
-              ['Select Contents',selectContents,undefined,!selectable || !pixelLayer],
-              ['Canvas Setup',()=>setOpen('surface')],
-              ['Transform',transformActive,undefined,!selectable,'Transform active layer contents (T)'],
-              ['Undo',()=>engine.current.undo(),undefined,!buttons[0]],
-              ['Redo',()=>engine.current.redo(),undefined,!buttons[1]]
-            ]})),
-        watercolor && h('div',{className:'watercolor-controls',role:'group','aria-label':'Watercolor controls'},
-          ...[['paint','Paint','Paint with the current pigment'],['water','Water','Brush water onto the layer'],
-            ['dry','Dry','Dry the area under the brush']].map(([mode,label,title])=>
-            h('button',{key:mode,type:'button',title,disabled:!available,'aria-pressed':action==='paint' && watercolorMode===mode,
-              onClick:()=>chooseWatercolorMode(mode)},watercolorIcon(mode),label)))),
-      h('div',{className:'toolbar-group bar-settings',role:'group','aria-label':'Brush settings'},
-        h('label', {className:'size'}, 'Size', h('input', {...sizeInput,'aria-label':'Brush size'}),
-          h('output', null, sizeText)),
-        h('div',{className:'opacity-controls'},
-          h('label', {className:'size brush-opacity'}, 'Opacity',
-            h('input', {...opacityInput,'aria-label':'Opacity'}), h('output', null, opacityText)),
-          watercolor && h('button',{type:'button',title:'Opaque watercolor (gouache)',disabled:!available,
-            'aria-pressed':paint.opaqueWatercolor===true,onClick:()=>{
-              engine.current.setPaint({...paint,opaqueWatercolor:paint.opaqueWatercolor ? undefined : true});
-              setOpen(null);
-            }},'Opaque')),
-        isThumb && h('label',{className:'size'},'Medium',h('input',{type:'range',min:0,max:100,
-          'aria-label':'Blending medium',title:'Blending medium on the thumb',value:paint.rubMedium ?? defaultRubMedium,
-          onChange:e=>engine.current.setPaint({...paint,rubMedium:Number(e.target.value)})}),
-          h('output',null,(paint.rubMedium ?? defaultRubMedium)+'%')),
-        isKnife && h('select',{'aria-label':'Knife shape',title:'Knife shape',value:paint.knifeShape ?? defaultKnife.shape,
-          onChange:e=>engine.current.setPaint({...paint,knifeShape:e.target.value})},
-          h('option',{value:'number10'},'#10 knife'),h('option',{value:'flexible'},'Flexible knife')),
-        isKnife && h('select',{'aria-label':'Blade contact',title:'Blade back spreads paint with the broad face. Loaded edge lays a thin roll of paint.',value:paint.knifeContact ?? defaultKnife.contact,
-          onChange:e=>engine.current.setPaint({...paint,knifeContact:e.target.value})},
-          h('option',{value:'back'},'Blade back'),h('option',{value:'edge'},action==='erase' ? 'Blade edge' : 'Loaded edge')),
-        isKnife && h(KnifeAngle,{angle:paint.knifeAngle ?? defaultKnife.angle,onTurn:angle=>engine.current.turnKnife(angle)}),
-        isCharcoal && h('select', {'aria-label': 'Charcoal grip', title: 'Charcoal grip', value: grip,
-          onChange: e => { setGrip(e.target.value); engine.current?.setCharcoalGrip(e.target.value); }},
-          h('option', {value: 'auto'}, 'Auto (pen tilt)'), h('option', {value: 'edge'}, 'Edge'),
-          h('option', {value: 'side'}, 'Side')),
-        isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
-          onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
-          ...graphiteGrades.map(name => h('option', {key: name, value: name}, name)))),
+      h('div',{className:'toolbar-start'},
+        h('div',{className:'toolbar-group bar-file',role:'group','aria-label':'File'},
+          h('img', {src:'./favicon.ico', alt:'Painter', title:'Painter', width:16, height:16, draggable:false}),
+          h('button', {type:'button',ref:fileButton,'aria-haspopup':'dialog',onClick:()=>setOpen('file')},'File'),
+          cover && h('button',{type:'button',onClick:()=>{setCoverSide('front');setOpen('cover');}},'Cover'),
+          open==='cover' && cover && h(CoverPanel,{studio:engine.current,initialSide:coverSide,close:()=>setOpen(null)}),
+          (open === 'file' || open === 'new-canvas' || (open === 'startup' && status.kind === 'ready')) && engine.current &&
+            h(FilePanel,{startup:open==='startup',startNew:open!=='file',studio:engine.current,name:paintingName,setName:setPaintingName,
+            close:next=>{setOpen(next==='cover'?'cover':null);fileButton.current?.focus();}})),
+        h('div',{className:'toolbar-group bar-tools',role:'group','aria-label':brushLabel(brush)+' tool and settings'},
+          h('div',{className:'layers'},h('button',{type:'button',ref:toolsButton,className:'layers-button tools-button',
+            disabled:status.kind!=='ready','aria-expanded':open==='tools','aria-controls':'tools-panel',
+            title:'Tools (F3)',onClick:tools.current.toggle},'Tools - '+brushLabel(brush)),
+            open==='tools' && h(ToolsPanel,{brush,action:watercolor && watercolorMode!=='paint' && action==='paint' ? null : action,
+              choose:chooseBrush,lists,
+              changeAction:value=>{
+                if (watercolor && value==='paint') chooseWatercolorMode('paint');
+                else chooseAction(value);
+                closeTools();
+              },
+              favorite:()=>setLists(prev=>({...prev,favorites:prev.favorites.includes(brush)
+                ? prev.favorites.filter(id=>id!==brush) : [...prev.favorites,brush]})),close:closeTools,
+              commands:[
+                ['Text',()=>{setOpen(null);setLayerError('');setLettering(engine.current.emptyCoverText(selected)?{template:layers[selected].coverRole}:{});}],
+                ['Pick Color',startPick,undefined,isChinaMarker,isChinaMarker?fixedColorHint:'Pick a canvas color (I)'],
+                ['Rectangle Select',()=>startRegion('rectangle'),undefined,!selectable || !pixelLayer,'Rectangle Select (M)'],
+                ['Freehand Select',()=>startRegion('freehand'),undefined,!selectable || !pixelLayer],
+                ['Select Contents',selectContents,undefined,!selectable || !pixelLayer],
+                ['Canvas Setup',()=>setOpen('surface')],
+                ['Transform',transformActive,undefined,!selectable,'Transform active layer contents (T)'],
+                ['Undo',()=>engine.current.undo(),undefined,!buttons[0]],
+                ['Redo',()=>engine.current.redo(),undefined,!buttons[1]]
+              ]})),
+          watercolor && h('div',{className:'watercolor-controls',role:'group','aria-label':'Watercolor controls'},
+            ...[['paint','Paint','Paint with the current pigment'],['water','Water','Brush water onto the layer'],
+              ['dry','Dry','Dry the area under the brush']].map(([mode,label,title])=>
+              h('button',{key:mode,type:'button',title,disabled:!available,'aria-pressed':action==='paint' && watercolorMode===mode,
+                onClick:()=>chooseWatercolorMode(mode)},watercolorIcon(mode),label))),
+          h('label', {className:'size'}, 'Size', h('input', {...sizeInput,'aria-label':'Brush size'}),
+            h('output', null, sizeText)),
+          h('div',{className:'opacity-controls'},
+            h('label', {className:'size brush-opacity'}, 'Opacity',
+              h('input', {...opacityInput,'aria-label':'Opacity'}), h('output', null, opacityText)),
+            watercolor && h('button',{type:'button',title:'Opaque watercolor (gouache)',disabled:!available,
+              'aria-pressed':paint.opaqueWatercolor===true,onClick:()=>{
+                engine.current.setPaint({...paint,opaqueWatercolor:paint.opaqueWatercolor ? undefined : true});
+                setOpen(null);
+              }},'Opaque')),
+          isThumb && h('label',{className:'size'},'Medium',h('input',{type:'range',min:0,max:100,
+            'aria-label':'Blending medium',title:'Blending medium on the thumb',value:paint.rubMedium ?? defaultRubMedium,
+            onChange:e=>engine.current.setPaint({...paint,rubMedium:Number(e.target.value)})}),
+            h('output',null,(paint.rubMedium ?? defaultRubMedium)+'%')),
+          isKnife && h('select',{'aria-label':'Knife shape',title:'Knife shape',value:paint.knifeShape ?? defaultKnife.shape,
+            onChange:e=>engine.current.setPaint({...paint,knifeShape:e.target.value})},
+            h('option',{value:'number10'},'#10 knife'),h('option',{value:'flexible'},'Flexible knife')),
+          isKnife && h('select',{'aria-label':'Blade contact',title:'Blade back spreads paint with the broad face. Loaded edge lays a thin roll of paint.',value:paint.knifeContact ?? defaultKnife.contact,
+            onChange:e=>engine.current.setPaint({...paint,knifeContact:e.target.value})},
+            h('option',{value:'back'},'Blade back'),h('option',{value:'edge'},action==='erase' ? 'Blade edge' : 'Loaded edge')),
+          isKnife && h(KnifeAngle,{angle:paint.knifeAngle ?? defaultKnife.angle,onTurn:angle=>engine.current.turnKnife(angle)}),
+          isCharcoal && h('select', {'aria-label': 'Charcoal grip', title: 'Charcoal grip', value: grip,
+            onChange: e => { setGrip(e.target.value); engine.current?.setCharcoalGrip(e.target.value); }},
+            h('option', {value: 'auto'}, 'Auto (pen tilt)'), h('option', {value: 'edge'}, 'Edge'),
+            h('option', {value: 'side'}, 'Side')),
+          isPencil && h('select', {'aria-label': 'Pencil grade', title: 'Pencil grade', value: grade,
+            onChange: e => { setGrade(e.target.value); engine.current?.setGrade(e.target.value); }},
+            ...graphiteGrades.map(name => h('option', {key: name, value: name}, name))))),
       h('div',{className:'toolbar-group bar-color',role:'group','aria-label':'Color'},
         h('div',{className:'layers pigment-picker'},
           h('button',{ref:pigmentButton,type:'button','aria-label':'Pigment',disabled:isChinaMarker,title:isChinaMarker?fixedColorHint:'Pigment','aria-expanded':open==='pigment',
@@ -772,7 +772,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=110');
+  const {openBenchmark}=await import('./benchmark.js?v=112');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

@@ -18,9 +18,16 @@ canvas { display: block; width: min(100cqw, calc(100cqh * var(--ratio, 1))); hei
   display: flex; flex-wrap: wrap; align-items: center; gap: 3px; max-width: 100%;
   padding: 1px 2px; border: 1px solid #0003; border-radius: 4px; background: var(--group-fill);
 }
-.bar-file { --group-fill: #e2ded5; }
-.bar-tools { --group-fill: #cdddd1; }
-.bar-settings { --group-fill: #d2dfe9; column-gap: 6px; }
+.toolbar-start { display: flex; align-items: flex-start; gap: inherit; max-width: 100%; }
+@media (max-width: 355px) { .toolbar-start { display: contents; } }
+.bar-file { --group-fill: #e2ded5; flex-shrink: 0; }
+.bar-tools {
+  --group-fill: #ffad52;
+  border-color: #bc6419;
+  column-gap: 4px;
+}
+.bar-tools .size { gap: 3px; }
+.bar-tools .opacity-controls { gap: 4px; }
 .bar-color { --group-fill: #ead8d2; }
 .bar-canvas { --group-fill: #dcd8e7; }
 .bar-edits { --group-fill: #e7dfca; }
@@ -60,6 +67,28 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
   max-width: min(16em, 38vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .layers-button[aria-expanded=true] { background: #304c3a; border-color: #304c3a; color: #fff; }
+.bar-tools > .layers > .tools-button {
+  font-size: .95em;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  border-color: #304c3a;
+  border-radius: 5px;
+}
+.tools-button::after {
+  content: "";
+  display: inline-block;
+  margin-inline-start: 3px;
+  border-inline: 3px solid transparent;
+  border-top: 5px solid currentColor;
+  vertical-align: .14em;
+}
+.bar-tools .tools-button[aria-expanded=false]:enabled {
+  color: #18261d;
+  background: linear-gradient(#fff 50%, #f2f5f1);
+  box-shadow: inset 0 -1px 0 #b4c4b7;
+}
+.bar-tools .tools-button[aria-expanded=false]:enabled:hover { background: #fff; }
+.tools-button[aria-expanded=true]::after { transform: rotate(180deg); }
 .panel { position: absolute; z-index: 1; top: calc(100% + 5px); left: var(--panel-left, 6px); width: 254px; padding: 12px; border: 1px solid #b8c3b8; background: #f8f9f4; box-shadow: 0 4px 16px #25392f28; border-radius: 9px; }
 .layer-picker { --layer-face: #404040; }
 .toolbar-group > .layer-picker > button.layers-button {
