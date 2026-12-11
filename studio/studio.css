@@ -95,6 +95,7 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
 .file-panel input:is([type=text],[type=number]) { min-width: 0; padding: 7px 9px; border: 1px solid #c6cec3; border-radius: 6px; color: inherit; }
 .file-panel .pixel-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .file-panel .canvas-type { grid-template-columns: auto minmax(0,1fr); align-items:center; gap:8px; }
+.new-canvas button[type=submit]:enabled { background-color: #cce8c8; }
 .new-canvas input[type=number] { width: 100%; }
 .new-canvas-link { margin-top: 8px; }
 .file-actions { margin-top: 16px; }
