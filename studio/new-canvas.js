@@ -2,8 +2,7 @@ import {BookFields,bookDefaults} from './cover-panel.js?v=102';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
-export function NewCanvas({studio, busy, startup, create, openPainting, cancel}) {
-  const [preset,setPreset] = useState('letter');
+export function NewCanvas({studio, busy, startup, preset, setPreset, create, openPainting, cancel}) {
   const [book,setBook]=useState(()=>({...bookDefaults,pages:null,surfacePaper:studio.surfacePaper}));
   const [linkedPages,setLinkedPages]=useState(null);
   useEffect(()=>{
@@ -12,8 +11,10 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
       if (!location.hash.startsWith(prefix)) return;
       const values=new URLSearchParams(location.hash.slice(prefix.length)).getAll('pages');
       const pages=Number(values[0]);
-      setLinkedPages(values.length===1 && /^\d+$/.test(values[0]) && pages>=24 && pages<=830 ? pages : null);
-      // Only this New Canvas dialog gets the suggestion.
+      const valid=values.length===1 && /^\d+$/.test(values[0]) && pages>=24 && pages<=830;
+      setLinkedPages(valid ? pages : null);
+      if (valid) setPreset('paperback');
+      // Consume the Writer link once so later canvases use their usual defaults.
       history.replaceState(history.state,'',location.pathname+location.search);
     }
     readPageLink();
@@ -44,8 +45,6 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
         h('option',{value:'letter'},'Letter'),
         h('option',{value:'custom'},'Custom Size'),
         h('option',{value:'paperback'},'Paperback Cover'))),
-    preset==='letter' && linkedPages!==null && h('p',{className:'paper-dimensions'},
-      'Choose Paperback Cover to use the linked count of '+linkedPages+' pages.'),
     paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book:coverBook,change:setBook,lettering:true}),
       h('label',null,'Painting surface',h('select',{value:book.surfacePaper,
         onChange:e=>setBook({...book,surfacePaper:e.target.value})},

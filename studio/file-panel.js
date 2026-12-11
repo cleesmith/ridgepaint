@@ -1,7 +1,7 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=102';
 import {stockWarning} from './paperback.js?v=102';
-import {NewCanvas} from './new-canvas.js?v=105';
+import {NewCanvas} from './new-canvas.js?v=107';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
@@ -10,6 +10,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
   const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState('');
   const [creating,setCreating] = useState(Boolean(startNew));
+  const [preset,setPreset] = useState('letter');
   const [sharing,setSharing] = useState(false);
   const locked = busy || sharing;
   const canOfferShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
@@ -119,6 +120,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     }
   }
   const size = studio.size;
+  const canvasTitles = {letter:'8.5″ × 11″ Letter Canvas',custom:'New Canvas',paperback:'6″ × 9″ Paperback Book Cover'};
   return h('dialog',{ref:dialog,className:'file-panel','aria-labelledby':'file-title',
     onClick:e=>{
       if (startup || locked || e.target !== dialog.current) return;
@@ -126,10 +128,10 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
     },
     onCancel:e=>{e.preventDefault();if (!startup && !locked) close();}},
-    h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? 'New Canvas' : 'File'),
+    h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? canvasTitles[preset] : 'File'),
       !startup && h('button',{type:'button',disabled:locked,onClick:close},'Done')),
-    creating ? h(NewCanvas,{studio,busy:locked,startup,create:createCanvas,openPainting:choosePainting,cancel:startup ? null : ()=>{setError('');setCreating(false);}}) : h('div',null,
-    h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setError('');setCreating(true);}},'New canvas…'),
+    creating ? h(NewCanvas,{studio,busy:locked,startup,preset,setPreset,create:createCanvas,openPainting:choosePainting,cancel:startup ? null : ()=>{setError('');setCreating(false);}}) : h('div',null,
+    h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setPreset('letter');setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
     h('label',null,'Export format',h('select',{value:format,disabled:locked,onChange:e=>{

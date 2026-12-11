@@ -9,7 +9,7 @@ import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-st
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=100';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=105';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=107';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
