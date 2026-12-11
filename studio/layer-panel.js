@@ -6,6 +6,8 @@ import {layerName} from './layer-stack.js?v=97';
 import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
+  add: 'M12 5v14M5 12h14',
+  collapse: 'm6 9 6 6 6-6',
   editText: 'M3 5h18m-9 0v15m-4 0h8',
   rasterize: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   rename: 'm4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4',
@@ -19,7 +21,7 @@ const paths = {
   rectangle:'M3 5h18v14H3z',
   contents:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   transform: 'M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4zM8 6h8M6 8v8m12-8v8M8 18h8',
-  visible: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  visible: 'M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
   hidden: 'm3 3 18 18M4 8a18 18 0 0 0-2 4s4 7 10 7c2 0 3.5-.6 5-1.4M9 5.4c1-.3 2-.4 3-.4 6 0 10 7 10 7s-.9 1.5-2.5 3.1',
   more: 'M5 12h.1m6.9 0h.1m6.9 0h.1',
   background: 'M3 4h18v16H3zM3 16l5-5 4 3 4-6 5 7'
@@ -27,7 +29,7 @@ const paths = {
 function icon(name) {
   return h('svg', {viewBox:'0 0 24 24', width:18, height:18, fill:'none', stroke:'currentColor',
     strokeWidth:name === 'more' ? 3.5 : 1.7, strokeLinecap:'round', strokeLinejoin:'round',
-    'aria-hidden':true, focusable:'false'}, h('path',{d:paths[name]}));
+    'aria-hidden':true, focusable:'false'}, h('path',{d:paths[name],fillRule:'evenodd'}));
 }
 
 function selectName(input) {
@@ -187,40 +189,51 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
       h('button',{type:'button',className:'layer-eye','aria-label':'Cover template visibility','aria-pressed':cover.guides,
         title:(cover.guides?'Hide ':'Show ')+'cover template',onClick:toggle},icon(cover.guides?'visible':'hidden'))));
   }
+  const moveUp = ['up','Move up',selected === order.at(-1),'Move layer up'];
+  const moveDown = ['down','Move down',selected === order[0],'Move layer down'];
+  const duplicate = ['duplicate','Duplicate',false,'Duplicate layer'];
+  const remove = ['delete','Delete',!!role,'Delete layer'];
   const actions = [
     ...(setupPart ? [['coverPart',role==='background'?'Set background color':role==='logo'?'Place publisher logo…':'Place '+role+' image…',false]] : []),
     ...(emptyText ? [['editText','Add text',false]] : []),
     ...(textLayer ? [['editText','Edit text',!active.visible && !role],['rasterize','Rasterize',!active.visible]] : []),
     ['rename','Rename',false],
-    ['up','Move up',selected === order.at(-1)],['down','Move down',selected === order[0]],
-    ['duplicate','Duplicate',false],
+    moveUp, moveDown, duplicate,
     ['contents','Select',textLayer || !active.visible || !active.opacity],
     ['rectangle','Rectangle Select',textLayer || !active.visible || !active.opacity],
     ['freehand','Freehand Select',textLayer || !active.visible || !active.opacity],
     ['paste','Paste',textLayer || !active.visible || !active.opacity || active.alphaLocked],
     ['transform','Transform',!active.visible || (!active.opacity && !studio?.canTransformImage(selected))],
     ['background','Remove Background',textLayer || !active.visible || active.alphaLocked],
-    ['delete','Delete',!!role],
+    remove,
     ['clear','Clear',false]
   ];
   return h('section',{ref:panel,id:'layers-panel',className:'panel','aria-label':'Layers',onKeyDown:close},
+    h('div',{className:'layer-heading'},
+      h('strong',null,'Layers'),
+      h('label',{className:'layer-alpha-lock'},
+        h('input',{type:'checkbox',checked:active.alphaLocked === true,disabled:!ready,
+          onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}),'Alpha Lock'),
+      h('button',{type:'button',title:'Close Layers','aria-label':'Close Layers',onClick:onClose},icon('collapse'))),
+    h('div',{className:'layer-properties'},
+      h('label',{className:'layer-opacity'},'Opacity',
+        h('input',{type:'range',min:0,max:100,value:active.opacity,'aria-label':'Layer opacity',disabled:!ready,
+          'aria-valuetext':active.opacity+'%',onChange:e=>patch(selected,{opacity:Number(e.target.value)})}),
+        h('output',null,active.opacity+'%')),
+      h('label',{className:'layer-blend'},'Blend',
+        h('select',{value:active.mode,disabled:!ready,onChange:e=>patch(selected,{mode:e.target.value})},
+          ...blendModes.map(({key,label}) => h('option',{key,value:key},label))))),
     h('div',{ref:list,className:'layer-list',role:'group','aria-label':'Layer list, '+rows.length+' layers'},...rows),
     h('div',{className:'layer-water',role:'group','aria-label':'Watercolor'},
       h('button',{type:'button',disabled:!ready || !active.visible || textLayer,onClick:()=>studio.wetLayer()},'Wet the Layer'),
       h('button',{type:'button',disabled:!ready || !order.some(id=>layers[id].visible && !studio?.textOnLayer(id)),onClick:()=>studio.wetAllVisible()},'Wet All Visible'),
       h('button',{type:'button',disabled:!canDry,onClick:()=>studio.dryWatercolor()},'Dry the Layer')),
-    h('button',{type:'button',className:'add-layer',disabled:!ready,onClick:()=>action('add')},'Add Layer'),
+    h('div',{className:'layer-tools',role:'group','aria-label':'Layer shortcuts'},
+      h('button',{type:'button',className:'add-layer',disabled:!ready,onClick:()=>action('add')},icon('add'),'Add Layer'),
+      ...[moveUp,moveDown,duplicate,remove].map(([id,,disabled,title])=>
+        h('button',{key:id,type:'button',title,'aria-label':title,disabled:!ready || disabled,
+          onClick:()=>action(id)},icon(id)))),
     expanded && h('div',{ref:tray,id:'layer-action-tray',role:'group','aria-label':'Actions for '+layerName(active, selected)},
-      h('div',{className:'layer-properties'},
-        h('label',{className:'layer-opacity'},'Opacity',h('output',null,active.opacity+'%'),
-          h('input',{type:'range',min:0,max:100,value:active.opacity,'aria-label':'Layer opacity',
-            'aria-valuetext':active.opacity+'%',onChange:e=>patch(selected,{opacity:Number(e.target.value)})})),
-        h('label',{className:'layer-blend'},'Blend',
-          h('select',{value:active.mode,onChange:e=>patch(selected,{mode:e.target.value})},
-            ...blendModes.map(({key,label}) => h('option',{key,value:key},label)))),
-        h('label',{className:'layer-alpha-lock'},'Alpha Lock',
-          h('input',{type:'checkbox',checked:active.alphaLocked === true,
-            onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}))),
       h(FillControls,{target:'Layer',color:fillColor,setColor:setFillColor,pigment,disabled:!ready,
         apply:async value=>{
           try {

@@ -12,20 +12,20 @@ import {FillControls,PigmentPanel,tiltControl} from './paint-controls.js?v=94';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
 import {MixerPanel} from './mixer-panel.js?v=97';
-import {LayerPanel} from './layer-panel.js?v=97';
+import {LayerPanel} from './layer-panel.js?v=109';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=108';
+import {startStudio} from './brush.js?v=110';
 import {CoverPanel,CoverGuides} from './cover-panel.js?v=102';
 import {FilePanel} from './file-panel.js?v=107';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const stage = 'Stage 108';
+const stage = 'Stage 110';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -772,7 +772,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=108');
+  const {openBenchmark}=await import('./benchmark.js?v=110');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();
