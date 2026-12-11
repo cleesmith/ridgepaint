@@ -1,10 +1,26 @@
 import {BookFields,bookDefaults} from './cover-panel.js?v=102';
-import {h, useRef, useState} from './vendor/react-ui.js';
+import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
 export function NewCanvas({studio, busy, startup, create, openPainting, cancel}) {
   const [preset,setPreset] = useState('letter');
-  const [book,setBook]=useState(()=>({...bookDefaults,surfacePaper:studio.surfacePaper}));
+  const [book,setBook]=useState(()=>({...bookDefaults,pages:null,surfacePaper:studio.surfacePaper}));
+  const [linkedPages,setLinkedPages]=useState(null);
+  useEffect(()=>{
+    function readPageLink() {
+      const prefix='#paperback?';
+      if (!location.hash.startsWith(prefix)) return;
+      const values=new URLSearchParams(location.hash.slice(prefix.length)).getAll('pages');
+      const pages=Number(values[0]);
+      setLinkedPages(values.length===1 && /^\d+$/.test(values[0]) && pages>=24 && pages<=830 ? pages : null);
+      // Only this New Canvas dialog gets the suggestion.
+      history.replaceState(history.state,'',location.pathname+location.search);
+    }
+    readPageLink();
+    window.addEventListener('hashchange',readPageLink);
+    return ()=>window.removeEventListener('hashchange',readPageLink);
+  },[]);
+  const coverBook={...book,pages:book.pages ?? linkedPages ?? bookDefaults.pages};
   const paperback=preset==='paperback';
   const initial = startup ? letter : studio.size;
   const [width,setWidth] = useState(String(initial.width));
@@ -20,7 +36,7 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
   }
   return h('form',{className:'new-canvas',onSubmit:e=>{
     e.preventDefault();
-    if(paperback) {if(!busy) create(null,null,book);return;}
+    if(paperback) {if(!busy) create(null,null,coverBook);return;}
     if (!busy && validSize(size) && (!max || Math.max(size.width,size.height) <= max)) create(size);
   }},
     h('label',{className:'canvas-type'},'Canvas type',
@@ -28,7 +44,9 @@ export function NewCanvas({studio, busy, startup, create, openPainting, cancel})
         h('option',{value:'letter'},'Letter'),
         h('option',{value:'custom'},'Custom Size'),
         h('option',{value:'paperback'},'Paperback Cover'))),
-    paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book,change:setBook,lettering:true}),
+    preset==='letter' && linkedPages!==null && h('p',{className:'paper-dimensions'},
+      'Choose Paperback Cover to use the linked count of '+linkedPages+' pages.'),
+    paperback && h('fieldset',{disabled:busy,className:'book-options'},h(BookFields,{book:coverBook,change:setBook,lettering:true}),
       h('label',null,'Painting surface',h('select',{value:book.surfacePaper,
         onChange:e=>setBook({...book,surfacePaper:e.target.value})},
         ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name))))),
