@@ -77,7 +77,7 @@ export function createGraphicsReport() {
     lost(info, size, layerCount, tool) {
       attempts = [];
       headline = [
-        'Painter Stage 112 · ' + clock(),
+        'Painter Stage 115 · ' + clock(),
         'WebGPU loss: ' + describeLoss(info),
         size.width + ' × ' + size.height + ' px · ' + layerCount + ' art layers · ' + tool,
         sample ? 'Last artwork estimate: ' + (sample.bytes / 1e6).toFixed(1) + ' MB at ' + sample.at :

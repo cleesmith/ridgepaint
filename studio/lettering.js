@@ -19,14 +19,12 @@ export function letteringShadow(spec) {
   return {color:shadowInk(spec.color)+'80', x:spec.shadowXPt??initial, y:spec.shadowYPt??initial};
 }
 
-export async function drawLettering(spec, dpi, limit, wrapWidth) {
-  if (!validLettering(spec)) throw new Error('Enter text and a size between 1 and 600 pt.');
+function letteringFont(spec,dpi) {
+  return (spec.weight==='bold'?'700 ':'400 ')+(spec.size*dpi/72)+'px "'+textFamily+'"';
+}
+function measureLettering(ctx,spec,dpi,wrapWidth,breakLongWords) {
   const em = spec.size * dpi / 72;
-  const font = (spec.weight === 'bold' ? '700 ' : '400 ') + em + 'px "' + textFamily + '"';
-  const faces = await document.fonts.load(font, spec.value);
-  if (!faces.length) throw new Error('EB Garamond could not be loaded.');
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
+  const font = letteringFont(spec,dpi);
   ctx.font = font;
   const lines = spec.value.split('\n').flatMap(paragraph=>{
     if (!wrapWidth || ctx.measureText(paragraph).width<=wrapWidth) return [paragraph];
@@ -36,6 +34,15 @@ export async function drawLettering(spec, dpi, limit, wrapWidth) {
       const candidate=line ? line+' '+word : word;
       if (line && ctx.measureText(candidate).width>wrapWidth) {wrapped.push(line);line=word;}
       else line=candidate;
+      // Keep even unbroken subtitle text within the front panel.
+      if (breakLongWords && ctx.measureText(line).width>wrapWidth) {
+        const token=line;
+        line='';
+        for (const ch of token) {
+          if (line && ctx.measureText(line+ch).width>wrapWidth) {wrapped.push(line);line='';}
+          line+=ch;
+        }
+      }
     }
     return [...wrapped,line];
   }), step = Math.ceil(em * 1.2);
@@ -49,6 +56,29 @@ export async function drawLettering(spec, dpi, limit, wrapWidth) {
   // Equal padding on opposite sides keeps the foreground anchored as the shadow moves.
   const padX=2+Math.ceil(Math.abs(dx)), padY=2+Math.ceil(Math.abs(dy));
   const width = Math.ceil(left + right) + 2*padX, height = Math.ceil(top + bottom) + 2*padY;
+  return {lines,step,left,top,shadow,dx,dy,padX,padY,width,height,font};
+}
+
+export async function drawLettering(spec, dpi, limit, wrapWidth, {breakLongWords=false,fitHeight}={}) {
+  if (!validLettering(spec)) throw new Error('Enter text and a size between 1 and 600 pt.');
+  const faces = await document.fonts.load(letteringFont(spec,dpi), spec.value);
+  if (!faces.length) throw new Error('EB Garamond could not be loaded.');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  let layout=measureLettering(ctx,spec,dpi,wrapWidth,breakLongWords);
+  // Fit a new cover before allocating pixels. Later edits use the chosen point size.
+  if (fitHeight!==undefined && layout.height>fitHeight) {
+    let low=1, high=Math.floor(spec.size);
+    while (low<=high) {
+      const size=Math.floor((low+high)/2);
+      const trial=measureLettering(ctx,{...spec,size},dpi,wrapWidth,breakLongWords);
+      if (trial.height<=fitHeight) {
+        spec={...spec,size}; layout=trial; low=size+1;
+      } else high=size-1;
+    }
+    if (layout.height>fitHeight) throw new Error('Shorten the subtitle or remove some line breaks.');
+  }
+  const {lines,step,left,top,shadow,dx,dy,padX,padY,width,height,font}=layout;
   if (Math.max(width,height) > limit || width * height > 32000000)
     throw new Error('This text is too large to render. Reduce the size or split it across text layers.');
   canvas.width = width;
@@ -60,7 +90,9 @@ export async function drawLettering(spec, dpi, limit, wrapWidth) {
     ctx.shadowOffsetY=dy;
   }
   ctx.fillStyle=spec.color;
-  for (const [i,line] of lines.entries()) ctx.fillText(line,padX+left,padY+top+i*step);
+  for (const [i,line] of lines.entries()) {
+    ctx.fillText(line,padX+left,padY+top+i*step);
+  }
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('The browser could not render the text at this size.');
   return {blob, bitmap:await createImageBitmap(blob), text:{...spec}};

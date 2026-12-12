@@ -1,8 +1,8 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {stocks,dimensions,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=102';
+import {stocks,dimensions,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=115';
 import {openImage} from './image-files.js?v=50';
 
-export const bookDefaults={pages:200,paper:'bw-white',title:'',author:'',front:false,spine:true};
+export const bookDefaults={pages:200,paper:'bw-white',title:'',subtitle:'',author:'',front:false,spine:true};
 export function BookFields({book,change,lettering=false}) {
   let size;
   try {size=dimensions(book);} catch {}
@@ -19,7 +19,9 @@ export function BookFields({book,change,lettering=false}) {
       h('label',null,'Author (optional)',h('input',{type:'text',maxLength:160,value:book.author,onChange:e=>set('author',e.target.value)})),
       (book.title || book.author) && h('div',{className:'cover-checks'},...['front','spine'].map(key=>h('label',{key},
         h('input',{type:'checkbox',checked:book[key]&&(key==='front'||size?.printPages>=80),disabled:key==='spine'&&!(size?.printPages>=80),
-          onChange:e=>set(key,e.target.checked)}),key==='front'?'On front':size?.printPages>=80?'On spine':'On spine (80+ print pages)')))));
+          onChange:e=>set(key,e.target.checked)}),key==='front'?'On front':size?.printPages>=80?'On spine':'On spine (80+ print pages)'))),
+      h('label',null,'Front subtitle (optional)',h('textarea',{rows:3,maxLength:4096,value:book.subtitle??'',
+        placeholder:'Press Return to start a new line.',onChange:e=>set('subtitle',e.target.value)}))));
 }
 
 function Crop({photo,change}) {
@@ -51,7 +53,7 @@ function LogoPreview({photo}) {
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.drawImage(photo.bitmap,(canvas.width-width*scale)/2,0,width*scale,height*scale);
   },[photo]);
-  return h('canvas',{ref,width:240,height:100,'aria-label':'Publisher logo preview'});
+  return h('canvas',{ref,width:240,height:100,'aria-label':'Spine image preview'});
 }
 export function CoverPanel({studio,initialSide='front',close}) {
   const dialog=useRef(null), picker=useRef(null), created=useRef(new Set());
@@ -86,16 +88,16 @@ export function CoverPanel({studio,initialSide='front',close}) {
   return h('dialog',{ref:dialog,className:'file-panel cover-panel','aria-labelledby':'cover-title',onCancel:e=>{e.preventDefault();if(!busy)close();}},
     h('form',{onSubmit:apply},h('fieldset',{disabled:busy},
       h('strong',{id:'cover-title'},'Paperback cover · 6 × 9 in'),
-      h('div',{className:'cover-tabs'},...[['front','Front'],['back','Back'],['logo','Spine logo'],['background','Background']].map(([key,label])=>h('button',{type:'button',key,'aria-pressed':side===key,
+      h('div',{className:'cover-tabs'},...[['front','Front'],['back','Back'],['logo','Spine image'],['background','Background']].map(([key,label])=>h('button',{type:'button',key,'aria-pressed':side===key,
         onClick:()=>{setSide(key);setError('');}},label))),
       side==='background' ? h('label',{className:'cover-color'},'Full cover color',h('input',{type:'color',value:book.background?.color??'#ffffff',
         onChange:e=>setBook({...book,background:{color:e.target.value}})})) : h('div',null,
         photo && side!=='logo' && h(Crop,{photo,change:setPhoto}),
         photo && side==='logo' && h(LogoPreview,{photo}),
         h('div',{className:'file-actions'},h('button',{type:'button',onClick:()=>picker.current.click()},
-          photo?'Replace image…':side==='logo'?'Place publisher logo…':'Place '+side+' image…'),photo && h('button',{type:'button',onClick:()=>setPhoto(null)},'Remove image')),
+          photo?'Replace image…':side==='logo'?'Place spine image…':'Place '+side+' image…'),photo && h('button',{type:'button',onClick:()=>setPhoto(null)},'Remove image')),
         h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.jpg,.jpeg,.png',onChange:e=>{const f=e.target.files[0];e.target.value='';read(f);}}),
-        h('p',null,side==='logo'?'The logo fits near the foot of the spine. Use Transform to move it.':photo?'Image fills the bleed. Drag the preview to adjust any cropped edge.':'Paint on the image layer or place an image of at least 1838 × 2775 px.')),
+        h('p',null,side==='logo'?'The image fits near the foot of the spine. Use Transform to move it.':photo?'Image fills the bleed. Drag the preview to adjust any cropped edge.':'Paint on the image layer or place an image of at least 1838 × 2775 px.')),
       h('details',null,h('summary',null,'Page count and paper'),h(BookFields,{book,change:setBook})),
       h('label',{className:'cover-check'},h('input',{type:'checkbox',checked:book.guides,onChange:e=>setBook({...book,guides:e.target.checked})}),'Show print guides'),
       h('p',{className:'paper-dimensions'},'Solid lines mark trim and folds. Keep lettering inside the dashed guides. The PDF reserves the barcode area for KDP.'),

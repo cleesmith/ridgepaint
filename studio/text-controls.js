@@ -1,15 +1,19 @@
 import {h,useState,useEffect,useRef} from './vendor/react-ui.js';
-import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=102';
-import {validLettering,textFamily,shadowInk,letteringShadow} from './lettering.js?v=102';
+import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=115';
+import {validLettering,textFamily,shadowInk,letteringShadow} from './lettering.js?v=114';
 
 export function TextControls({studio,initial,template,textScale=1,ink,release,size,close,finish}) {
   const [point,setPoint] = useState(null);
-  const [spec,setSpec] = useState(initial ?? (template ? coverTextSpec(template,ink) : {value:'',weight:'regular',size:32,color:ink}));
+  const back=template==='backText', subtitle=template==='frontSubtitle';
+  const [spec,setSpec] = useState(()=>initial ?? (template
+    ? coverTextSpec(template,ink,subtitle ? studio.frontTitleSize() : undefined)
+    : {value:'',weight:'regular',size:32,color:ink}));
+  const sizeChanged=useRef(false);
   const [busy,setBusy] = useState(false), pending=useRef(false);
   const [error,setError] = useState('');
   const dialog=useRef(null), text=useRef(null);
   const editing=Boolean(initial || point || template);
-  const back=template==='backText', [fieldWidth,setFieldWidth]=useState(0);
+  const [fieldWidth,setFieldWidth]=useState(0);
   useEffect(()=>{
     studio.setFileOpen(true);
     return ()=>studio.setFileOpen(false);
@@ -22,7 +26,7 @@ export function TextControls({studio,initial,template,textScale=1,ink,release,si
   },[editing]);
   useEffect(()=>{
     if (!editing || !back) return;
-    const box=dialog.current, field=text.current, viewport=window.visualViewport;
+    const box=dialog.current, viewport=window.visualViewport;
     const barcode=backCoverBarcode(size.height);
     function position(map) {
       const left=viewport?.offsetLeft ?? 0, top=viewport?.offsetTop ?? 0;
@@ -49,15 +53,20 @@ export function TextControls({studio,initial,template,textScale=1,ink,release,si
     const reposition=()=>position(studio.view.mapping());
     viewport?.addEventListener('resize',reposition);
     viewport?.addEventListener('scroll',reposition);
-    const observer=new ResizeObserver(([entry])=>setFieldWidth(entry.contentRect.width));
-    observer.observe(field);
     return ()=>{
-      stop();observer.disconnect();
+      stop();
       viewport?.removeEventListener('resize',reposition);
       viewport?.removeEventListener('scroll',reposition);
     };
   },[editing,back,studio,size.height,textScale]);
+  useEffect(()=>{
+    if (!back && !subtitle) return;
+    const observer=new ResizeObserver(([entry])=>setFieldWidth(entry.contentRect.width));
+    observer.observe(text.current);
+    return ()=>observer.disconnect();
+  },[back,subtitle]);
   function change(key,value) {
+    if (key==='size') sizeChanged.current=true;
     setSpec(old=>({...old,[key]:value}));
     setError('');
   }
@@ -71,7 +80,7 @@ export function TextControls({studio,initial,template,textScale=1,ink,release,si
     if (pending.current || !validLettering(spec)) return;
     pending.current=true;
     setBusy(true);
-    try { await studio.writeText(spec,point,Boolean(template)); finish(); }
+    try { await studio.writeText(spec,point,Boolean(template),subtitle && !initial && !sizeChanged.current); finish(); }
     catch (err) { setError(err.message); }
     finally { pending.current=false;setBusy(false); }
   }
@@ -83,7 +92,7 @@ export function TextControls({studio,initial,template,textScale=1,ink,release,si
   ];
   const paperEm=(spec.size || 1)*size.dpi/72;
   const previewScale=fieldWidth/backTextWidth;
-  const fontSize=back && fieldWidth ? paperEm*previewScale : 21;
+  const fontSize=fieldWidth ? paperEm*previewScale : 21;
   const shadow=letteringShadow(spec);
   const pxPerPoint=fontSize/(spec.size || 1);
   function nudge(key,axis,step) {
@@ -95,14 +104,14 @@ export function TextControls({studio,initial,template,textScale=1,ink,release,si
   }
   const typeStyle={
     fontFamily:'"'+textFamily+'", serif',fontWeight:spec.weight==='bold'?700:400,
-    fontSize:fontSize+'px',lineHeight:back && fieldWidth ? Math.ceil(paperEm*1.2)*previewScale+'px' : 1.2,
+    fontSize:fontSize+'px',lineHeight:fieldWidth ? Math.ceil(paperEm*1.2)*previewScale+'px' : 1.2,
     color:spec.color,backgroundColor:shadowInk(spec.color)==='#000000' ? '#596165' : '#e9e7e1',
     textShadow:spec.shadow ? [shadow.x*pxPerPoint+'px',shadow.y*pxPerPoint+'px',shadow.color].join(' ') : 'none'
   };
-  return h('dialog',{ref:dialog,className:'text-editor'+(back?' back-text-editor':''),'aria-label':initial?'Edit text':'Add text',
+  return h('dialog',{ref:dialog,className:'text-editor'+(back?' back-text-editor':subtitle?' subtitle-editor':''),'aria-label':initial?'Edit text':'Add text',
     onCancel:e=>{e.preventDefault();if(!pending.current) close();},onKeyDown:e=>e.stopPropagation()},
     h('form',{onSubmit:submit},h('strong',null,initial?'Edit text':'Add text'),
-      h('label',null,'EB Garamond',h('textarea',{ref:text,'aria-label':'Text',value:spec.value,maxLength:4096,rows:3,
+      h('label',null,subtitle?'Front subtitle · EB Garamond':'EB Garamond',h('textarea',{ref:text,'aria-label':'Text',value:spec.value,maxLength:4096,rows:3,
         style:typeStyle,onChange:e=>change('value',e.target.value)})),
       h('div',{className:'text-options'},
         h('label',null,'Style',h('select',{value:spec.weight,onChange:e=>change('weight',e.target.value)},

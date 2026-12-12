@@ -194,7 +194,7 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
   const duplicate = ['duplicate','Duplicate',false,'Duplicate layer'];
   const remove = ['delete','Delete',!!role,'Delete layer'];
   const actions = [
-    ...(setupPart ? [['coverPart',role==='background'?'Set background color':role==='logo'?'Place publisher logo…':'Place '+role+' image…',false]] : []),
+    ...(setupPart ? [['coverPart',role==='background'?'Set background color':role==='logo'?'Place spine image…':'Place '+role+' image…',false]] : []),
     ...(emptyText ? [['editText','Add text',false]] : []),
     ...(textLayer ? [['editText','Edit text',!active.visible && !role],['rasterize','Rasterize',!active.visible]] : []),
     ['rename','Rename',false],

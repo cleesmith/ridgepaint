@@ -1,5 +1,5 @@
 import {retainedBytes} from './artwork-memory.js?v=97';
-import {drawLettering} from './lettering.js?v=102';
+import {drawLettering} from './lettering.js?v=114';
 import {sameWashRange,openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=95';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
@@ -9,16 +9,16 @@ import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-st
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=100';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=112';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=115';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=102';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=102';
-import {reflowLayers} from './cover-reflow.js?v=102';
-import {unpackPainting,closeImages} from './painting-file.js?v=102';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=115';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=115';
+import {reflowLayers} from './cover-reflow.js?v=115';
+import {unpackPainting,closeImages} from './painting-file.js?v=115';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -1516,6 +1516,14 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   function coverLayer(part) {
     return order.find(id=>layers[id].coverRole===part);
   }
+  function placedCoverText(part) {
+    const id=coverLayer(part);
+    if (id===undefined || !layers[id].visible) return;
+    const image=transformableImage(id);
+    if (!image?.text) return;
+    const pose=layerArt(id).findLast(e=>e.tool==='transform')?.pose ?? initialPlacement(image.bitmap,docSize);
+    return {bitmap:image.bitmap,pose,size:image.text.size*(pose.scaleY??pose.scale)};
+  }
   function coverVisibility(changes,direction) {
     if (!changes?.length) return;
     layers=layers.slice();
@@ -1555,12 +1563,16 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   setColor(paint.current.color);
   callbacks.thickness?.(brushThickness());
   connect();
-  async function writeText(spec, point, template=false) {
+  async function writeText(spec, point, template=false, fitSubtitle=false) {
     const current=renderer, key=documentKey, layer=selectedLayer;
     const role=layers[layer].coverRole;
     const emptySlot=template && coverTextRole(role) && !layerArt(layer).length;
     if (!current || allocating || placement || (!point && !emptySlot && !textOnLayer(layer))) throw new Error('Select an editable text layer.');
-    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,!point && role==='backText' ? backTextWidth : undefined);
+    const subtitle=!point && role==='frontSubtitle';
+    const wrap=subtitle || (!point && role==='backText');
+    const space=subtitle && emptySlot ? subtitleSpace(placedCoverText('frontTitle'),placedCoverText('frontAuthor')) : null;
+    const fitHeight=fitSubtitle && space?.height>0 ? space.height : undefined;
+    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,wrap ? backTextWidth : undefined,{breakLongWords:subtitle,fitHeight});
     try {
       if (disposed || renderer!==current || documentKey!==key || selectedLayer!==layer || allocating || placement)
         throw new Error('The canvas changed. Try placing the text again.');
@@ -1568,8 +1580,11 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         await changeStack('add',image,{x:Math.round(point.x-image.bitmap.width/2)+image.bitmap.width/2,
           y:Math.round(point.y-image.bitmap.height/2)+image.bitmap.height/2,scale:1,angle:0});
       } else {
-        let pose=emptySlot ? coverTextPose(role,image.bitmap,docSize.width) :
-          layerArt(layer).findLast(e=>e.tool==='transform')?.pose ?? initialPlacement(imageOnLayer(layer).bitmap,docSize);
+        let pose;
+        if (!emptySlot) pose=layerArt(layer).findLast(e=>e.tool==='transform')?.pose ?? initialPlacement(imageOnLayer(layer).bitmap,docSize);
+        if (subtitle) {
+          pose=subtitlePlacement(image.bitmap,docSize.width,space?.top,pose && {pose,bitmap:imageOnLayer(layer).bitmap});
+        } else if (emptySlot) pose=coverTextPose(role,image.bitmap,docSize.width);
         if (role==='backText') {
           pose=backTextPlacement(emptySlot ? {...pose,scale:1} : pose,image.bitmap,docSize.height);
           if (!pose) throw new Error('The text is too large for the back-cover safe area. Reduce Size (pt) or shorten the text.');
@@ -1610,7 +1625,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       scheduleWash();
     }
   }
-  return {writeText,textOnLayer,rasterizeText,
+  return {writeText,textOnLayer,rasterizeText,frontTitleSize:()=>placedCoverText('frontTitle')?.size,
     emptyCoverText:id=>!!cover && coverTextRole(layers[id].coverRole) && !layerArt(id).length,brushDepths:() => ({thickness,rakeThickness}), undo, redo, view, startTransform, startContents:rect=>startPlacement(null,rect), removeBackground,
     async pickColor(clientX,clientY) {
       const current=renderer, doc=documentKey;
@@ -1834,7 +1849,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (washField?.layer === selectedLayer) stopWash();
       preparedFields.delete(selectedLayer);
       discardFuture();
-      const hide=cover && ['back','logo','frontTitle','frontAuthor'].includes(layers[selectedLayer].coverRole);
+      const hide=cover && ['back','logo','frontTitle','frontSubtitle','frontAuthor'].includes(layers[selectedLayer].coverRole);
       const visibility=hide && layers[selectedLayer].visible ? [{id:selectedLayer,before:true,after:false}] : undefined;
       history.push({tool:'clearLayer',layer:selectedLayer,visibility});
       coverVisibility(visibility,'after');

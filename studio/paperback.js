@@ -1,5 +1,5 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
-import {drawLettering} from './lettering.js?v=102';
+import {drawLettering} from './lettering.js?v=114';
 import {initialSheet} from './sheet.js?v=18';
 import {blankLayer} from './layer-stack.js?v=97';
 
@@ -40,15 +40,15 @@ export function checkPhoto(bitmap) {
 // Panel artwork uses the same layer, transform and visibility path as any placed image.
 // Keep the original photo and crop so Cover can reposition it without resampling a crop.
 // Layer order is bottom to top. The Layers panel displays it in reverse.
-export const coverRoles=['background','front','frontAuthor','frontTitle','logo','spineAuthor','spineTitle','back','backText'];
+export const coverRoles=['background','front','frontTitle','frontSubtitle','frontAuthor','logo','spineTitle','spineAuthor','back','backText'];
 export const coverParts=['background','front','logo','back'];
-export const coverLayerNames={background:'Background color',front:'Front cover image',frontAuthor:'Front author text',
-  frontTitle:'Front title text',logo:'Spine publisher logo image',spineAuthor:'Spine author text',
-  spineTitle:'Spine title text',back:'Back cover image',backText:'Back cover text'};
+export const coverLayerNames={background:'Background color',front:'Front cover image',frontTitle:'Front title text',
+  frontSubtitle:'Front subtitle text',frontAuthor:'Front author text',logo:'Spine image',spineTitle:'Spine title text',
+  spineAuthor:'Spine author text',back:'Back cover image',backText:'Back text'};
 export function coverTextRole(role) {return coverRoles.includes(role) && !coverParts.includes(role);}
 export function coverLayer(role) {
   return {...blankLayer(),coverRole:role,name:coverLayerNames[role],
-    visible:!['back','logo','frontTitle','frontAuthor'].includes(role)};
+    visible:!['back','logo','frontTitle','frontSubtitle','frontAuthor'].includes(role)};
 }
 export async function coverLayerImage(part,value,width) {
   const canvas=document.createElement('canvas');
@@ -111,11 +111,49 @@ export function backTextPlacement(pose,bitmap,height,allowShrink=false) {
   return best;
 }
 
-export function coverTextSpec(role,color='#191919') {
+export function coverTextSpec(role,color='#191919',titleSize=34) {
+  if (role==='frontSubtitle') return {value:'',weight:'regular',color,size:Math.max(1,Math.min(26,Math.round(titleSize*.78)))};
   const title=role.endsWith('Title');
   return {value:'',weight:title?'bold':'regular',color,size:role.startsWith('spine')?14:title?34:role==='backText'?18:22};
 }
+
+// Measure the placed title, including any rotation or stretch, at 300 dpi.
+export function subtitleSpace(title,author) {
+  function halfHeight({bitmap,pose}) {
+    return (Math.abs(Math.sin(pose.angle))*bitmap.width*pose.scale+
+      Math.abs(Math.cos(pose.angle))*bitmap.height*(pose.scaleY??pose.scale))/2;
+  }
+  const top=title ? title.pose.y+halfHeight(title)+300 : 840;
+  const bottom=author ? author.pose.y-halfHeight(author)-60 : 2200;
+  return {top,height:bottom-top};
+}
+
+export function subtitlePlacement(bitmap,width,top,previous) {
+  // Anchor even a short line at the left edge of the front text area.
+  const columnLeft=width-panelWidth+(1800-backTextWidth)/2;
+  const pose=previous ? {...previous.pose} : {x:columnLeft+bitmap.width/2,y:top+bitmap.height/2,scale:1,angle:0};
+  if (previous) {
+    // A Stage 113 subtitle at its default position moves to the left on Apply.
+    const oldDefault=pose.x===width-panelWidth+900 && pose.angle===0 && pose.scale===1 &&
+      (pose.scaleY??1)===1 && !pose.flipX;
+    const dx=(bitmap.width-previous.bitmap.width)*pose.scale/2;
+    const dy=(bitmap.height-previous.bitmap.height)*(pose.scaleY??pose.scale)/2;
+    pose.x=oldDefault ? columnLeft+bitmap.width/2 : pose.x+dx*Math.cos(pose.angle)-dy*Math.sin(pose.angle);
+    pose.y+=dx*Math.sin(pose.angle)+dy*Math.cos(pose.angle);
+  }
+  const c=Math.abs(Math.cos(pose.angle)),s=Math.abs(Math.sin(pose.angle));
+  const w=bitmap.width*pose.scale,h=bitmap.height*(pose.scaleY??pose.scale);
+  const halfW=(c*w+s*h)/2,halfH=(s*w+c*h)/2;
+  const left=width-panelWidth+56.25,right=width-93.75;
+  if (halfW*2>right-left || halfH*2>panelHeight-187.5)
+    throw new Error('Reduce Size (pt) or shorten the subtitle to fit the front cover.');
+  pose.x=Math.max(left+halfW,Math.min(right-halfW,pose.x));
+  pose.y=Math.max(93.75+halfH,Math.min(panelHeight-93.75-halfH,pose.y));
+  return pose;
+}
+
 export function coverTextPose(role,bitmap,width) {
+  if (role==='frontSubtitle') return subtitlePlacement(bitmap,width,subtitleSpace().top);
   const spine=role.startsWith('spine'),title=role.endsWith('Title'),back=role==='backText';
   const room=spine?(title?1420:930):backTextWidth;
   const scale=Math.max(1/64,Math.min(1,room/bitmap.width,(spine?Math.max(1,width-2*panelWidth-37.5):back?1850:500)/bitmap.height));
@@ -125,7 +163,7 @@ export function coverTextPose(role,bitmap,width) {
 
 export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
   const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
-  const layers=coverRoles.map(coverLayer),history=[];
+  const layers=coverRoles.map(coverLayer),history=[],front={};
   try {
     // The selected paper already shows through an empty Background color layer.
     for (const area of ['front','spine']) {
@@ -141,10 +179,21 @@ export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
         const room=area==='spine'?(field==='title'?1420:930):1575;
         spec.size=Math.max(1,Math.min(spec.size,Math.floor(72*room/(3*ctx.measureText(value).width))));
         const image=await drawLettering(spec,300,limit);
+        const pose=coverTextPose(role,image.bitmap,size.width);
+        if (area==='front') front[field]={bitmap:image.bitmap,pose,size:spec.size};
         layers[layer].visible=true;
         history.push({tool:'image',image,layer,marks:[],drawn:0},
-          {tool:'transform',layer,pose:coverTextPose(role,image.bitmap,size.width)});
+          {tool:'transform',layer,pose});
       }
+    }
+    if (options.subtitle?.trim()) {
+      const layer=coverRoles.indexOf('frontSubtitle');
+      const spec={...coverTextSpec('frontSubtitle',undefined,front.title?.size),value:options.subtitle};
+      const space=subtitleSpace(front.title,front.author);
+      const image=await drawLettering(spec,300,limit,backTextWidth,{breakLongWords:true,fitHeight:space.height});
+      layers[layer].visible=true;
+      history.push({tool:'image',image,layer,marks:[],drawn:0});
+      history.push({tool:'transform',layer,pose:subtitlePlacement(image.bitmap,size.width,space.top)});
     }
     return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
       order:layers.map((_,i)=>i),future:[],sheet:{paper:surfacePaper,fill:null}};

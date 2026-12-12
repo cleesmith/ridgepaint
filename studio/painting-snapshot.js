@@ -7,9 +7,9 @@ import {validStudioPaint} from './pigments.js?v=85';
 import {openImage} from './image-files.js?v=50';
 import {minScale,maxScale} from './layer-placement.js?v=91';
 
-import {validLettering} from './lettering.js?v=102';
+import {validLettering} from './lettering.js?v=114';
 
-import {dimensions,checkPhoto,coverParts,coverRoles,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=102';
+import {dimensions,checkPhoto,coverParts,coverRoles,coverLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=115';
 export const boundedWashSignature='RIDGEC03';
 export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';
@@ -258,9 +258,9 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
         const textIds=new Set(history.filter(edit=>edit.image?.text).map(edit=>edit.layer));
         const ids=new Map(), occupied=new Set();
         const names={background:['background color'],front:['front image','front cover image','artwork'],back:['back image','back cover image'],
-          frontTitle:['front title','front title text'],frontAuthor:['front author','front author text'],
+          frontTitle:['front title','front title text'],frontSubtitle:['front subtitle','front subtitle text'],frontAuthor:['front author','front author text'],
           spineTitle:['spine title','spine title text'],spineAuthor:['spine author','spine author text'],
-          logo:['spine publisher logo image'],backText:['back cover text','back text']};
+          logo:['spine publisher logo image','spine image'],backText:['back cover text','back text']};
         for (const role of coverRoles) {
           const id=originalIds.find(i=>names[role].includes(layers[i].name?.toLowerCase()) &&
             (!hasArt.has(i) || (textIds.has(i) && !coverParts.includes(role))));
@@ -299,6 +299,30 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
           restored.splice(at,0,extra);
         }
         order.splice(0,order.length,...restored);
+      } else if (!layers.some(layer=>layer.coverRole==='frontSubtitle')) {
+        // Older layered covers have no subtitle slot. Preserve every existing layer ID.
+        const title=order.findIndex(id=>layers[id].coverRole==='frontTitle');
+        const author=order.findIndex(id=>layers[id].coverRole==='frontAuthor');
+        const at=title>=0 ? title : author>=0 ? author+1 : order.length;
+        order.splice(at,0,layers.length);
+        layers.push(coverLayer('frontSubtitle'));
+      }
+      if (layeredCover) {
+        // Update old default labels only. Keep custom names and artist-arranged stacks.
+        const oldLabels={logo:'Spine publisher logo image',backText:'Back cover text'};
+        let oldCover=false;
+        for (const id of order) {
+          const {coverRole:role,name}=layers[id];
+          if (Object.hasOwn(oldLabels,role) && name===oldLabels[role]) {
+            layers[id]={...layers[id],name:coverLayerNames[role]};
+            oldCover=true;
+          }
+        }
+        const oldOrder=['background','front','frontAuthor','frontSubtitle','frontTitle','logo','spineAuthor','spineTitle','back','backText'];
+        if (oldCover && order.length===oldOrder.length && order.every((id,i)=>layers[id].coverRole===oldOrder[i])) {
+          const ids=new Map(order.map(id=>[layers[id].coverRole,id]));
+          order.splice(0,order.length,...coverRoles.map(role=>ids.get(role)));
+        }
       }
     }
     check(start+consumed===blob.size);

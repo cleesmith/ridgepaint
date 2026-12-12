@@ -130,6 +130,7 @@ output { min-width: 37px; font-variant-numeric: tabular-nums; font-size: 12px; }
 .file-panel .canvas-type { grid-template-columns: auto minmax(0,1fr); align-items:center; gap:8px; }
 .new-canvas button[type=submit]:enabled { background-color: #cce8c8; }
 .new-canvas input[type=number] { width: 100%; }
+.book-fields textarea { width:100%; min-width:0; padding:7px 9px; border:1px solid #c6cec3; border-radius:6px; color:inherit; font:inherit; resize:vertical; }
 .new-canvas-link { margin-top: 8px; }
 .file-actions { margin-top: 16px; }
 .file-actions > :is(button, a) { flex: 1; text-align: center; }
@@ -524,6 +525,8 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .text-editor form, .text-editor label { display: grid; gap: .3rem; }
 .text-editor form { gap: .7rem; }
 .text-editor textarea { box-sizing: border-box; width: 100%; font-size: 1.5rem; resize: vertical; }
+.subtitle-editor { width:min(40rem,calc(100vw - 1.5rem)); }
+.subtitle-editor textarea { text-align:left; padding:5px 7px; height:clamp(7rem,34dvh,23rem); }
 .text-options, .text-actions { display: flex; align-items: end; gap: .6rem; }
 .text-options { flex-wrap:wrap; }
 .text-editor .text-shadow-option { display:flex; align-items:center; gap:.35rem; min-height:32px; }
