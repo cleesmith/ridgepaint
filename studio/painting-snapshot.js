@@ -9,7 +9,7 @@ import {minScale,maxScale} from './layer-placement.js?v=91';
 
 import {validLettering} from './lettering.js?v=114';
 
-import {dimensions,checkPhoto,coverParts,coverRoles,coverLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=115';
+import {dimensions,checkPhoto,coverParts,coverRoles,coverLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=118';
 export const boundedWashSignature='RIDGEC03';
 export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';

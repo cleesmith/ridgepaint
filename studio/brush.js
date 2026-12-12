@@ -1,34 +1,42 @@
 import {retainedBytes} from './artwork-memory.js?v=97';
 import {drawLettering} from './lettering.js?v=114';
 import {sameWashRange,openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=95';
-import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=57';
+import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=119';
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
 import {mapBounds} from './impasto.js?v=46';
 import {createBladeStroke, defaultKnife, knifeFootprint} from './palette-knife.js?v=85';
 import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-stack.js?v=97';
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
-import {createRenderer} from './gpu.js?v=100';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=115';
+import {createRenderer} from './gpu.js?v=119';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=119';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=115';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=115';
-import {reflowLayers} from './cover-reflow.js?v=115';
-import {unpackPainting,closeImages} from './painting-file.js?v=115';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=118';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=118';
+import {reflowLayers} from './cover-reflow.js?v=118';
+import {unpackPainting,closeImages} from './painting-file.js?v=119';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
 import {createCharcoal} from './charcoal.js?v=85';
 import {createPastel, createThumbRub, defaultRubMedium, isPastel} from './pastel.js?v=85';
-import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=85';
+import {createMediaStroke,defaultInkWater,isFlatOil,isMediaTip} from './media-brushes.js?v=119';
 import {createPencil, graphiteGrades, defaultGrade} from './pencil.js?v=85';
 
-import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=85';
+import {defaultRakeThickness, sizeKey} from './brush-memory.js?v=119';
 const editsPixels = e => e.tool === 'contents' || e.tool === 'cut' || e.tool === 'paste';
+
+// Show a hint of direction while the artist has time to return to Level.
+// Only downhill motion uses this clock. Drying and capillary spread continue.
+const tiltCreepMs=2000;
+function tiltPull(elapsedMs) {
+  const ramp=Math.min(1,Math.max(0,(elapsedMs-tiltCreepMs)/1000));
+  return 0.02+0.23*ramp;
+}
 
 function pigmentRGBA(hex) {
   const channels = hex.slice(1).match(/../g);
@@ -59,7 +67,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
   let history = [], future = [], palette = [], mixerUndo = [];
   let palettePrefs = null, brushHex = '#213029';
   let paint=initialBrush?.paint ?? freshPaint();
-  let gravity=[0,0], flowTimer=null;
+  let gravity=[0,0], tiltedAt=null, flowTimer=null;
   let washField = null, washTimer = null, washBusy = false;
   let filmTimer=null, hasPaperFilm=false, nextWashLayer=0;
   const preparedFields=new Map();
@@ -429,15 +437,18 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     callbacks.flowing?.(false);
   }
   function startFlowSteps(advance) {
+    const started=performance.now();
     function tick() {
+      const elapsed=performance.now()-started;
       let more = false;
-      try { more = advance(); }
+      try { more = advance(tiltPull(elapsed)); }
       finally {
         if (!more) stopFlow();
-        else if (flowTimer !== null) flowTimer = setTimeout(tick,50);
+        // Save most of the finite flow steps for after the initial creep.
+        else if (flowTimer !== null) flowTimer = setTimeout(tick,elapsed<tiltCreepMs ? 200 : 50);
       }
     }
-    flowTimer = setTimeout(tick,50);
+    flowTimer = setTimeout(tick,200);
     callbacks.flowing?.(true);
   }
   function wetBounds() {
@@ -598,13 +609,14 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const field=fields[nextWashLayer++ % fields.length], current=renderer;
     const owner=field.owner, snapshot=new Map(field.tiles);
     field.reading=snapshot;
-    const valid=()=>canFlow(field) && current===renderer && owner===field.owner;
+    const now=performance.now(), tiltStart=tiltedAt;
+    const pull=tiltStart===null ? 0 : tiltPull(now-Math.max(tiltStart,field.started??now));
+    // Level can be chosen while the GPU is still returning a tilted wash.
+    const valid=()=>canFlow(field) && current===renderer && owner===field.owner &&
+      (!pull || tiltStart===tiltedAt);
     const angle=view.mapping().angle, c=Math.cos(angle), s=Math.sin(angle), [x,y]=gravity;
     washBusy=true;
     try {
-      // Give the wash time to pool before gravity draws it off the painted edge.
-      const pull=Math.min(1,Math.max(0,(performance.now()-field.started-300)/400));
-      const now=performance.now();
       const elapsed=Math.max(55,now-(field.lastStep??now));
       const updates=await current.stepWet({...field,tiles:snapshot,wet:new Map(field.wet)},[pull*(x*c+y*s),pull*(y*c-x*s)],papers[owner.paper].code,paint.drying??defaultDrying,valid,elapsed);
       if (updates && valid()) {
@@ -655,14 +667,14 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       run.panelRange=paintRange(selectedLayer);
       const prior=history.at(-1);
       let committed=false;
-      startFlowSteps(() => {
+      startFlowSteps(pull => {
         if (disposed || document.hidden || active!==null || fileOpen || allocating || placement ||
             !renderer || selectedLayer!==run.layer || !layers[run.layer].visible || layers[run.layer].alphaLocked ||
             history.at(-1)!==(committed?run:prior) || Math.hypot(...gravity)<0.09) return false;
         // Wait for the previous batch to reach the canvas before adding more.
         if (!dirty.has(run)) {
           const before=run.marks.length;
-          const more=advanceWater(run,...downhill(),docSize.width,docSize.height);
+          const more=advanceWater(run,...downhill(),docSize.width,docSize.height,pull);
           if (run.marks.length>before) {
             if (!committed) { discardFuture(); history.push(run); historyState(); committed=true; }
             dirty.add(run);
@@ -677,24 +689,30 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const box=wetBounds();
     if(!box) return;
     const edit={tool:'flow',layer:selectedLayer,panelRange:paintRange(selectedLayer),box,marks:[],drawn:0,alphaLocked:layers[selectedLayer].alphaLocked||undefined};
-    startFlowSteps(() => {
+    startFlowSteps(pull => {
       if(document.hidden || disposed || !renderer || active!==null || fileOpen || allocating || placement ||
          selectedLayer!==edit.layer || !layers[selectedLayer].visible || Math.hypot(...gravity)<0.09) return false;
       if(!edit.marks.length) { discardFuture(); history.push(edit); historyState(); }
       if(history.at(-1)!==edit) return false;
       const a=view.mapping().angle, c=Math.cos(a),s=Math.sin(a),[x,y]=gravity;
-      edit.marks.push(Math.fround(x*c+y*s),Math.fround(y*c-x*s));
+      edit.marks.push(Math.fround(pull*(x*c+y*s)),Math.fround(pull*(y*c-x*s)));
       dirty.add(edit);requestFrame();
       return edit.marks.length<96;
     });
   }
   function setGravity(x,y) {
+    if(x===0 && y===0) {
+      gravity=[0,0]; tiltedAt=null; stopFlow(); return;
+    }
     const magnitude=Math.max(1,Math.hypot(x,y));x/=magnitude;y/=magnitude;
     const moved=Math.hypot(gravity[0]-x,gravity[1]-y);
     if(moved<0.001) return;
     const level=Math.hypot(...gravity)<0.09;
     gravity=[x,y];
-    if(Math.hypot(x,y)<0.09) stopFlow();
+    // Live washes also respond to shallow tilts below the burst threshold.
+    const shallow=Math.hypot(x,y)<0.09;
+    if(tiltedAt===null || (level && !shallow)) tiltedAt=performance.now();
+    if(shallow) stopFlow();
     else if(flowTimer===null && (level || moved>0.16)) flow();
   }
   function finish(time = performance.now()) {
@@ -971,8 +989,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         tiles:new Map(),pending:new Set(),marks:[],drawn:0};
       stroke.group=washField.first??=stroke;
       if (!spotDry) {
-        if (!washField.wet.size || washField.started===undefined) washField.started=performance.now();
-        washField.lastStep=performance.now();
+        washField.started=washField.lastStep=performance.now();
         preparedFields.set(selectedLayer,washField);
         washField.owner=stroke;
         washField.revision++;
@@ -1490,7 +1507,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       callbacks.brushOpacity?.(brushOpacity);
       paint=project.paint ?? {...freshPaint(),flatThickness:project.thickness};
       setColor(project.mixer?.brush ?? paint.current.color);
-      gravity=[0,0];
+      gravity=[0,0]; tiltedAt=null;
       callbacks.paint?.(paint);
       callbacks.restoreTilt?.(paint.tilt,paint.tiltAmount,paint.tiltAngle);
       layers = project.layers; order = restoredOrder; selectedLayer = project.selectedLayer;

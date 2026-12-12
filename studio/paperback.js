@@ -24,6 +24,18 @@ export function dimensions({pages, paper}) {
   const spine = printPages * stocks[paper][1], inches = 12.25 + spine;
   return {printPages, spine, inches, width:Math.round(inches*300), height:panelHeight, dpi:300};
 }
+// The spine's print width is fractional. The small image fits between
+// the two raster panel edges with a 1/16-inch inset on each side.
+const spineFootHeight=160, spineImageLimit=512;
+function spineFootWidth(width) {return width-2*panelWidth-37.5;}
+export function spineImageSizes(book) {
+  const {spine,dpi,width,height}=dimensions(book);
+  const footWidth=Math.min(spineImageLimit,spineFootWidth(width));
+  return {
+    full:{width:Math.ceil(spine*dpi-1e-9),height},
+    foot:{width:Math.max(0,Math.ceil(footWidth)),height:spineFootHeight}
+  };
+}
 export function stockWarning(cover) {
   const {printPages}=dimensions(cover), [,,min,max]=stocks[cover.paper];
   return printPages<min || printPages>max ? 'KDP accepts '+min+'–'+max+' pages for this ink and paper. Change the stock or page count before PDF export.' : '';
@@ -52,7 +64,7 @@ export function coverLayer(role) {
 }
 export async function coverLayerImage(part,value,width) {
   const canvas=document.createElement('canvas');
-  const logoScale=part==='logo' ? Math.min(1,512/Math.max(value.bitmap.width,value.bitmap.height)) : 1;
+  const logoScale=part==='logo' ? Math.min(1,spineImageLimit/Math.max(value.bitmap.width,value.bitmap.height)) : 1;
   canvas.width=part==='background' ? width : part==='logo' ? Math.max(1,Math.round(value.bitmap.width*logoScale)) : panelWidth;
   canvas.height=part==='logo' ? Math.max(1,Math.round(value.bitmap.height*logoScale)) : panelHeight;
   try {
@@ -73,7 +85,7 @@ export async function coverLayerImage(part,value,width) {
 export function coverLayerEdits(layer,image,width) {
   const part=image.material.part;
   const x=part==='front' ? width-panelWidth/2 : part==='back' ? panelWidth/2 : width/2;
-  const scale=part==='logo' ? Math.max(1/64,Math.min(1,Math.max(1,width-2*panelWidth-37.5)/image.bitmap.width,160/image.bitmap.height)) : 1;
+  const scale=part==='logo' ? Math.max(1/64,Math.min(1,Math.max(1,spineFootWidth(width))/image.bitmap.width,spineFootHeight/image.bitmap.height)) : 1;
   return [{tool:'image',layer,image,marks:[],drawn:0,intoBlank:true},
     {tool:'transform',layer,pose:{x,y:part==='logo'?panelHeight-210:panelHeight/2,scale,angle:0}}];
 }

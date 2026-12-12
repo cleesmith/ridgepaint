@@ -90,7 +90,7 @@ export function makeWaterFlow(art, gx, gy, layer) {
   return {tool:'waterRun', layer, colors, drops, marks:[], drawn:0};
 }
 
-export function advanceWater(edit, gx, gy, width, height) {
+export function advanceWater(edit, gx, gy, width, height, pull=1) {
   const magnitude = Math.hypot(gx,gy);
   if (magnitude < 0.09) return false;
   const ax=gx/magnitude, ay=gy/magnitude;
@@ -100,12 +100,14 @@ export function advanceWater(edit, gx, gy, width, height) {
     if (drop.delay > 0) { drop.delay--; flowing=true; continue; }
     const wet = drop.remaining/drop.length;
     const radius = drop.radius*(0.62+0.38*wet);
-    const step = Math.min(drop.remaining,drop.speed*magnitude*(0.6+0.4*wet));
+    // Keep the existing lifetime of each drop as its travel slows.
+    const travel = Math.min(drop.remaining,drop.speed*magnitude*(0.6+0.4*wet));
+    const step = travel*pull;
     edit.marks.push(drop.x+ax*step/2,drop.y+ay*step/2, step/2+radius,radius,
       ax,ay, (0.12+2.9*wet*wet)*(drop.strength ?? 1),drop.color);
     drop.x += ax*step;
     drop.y += ay*step;
-    drop.remaining = Math.max(0, drop.remaining-step-(1-magnitude)*drop.speed*0.65);
+    drop.remaining = Math.max(0, drop.remaining-travel-(1-magnitude)*drop.speed*0.65);
     if (drop.x < -radius || drop.y < -radius || drop.x > width+radius || drop.y > height+radius) drop.remaining=0;
     if (drop.remaining>0) flowing=true;
   }

@@ -1,5 +1,5 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {stocks,dimensions,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=115';
+import {stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=118';
 import {openImage} from './image-files.js?v=50';
 
 export const bookDefaults={pages:200,paper:'bw-white',title:'',subtitle:'',author:'',front:false,spine:true};
@@ -45,6 +45,21 @@ function Crop({photo,change}) {
     ...[['x','Horizontal crop',extraX],['y','Vertical crop',extraY]].filter(entry=>entry[2]>1).map(([key,label])=>
       h('label',{key},label,h('input',{type:'range',min:0,max:100,step:.1,value:photo[key]*100,onChange:e=>change({...photo,[key]:+e.target.value/100})}))));
 }
+function imageMinimum({width,height}) {
+  return h('strong',{className:'cover-minimum'},width+' × '+height+' px');
+}
+function spineSizes(book) {
+  let sizes;
+  try { sizes=spineImageSizes(book); }
+  catch (error) {return h('p',{className:'cover-warning',role:'status'},error.message);}
+  return h('div',{'aria-live':'polite','aria-atomic':true},
+    h('p',null,'Minimum sizes to fill each area at 300 DPI'),
+    h('p',null,'Full spine with top and bottom bleed',imageMinimum(sizes.full)),
+    h('p',null,'Small image at the foot of the spine',sizes.foot.width>0 ? imageMinimum(sizes.foot) :
+      h('strong',{className:'cover-minimum'},'No room between guides')),
+    book.pages<80 && h('p',{className:'cover-warning'},'Below 80 pages, a spine image may not fit between the guides.'),
+    h('p',{className:'paper-dimensions'},'Images start at the foot of the spine. Use Transform to move or resize them.'));
+}
 function LogoPreview({photo}) {
   const ref=useRef(null);
   useEffect(()=>{
@@ -57,6 +72,7 @@ function LogoPreview({photo}) {
 }
 export function CoverPanel({studio,initialSide='front',close}) {
   const dialog=useRef(null), picker=useRef(null), created=useRef(new Set());
+  const outsideStart=useRef(false);
   const [original]=useState(()=>studio.cover);
   const [book,setBook]=useState(original),[side,setSide]=useState(initialSide);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -85,7 +101,21 @@ export function CoverPanel({studio,initialSide='front',close}) {
     } catch(err) {setError(err.message);setBusy(false);}
   }
   const photo=side==='background'?null:book[side];
-  return h('dialog',{ref:dialog,className:'file-panel cover-panel','aria-labelledby':'cover-title',onCancel:e=>{e.preventDefault();if(!busy)close();}},
+  function outside(e) {
+    if (e.target!==e.currentTarget) return false;
+    const r=e.currentTarget.getBoundingClientRect();
+    return e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom;
+  }
+  return h('dialog',{ref:dialog,className:'file-panel cover-panel','aria-labelledby':'cover-title',
+    // Wait for the complete click so it stays on the dialog. A crop drag can end outside.
+    onPointerDown:e=>{outsideStart.current=!busy && e.button===0 && outside(e);},
+    onPointerCancel:()=>{outsideStart.current=false;},
+    onClick:e=>{
+      const dismiss=outsideStart.current && !busy && outside(e);
+      outsideStart.current=false;
+      if (dismiss) {e.preventDefault();e.stopPropagation();close();}
+    },
+    onCancel:e=>{e.preventDefault();if(!busy)close();}},
     h('form',{onSubmit:apply},h('fieldset',{disabled:busy},
       h('strong',{id:'cover-title'},'Paperback cover · 6 × 9 in'),
       h('div',{className:'cover-tabs'},...[['front','Front'],['back','Back'],['logo','Spine image'],['background','Background']].map(([key,label])=>h('button',{type:'button',key,'aria-pressed':side===key,
@@ -97,7 +127,10 @@ export function CoverPanel({studio,initialSide='front',close}) {
         h('div',{className:'file-actions'},h('button',{type:'button',onClick:()=>picker.current.click()},
           photo?'Replace image…':side==='logo'?'Place spine image…':'Place '+side+' image…'),photo && h('button',{type:'button',onClick:()=>setPhoto(null)},'Remove image')),
         h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.jpg,.jpeg,.png',onChange:e=>{const f=e.target.files[0];e.target.value='';read(f);}}),
-        h('p',null,side==='logo'?'The image fits near the foot of the spine. Use Transform to move it.':photo?'Image fills the bleed. Drag the preview to adjust any cropped edge.':'Paint on the image layer or place an image of at least 1838 × 2775 px.')),
+        side==='logo' ? spineSizes(book) :
+          photo ? h('p',null,'Image fills the bleed. Drag the preview to adjust any cropped edge.') :
+          h('p',null,'Paint on the image layer or place an image of at least ',
+            imageMinimum({width:panelWidth,height:panelHeight}))),
       h('details',null,h('summary',null,'Page count and paper'),h(BookFields,{book,change:setBook})),
       h('label',{className:'cover-check'},h('input',{type:'checkbox',checked:book.guides,onChange:e=>setBook({...book,guides:e.target.checked})}),'Show print guides'),
       h('p',{className:'paper-dimensions'},'Solid lines mark trim and folds. Keep lettering inside the dashed guides. The PDF reserves the barcode area for KDP.'),

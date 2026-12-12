@@ -1,5 +1,5 @@
 import {h,useState,useEffect,useRef} from './vendor/react-ui.js';
-import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=115';
+import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=118';
 import {validLettering,textFamily,shadowInk,letteringShadow} from './lettering.js?v=114';
 
 export function TextControls({studio,initial,template,textScale=1,ink,release,size,close,finish}) {

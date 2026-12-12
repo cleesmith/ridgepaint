@@ -7,7 +7,6 @@ import {showLayerThumbnails} from './layer-thumbnails.js?v=28';
 
 const paths = {
   add: 'M12 5v14M5 12h14',
-  collapse: 'm6 9 6 6 6-6',
   editText: 'M3 5h18m-9 0v15m-4 0h8',
   rasterize: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   rename: 'm4 16-1 5 5-1L20 8l-4-4L4 16zm10-10 4 4',
@@ -214,7 +213,7 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
       h('label',{className:'layer-alpha-lock'},
         h('input',{type:'checkbox',checked:active.alphaLocked === true,disabled:!ready,
           onChange:e=>patch(selected,{alphaLocked:e.target.checked || undefined})}),'Alpha Lock'),
-      h('button',{type:'button',title:'Close Layers','aria-label':'Close Layers',onClick:onClose},icon('collapse'))),
+      h('button',{type:'button',title:'Close Layers','aria-label':'Close Layers',onClick:onClose},'×')),
     h('div',{className:'layer-properties'},
       h('label',{className:'layer-opacity'},'Opacity',
         h('input',{type:'range',min:0,max:100,value:active.opacity,'aria-label':'Layer opacity',disabled:!ready,

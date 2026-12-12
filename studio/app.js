@@ -1,31 +1,31 @@
-import {TextControls} from './text-controls.js?v=115';
+import {TextControls} from './text-controls.js?v=118';
 import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=84';
 import {PickColor} from './pick-color.js?v=32';
 import {bindToolKeys} from './tool-keys.js?v=85';
 import {writeDeviceImage} from './clipboard.js?v=48';
-import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=57';
-import {defaultInkWater, isMediaTip} from './media-brushes.js?v=85';
+import {defaultDrying, defaultWater, isWaterBrush} from './watercolor.js?v=119';
+import {defaultInkWater, isMediaTip} from './media-brushes.js?v=119';
 import {defaultRubMedium,isPastel} from './pastel.js?v=85';
 import {ivoryBlack} from './pigments.js?v=85';
 import {FillControls,PigmentPanel,tiltControl} from './paint-controls.js?v=94';
 import {defaultKnife} from './palette-knife.js?v=85';
-import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=85';
+import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=119';
 import {MixerPanel} from './mixer-panel.js?v=97';
-import {LayerPanel} from './layer-panel.js?v=115';
+import {LayerPanel} from './layer-panel.js?v=116';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=115';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=115';
-import {FilePanel} from './file-panel.js?v=115';
+import {startStudio} from './brush.js?v=119';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=118';
+import {FilePanel} from './file-panel.js?v=119';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const stage = 'Stage 115';
+const stage = 'Stage 119';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -772,7 +772,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=115');
+  const {openBenchmark}=await import('./benchmark.js?v=119');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

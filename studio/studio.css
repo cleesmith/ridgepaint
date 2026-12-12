@@ -239,7 +239,7 @@ canvas.pixel-tool { image-rendering: pixelated; }
 }
 .layer-alpha-lock { min-height: 30px; cursor: pointer; }
 .layer-alpha-lock input { margin: 0; width: 15px; height: 15px; accent-color: #497bce; }
-#layers-panel .layer-heading button { border: 1px solid #626262; padding: 0; width: 30px; }
+#layers-panel .layer-heading button { font-size:18px; border: 1px solid #626262; padding: 0; width: 30px; }
 .layer-properties { gap: 10px; border-bottom: 1px solid var(--layer-border); }
 .layer-opacity { flex: 1; min-width: 0; }
 .layer-opacity input { flex: 1; width: 0; min-width: 0; accent-color: #8cbaff; }
@@ -552,6 +552,7 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .cover-tabs { margin-top:12px; }
 .cover-tabs button { flex:1; }
 .cover-tabs button[aria-pressed=true] { background:#304c3a; color:white; }
+.cover-panel .cover-minimum { display:block; margin-top:3px; font-size:20px; font-weight:700; }
 .cover-panel details { margin-top:12px; }
 .cover-panel summary { cursor:pointer; }
 .cover-crop canvas { width:auto; max-width:100%; height: min(31dvh,240px); aspect-ratio:1838/2775; margin:10px auto; object-fit:contain; background:white; cursor:grab; }

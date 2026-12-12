@@ -1,4 +1,4 @@
-import {readSnapshot,boundedWashSignature,layeredCoverSignature,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=115';
+import {readSnapshot,boundedWashSignature,layeredCoverSignature,mirrorSignature,coverSignature,snapshotSignature,textSnapshotSignature} from './painting-snapshot.js?v=118';
 import {tileSide, tileSpan, tileX, tileY, newTile} from './wash-field.js?v=95';
 import {freehandRegion} from './freehand.js?v=27';
 import {validStudioPaint,validPigment} from './pigments.js?v=85';
@@ -8,8 +8,8 @@ import {minScale, maxScale} from './layer-placement.js?v=91';
 import {letter, papers, validSize} from './sheet.js?v=18';
 import {openImage} from './image-files.js?v=50';
 
-import {isWaterBrush,validWaterFlow} from './watercolor.js?v=57';
-import {isFlatOil, isMediaTip} from './media-brushes.js?v=85';
+import {isWaterBrush,validWaterFlow} from './watercolor.js?v=119';
+import {isFlatOil, isMediaTip} from './media-brushes.js?v=119';
 import {isPastel} from './pastel.js?v=85';
 
 const originalSignature = 'RIDGEPT1', stackSignature = 'RIDGEPT2', alphaSignature = 'RIDGEPT3';
