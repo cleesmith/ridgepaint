@@ -5,6 +5,13 @@ import {NewCanvas} from './new-canvas.js?v=118';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
+// Keep the viewer's Save control working after the File panel closes.
+function releaseExport(url, proofs) {
+  for (const tab of proofs) if (tab.closed) proofs.delete(tab);
+  if (proofs.size) setTimeout(releaseExport,30000,url,proofs);
+  else URL.revokeObjectURL(url);
+}
+
 export function FilePanel({studio, name, setName, close, startNew, startup}) {
   const dialog = useRef(null), picker = useRef(null), projectPicker = useRef(null);
   const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
@@ -13,6 +20,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
   const [preset,setPreset] = useState('letter');
   const [sharing,setSharing] = useState(false);
   const locked = busy || sharing;
+  const canExport = ready?.format === format && !locked;
   const canOfferShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
   const filename = (name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-') || 'Painting') + '.' + format;
   useEffect(() => {
@@ -23,19 +31,31 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
   useEffect(() => {
     if (busy || creating) return;
     let current = true, url = '';
-    const capture=new AbortController();
+    const capture=new AbortController(), proofs=new Set();
     setReady(null);
     if(format==='pdf' && stockWarning(studio.cover)) {setError(stockWarning(studio.cover));return;}
     studio.exportFile(format,capture.signal).then(blob => {
       if (!current) return;
       url = URL.createObjectURL(blob);
-      setReady({format,url,blob});
+      setReady({format,url,blob,proofs});
     }).catch(err => { if (current) setError(err.message || 'Could not prepare this export. Try again.'); });
     return () => {
       current = false;capture.abort();
-      if (url) setTimeout(() => URL.revokeObjectURL(url),30000);
+      if (url) setTimeout(releaseExport,30000,url,proofs);
     };
   },[format,busy,creating,studio]);
+
+  function openProof() {
+    if (!canExport || format!=='pdf') return;
+    const tab=window.open(ready.url,'_blank');
+    if (!tab) {
+      setError('Allow pop-ups for Painter to open the PDF proof, or use Export to save it.');
+      return;
+    }
+    tab.opener=null;
+    ready.proofs.add(tab);
+    setError('');
+  }
 
   async function shareFile() {
     if (locked || ready?.format !== format) return;
@@ -140,10 +160,12 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     format !== 'ridgepaint' && h('p',{className:'paper-dimensions'},
       size.width+' × '+size.height+' px · '+size.dpi+' DPI'),
     h('div',{className:'file-actions'},
-      ready?.format === format && !locked
+      canExport
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
         : h('button',{type:'button',disabled:true},'Export'),
-      canOfferShare && h('button',{type:'button',disabled:locked || ready?.format !== format,onClick:shareFile},'Share…')),
+      canOfferShare && h('button',{type:'button',disabled:!canExport,onClick:shareFile},'Share…')),
+    studio.cover && format==='pdf' && h('div',{className:'file-actions'},
+      h('button',{type:'button',disabled:!canExport,onClick:openProof},'Open PDF proof in a new tab')),
     h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import as Layer…'),
       h('button',{type:'button',disabled:locked,onClick:choosePainting},'Open .ridgepaint'),
