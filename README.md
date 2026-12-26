@@ -9,8 +9,9 @@ Choose **Paperback Cover** and enter the final interior PDF page count, or open 
 1. To reuse your front artwork, choose **Create a paperback cover using your EPUB cover** in Writer. Painter shows the front image and fills in the proof’s page count, title and author.
 2. Check the ink and paper. These affect spine width. Adjust **Back and spine** if you prefer a different solid color. The initial color comes from the edges of the front image.
 3. Leave **On front** off if the image already has lettering. **On spine** is available from 80 print pages. Painter rounds an odd interior count up to the next even number for printing.
-4. Choose **Create cover**. The front image, background and spine lettering are separate layers. Use **Cover → Background** to change the color later. Add your own back text and keep the barcode area clear.
-5. Save an editable .ridgepaint copy, then choose **File → Paperback cover PDF (.pdf)** for printing.
+4. If you saved a paperback blurb on Writer’s Title Page, edit or clear the copy in **Back cover blurb**. Painter wraps paragraphs and fits the text inside the print guides above the barcode, using 18 pt EB Garamond down to 10 pt. If the text still needs more room, shorten it or remove blank lines. Your Authors EPUB keeps the original.
+5. Choose **Create cover**. The front image, background, spine lettering and **Back text** are separate layers. Select **Back text** to edit the blurb or add your own. Use **Cover → Background** to change the color later. Check the contrast and barcode area after editing.
+6. Save an editable .ridgepaint copy, then choose **File → Paperback cover PDF (.pdf)** for printing.
 
 ## Using Writer offline
 

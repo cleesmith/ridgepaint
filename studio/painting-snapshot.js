@@ -7,9 +7,9 @@ import {validStudioPaint} from './pigments.js?v=85';
 import {openImage} from './image-files.js?v=50';
 import {minScale,maxScale} from './layer-placement.js?v=91';
 
-import {validLettering} from './lettering.js?v=114';
+import {validLettering} from './lettering.js?v=122';
 
-import {dimensions,checkPhoto,coverParts,coverRoles,coverLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=121';
+import {dimensions,checkPhoto,coverParts,coverRoles,coverLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=122';
 export const boundedWashSignature='RIDGEC03';
 export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';

@@ -1,6 +1,6 @@
 import {h,useState,useEffect,useRef} from './vendor/react-ui.js';
-import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=121';
-import {validLettering,textFamily,shadowInk,letteringShadow} from './lettering.js?v=114';
+import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=122';
+import {validLettering,textFamily,shadowInk,letteringShadow} from './lettering.js?v=122';
 
 export function TextControls({studio,initial,template,textScale=1,ink,release,size,close,finish}) {
   const [point,setPoint] = useState(null);

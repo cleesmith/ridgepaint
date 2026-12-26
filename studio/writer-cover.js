@@ -1,5 +1,5 @@
 import {openImage} from './image-files.js?v=50';
-import {panelWidth,panelHeight} from './paperback.js?v=121';
+import {panelWidth,panelHeight} from './paperback.js?v=122';
 
 // One shared slot. Compare and remove in the same transaction so a late tab
 // cannot consume the next book, even if both proofs have the same page count.
@@ -59,6 +59,7 @@ export async function readWriterCover(token,pages) {
   const {bitmap,blob}=await openImage(record.cover,null);
   try {
     if (bitmap.width!==panelWidth || bitmap.height!==panelHeight) throw new Error('Unexpected cover size.');
-    return {blob,color:edgeColor(bitmap),title:record.title,author:record.author};
+    return {blob,color:edgeColor(bitmap),title:record.title,author:record.author,
+      blurb:typeof record.blurb==='string' ? record.blurb : ''};
   } finally {bitmap.close();}
 }

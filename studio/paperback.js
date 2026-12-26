@@ -1,5 +1,5 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
-import {drawLettering} from './lettering.js?v=114';
+import {drawLettering} from './lettering.js?v=122';
 import {initialSheet} from './sheet.js?v=18';
 import {blankLayer} from './layer-stack.js?v=97';
 
@@ -90,6 +90,7 @@ export function coverLayerEdits(layer,image,width) {
     {tool:'transform',layer,pose:{x,y:part==='logo'?panelHeight-210:panelHeight/2,scale,angle:0}}];
 }
 export const backTextWidth=1575;
+const backTextHeight=1850;
 export function backCoverGuide(height) {
   const bleed=37.5, fold=6.125*300;
   return {left:2*bleed,right:fold-bleed,top:2*bleed,bottom:height-2*bleed};
@@ -168,13 +169,13 @@ export function coverTextPose(role,bitmap,width) {
   if (role==='frontSubtitle') return subtitlePlacement(bitmap,width,subtitleSpace().top);
   const spine=role.startsWith('spine'),title=role.endsWith('Title'),back=role==='backText';
   const room=spine?(title?1420:930):backTextWidth;
-  const scale=Math.max(1/64,Math.min(1,room/bitmap.width,(spine?Math.max(1,width-2*panelWidth-37.5):back?1850:500)/bitmap.height));
+  const scale=Math.max(1/64,Math.min(1,room/bitmap.width,(spine?Math.max(1,width-2*panelWidth-37.5):back?backTextHeight:500)/bitmap.height));
   return {x:spine?width/2:back?panelWidth/2:width-panelWidth+900,y:spine?(title?860:2130):back?1120:title?480:2330,
     scale,angle:spine?Math.PI/2:0};
 }
 
 // Choose the higher-contrast ink for the selected back and spine.
-function spineInk(color) {
+function coverInk(color) {
   const [r,g,b]=color.slice(1).match(/../g).map(hex=>{
     const c=parseInt(hex,16)/255;
     return c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4;
@@ -202,7 +203,7 @@ export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
         const value=options[field]?.trim();
         if(!value || !options[area]) continue;
         const role=area+(field==='title'?'Title':'Author'), layer=coverRoles.indexOf(role);
-        const ink=area==='spine' && options.writerCover ? spineInk(options.writerCover.color) : undefined;
+        const ink=area==='spine' && options.writerCover ? coverInk(options.writerCover.color) : undefined;
         const spec={...coverTextSpec(role,ink),value};
         const ctx=document.createElement('canvas').getContext('2d');
         const font=(field==='title'?'700 ':'400 ')+'100px "Painter EB Garamond"';
@@ -225,6 +226,23 @@ export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
       layers[layer].visible=true;
       history.push({tool:'image',image,layer,marks:[],drawn:0});
       history.push({tool:'transform',layer,pose:subtitlePlacement(image.bitmap,size.width,space.top)});
+    }
+    if (options.writerCover && options.blurb?.trim()) {
+      const layer=coverRoles.indexOf('backText');
+      const spec={...coverTextSpec('backText',coverInk(options.writerCover.color)),value:options.blurb};
+      const fitError='The blurb needs more room above the barcode. Shorten or clear the copy here. Writer keeps the full text.';
+      if (spec.value.length>4096) throw new Error(fitError);
+      // Reflow at real print sizes. Never scale the finished lettering below 10 pt.
+      const image=await drawLettering(spec,300,limit,backTextWidth,
+        {breakLongWords:true,fitHeight:backTextHeight,minSize:10,fitError});
+      const start=coverTextPose('backText',image.bitmap,size.width);
+      const pose=backTextPlacement({...start,scale:1},image.bitmap,size.height);
+      if (!pose || pose.y+image.bitmap.height/2>backCoverBarcode(size.height).y) {
+        image.bitmap.close();
+        throw new Error(fitError);
+      }
+      layers[layer].visible=true;
+      history.push({tool:'image',image,layer,marks:[],drawn:0},{tool:'transform',layer,pose});
     }
     return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
       order:layers.map((_,i)=>i),future:[],sheet:{paper:surfacePaper,fill:null}};

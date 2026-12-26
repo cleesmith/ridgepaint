@@ -1,5 +1,5 @@
-import {readWriterCover} from './writer-cover.js?v=121';
-import {BookFields,bookDefaults} from './cover-panel.js?v=121';
+import {readWriterCover} from './writer-cover.js?v=122';
+import {BookFields,bookDefaults} from './cover-panel.js?v=122';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
@@ -37,7 +37,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
       try {
         const cover=await readWriterCover(params.get('transfer'),pages);
         if (current!==generation) return;
-        setBook(old=>({...old,title:cover.title,author:cover.author,writerCover:cover}));
+        setBook(old=>({...old,title:cover.title,author:cover.author,blurb:cover.blurb,writerCover:cover}));
       } catch {
         if (current===generation) setWarning('Only the page count came through. Try again from Writer or create a cover here.');
       } finally {
@@ -81,6 +81,8 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
           h('input',{type:'color',value:book.writerCover.color,
             onChange:e=>setBook({...book,writerCover:{...book.writerCover,color:e.target.value}})})))),
       h(BookFields,{book:coverBook,change:setBook,lettering:true}),
+      book.writerCover?.blurb?.trim() && h('label',{className:'book-fields'},'Back cover blurb',
+        h('textarea',{rows:4,value:book.blurb,onChange:e=>setBook({...book,blurb:e.target.value})})),
       h('label',null,'Painting surface',h('select',{value:book.surfacePaper,
         onChange:e=>setBook({...book,surfacePaper:e.target.value})},
         ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name))))),
@@ -98,6 +100,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
       cancel && h('button',{type:'button',disabled:busy,onClick:cancel},'Cancel')),
     paperback && h('details',{style:{marginTop:10}},h('summary',null,'Using a cover from Writer'),
       h('p',null,'After making a 6 × 9 PDF in Writer, choose Create a paperback cover using your EPUB cover. Check the paper stock and the sampled color. Leave On front unchecked if the artwork already includes the title and author. Spine text is available from 80 print pages.'),
+      h('p',null,'If the Authors EPUB has a blurb, edit or clear the copy here. Painter fits it above the barcode in 10–18 pt EB Garamond. If it needs more room, shorten it or remove blank lines. After creating the cover, select Back text to edit it. Your changes stay in Painter.'),
       h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.')),
     h('p',null,'You can open Painter once while online, let it finish loading, and bookmark it. Later, open that bookmark in the same browser to paint offline.'),
     h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>{

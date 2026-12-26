@@ -34,7 +34,7 @@ function measureLettering(ctx,spec,dpi,wrapWidth,breakLongWords) {
       const candidate=line ? line+' '+word : word;
       if (line && ctx.measureText(candidate).width>wrapWidth) {wrapped.push(line);line=word;}
       else line=candidate;
-      // Keep even unbroken subtitle text within the front panel.
+      // Keep even unbroken text within the cover panel.
       if (breakLongWords && ctx.measureText(line).width>wrapWidth) {
         const token=line;
         line='';
@@ -59,7 +59,7 @@ function measureLettering(ctx,spec,dpi,wrapWidth,breakLongWords) {
   return {lines,step,left,top,shadow,dx,dy,padX,padY,width,height,font};
 }
 
-export async function drawLettering(spec, dpi, limit, wrapWidth, {breakLongWords=false,fitHeight}={}) {
+export async function drawLettering(spec, dpi, limit, wrapWidth, {breakLongWords=false,fitHeight,minSize=1,fitError='Shorten the subtitle or remove some line breaks.'}={}) {
   if (!validLettering(spec)) throw new Error('Enter text and a size between 1 and 600 pt.');
   const faces = await document.fonts.load(letteringFont(spec,dpi), spec.value);
   if (!faces.length) throw new Error('EB Garamond could not be loaded.');
@@ -68,7 +68,7 @@ export async function drawLettering(spec, dpi, limit, wrapWidth, {breakLongWords
   let layout=measureLettering(ctx,spec,dpi,wrapWidth,breakLongWords);
   // Fit a new cover before allocating pixels. Later edits use the chosen point size.
   if (fitHeight!==undefined && layout.height>fitHeight) {
-    let low=1, high=Math.floor(spec.size);
+    let low=minSize, high=Math.floor(spec.size);
     while (low<=high) {
       const size=Math.floor((low+high)/2);
       const trial=measureLettering(ctx,{...spec,size},dpi,wrapWidth,breakLongWords);
@@ -76,7 +76,7 @@ export async function drawLettering(spec, dpi, limit, wrapWidth, {breakLongWords
         spec={...spec,size}; layout=trial; low=size+1;
       } else high=size-1;
     }
-    if (layout.height>fitHeight) throw new Error('Shorten the subtitle or remove some line breaks.');
+    if (layout.height>fitHeight) throw new Error(fitError);
   }
   const {lines,step,left,top,shadow,dx,dy,padX,padY,width,height,font}=layout;
   if (Math.max(width,height) > limit || width * height > 32000000)

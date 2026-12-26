@@ -1,5 +1,5 @@
 import {retainedBytes} from './artwork-memory.js?v=97';
-import {drawLettering} from './lettering.js?v=114';
+import {drawLettering} from './lettering.js?v=122';
 import {sameWashRange,openWash, addWashDab, dryWashDab, washRuns, washTail, frozenTile, evaporationRate, paperMoisture, wetExistingWash} from './wash-field.js?v=95';
 import {defaultDrying, defaultWater, isWaterBrush, isWetStroke, makeWaterFlow, advanceWater} from './watercolor.js?v=119';
 import {freshPaint, ivoryBlack} from './pigments.js?v=85';
@@ -9,16 +9,16 @@ import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-st
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=119';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=121';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=122';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=121';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=121';
-import {reflowLayers} from './cover-reflow.js?v=121';
-import {unpackPainting,closeImages} from './painting-file.js?v=121';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=122';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=122';
+import {reflowLayers} from './cover-reflow.js?v=122';
+import {unpackPainting,closeImages} from './painting-file.js?v=122';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -1589,7 +1589,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     const wrap=subtitle || (!point && role==='backText');
     const space=subtitle && emptySlot ? subtitleSpace(placedCoverText('frontTitle'),placedCoverText('frontAuthor')) : null;
     const fitHeight=fitSubtitle && space?.height>0 ? space.height : undefined;
-    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,wrap ? backTextWidth : undefined,{breakLongWords:subtitle,fitHeight});
+    const image=await drawLettering(spec,docSize.dpi,current.maxDimension,wrap ? backTextWidth : undefined,{breakLongWords:wrap,fitHeight});
     try {
       if (disposed || renderer!==current || documentKey!==key || selectedLayer!==layer || allocating || placement)
         throw new Error('The canvas changed. Try placing the text again.');
