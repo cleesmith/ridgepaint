@@ -1,5 +1,5 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=118';
+import {stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=121';
 import {openImage} from './image-files.js?v=50';
 
 export const bookDefaults={pages:200,paper:'bw-white',title:'',subtitle:'',author:'',front:false,spine:true};

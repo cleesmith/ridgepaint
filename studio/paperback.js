@@ -173,18 +173,37 @@ export function coverTextPose(role,bitmap,width) {
     scale,angle:spine?Math.PI/2:0};
 }
 
+// Choose the higher-contrast ink for the selected back and spine.
+function spineInk(color) {
+  const [r,g,b]=color.slice(1).match(/../g).map(hex=>{
+    const c=parseInt(hex,16)/255;
+    return c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4;
+  });
+  return .2126*r+.7152*g+.0722*b>.179 ? '#000000' : '#ffffff';
+}
+
 export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
   const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
   const layers=coverRoles.map(coverLayer),history=[],front={};
+  let original;
   try {
-    // The selected paper already shows through an empty Background color layer.
+    if (options.writerCover) {
+      const {blob,color}=options.writerCover;
+      original=await createImageBitmap(blob);
+      const materials={background:{color},front:{bitmap:original,blob,x:.5,y:.5}};
+      for (const [part,value] of Object.entries(materials)) {
+        const image=await coverLayerImage(part,value,size.width);
+        history.push(...coverLayerEdits(coverRoles.indexOf(part),image,size.width));
+      }
+    }
     for (const area of ['front','spine']) {
       if(area==='spine' && size.printPages<80) continue;
       for (const field of ['title','author']) {
         const value=options[field]?.trim();
         if(!value || !options[area]) continue;
         const role=area+(field==='title'?'Title':'Author'), layer=coverRoles.indexOf(role);
-        const spec={...coverTextSpec(role),value};
+        const ink=area==='spine' && options.writerCover ? spineInk(options.writerCover.color) : undefined;
+        const spec={...coverTextSpec(role,ink),value};
         const ctx=document.createElement('canvas').getContext('2d');
         const font=(field==='title'?'700 ':'400 ')+'100px "Painter EB Garamond"';
         await document.fonts.load(font,value);ctx.font=font;
@@ -209,7 +228,7 @@ export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
     }
     return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
       order:layers.map((_,i)=>i),future:[],sheet:{paper:surfacePaper,fill:null}};
-  } catch(error) { for(const e of history) e.image?.bitmap.close();throw error; }
+  } catch(error) { original?.close();for(const e of history) e.image?.bitmap.close();throw error; }
 }
 
 // The PDF MediaBox uses the unrounded physical width. Guides are a DOM overlay
