@@ -1,8 +1,8 @@
 // All print geometry starts in inches. Only the raster backing store is rounded.
 import {drawLettering} from './lettering.js?v=122';
-import {initialSheet} from './sheet.js?v=18';
 import {blankLayer} from './layer-stack.js?v=97';
 
+export const defaultCoverSurface = 'plain';
 export const stocks = {
   'bw-white': ['Black ink · white paper', .002252, 24, 828],
   'bw-cream': ['Black ink · cream paper', .0025, 24, 776],
@@ -183,7 +183,7 @@ function coverInk(color) {
   return .2126*r+.7152*g+.0722*b>.179 ? '#000000' : '#ffffff';
 }
 
-export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
+export async function newBook(options,limit,surfacePaper=options.surfacePaper ?? defaultCoverSurface) {
   const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
   const layers=coverRoles.map(coverLayer),history=[],front={};
   let original;

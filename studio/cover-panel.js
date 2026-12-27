@@ -1,8 +1,8 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=123';
+import {defaultCoverSurface,stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=126';
 import {openImage} from './image-files.js?v=50';
 
-export const bookDefaults={pages:200,paper:'bw-white',title:'',subtitle:'',author:'',front:false,spine:true};
+export const bookDefaults={pages:200,paper:'bw-white',surfacePaper:defaultCoverSurface,title:'',subtitle:'',author:'',front:false,spine:true};
 export function BookFields({book,change,lettering=false}) {
   let size;
   try {size=dimensions(book);} catch {}

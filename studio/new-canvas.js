@@ -1,10 +1,12 @@
-import {readWriterCover} from './writer-cover.js?v=123';
-import {BookFields,bookDefaults} from './cover-panel.js?v=123';
+import {readWriterCover} from './writer-cover.js?v=126';
+import {BookFields,bookDefaults} from './cover-panel.js?v=126';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
+const surfaceHelp = 'For paperbacks, Painting surface defaults to Plain under Cover artwork. With a cover from Writer, it’s directly below Back and spine. Changing the texture leaves the print size unchanged.';
+
 export function NewCanvas({studio, busy, startup, preset, setPreset, create, openPainting, cancel, error}) {
-  const [book,setBook]=useState(()=>({...bookDefaults,pages:null,surfacePaper:studio.surfacePaper}));
+  const [book,setBook]=useState(()=>({...bookDefaults,pages:null}));
   const [reading,setReading]=useState(false);
   const [warning,setWarning]=useState('');
   const [preview,setPreview]=useState('');
@@ -31,7 +33,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
       history.replaceState(history.state,'',location.pathname+location.search);
       if (!valid) return;
       setPreset('paperback');
-      setBook(old=>({...bookDefaults,pages,surfacePaper:old.surfacePaper}));
+      setBook({...bookDefaults,pages});
       if (!params.has('transfer')) return;
       setReading(true);
       try {
@@ -95,6 +97,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
     h('details',{className:'canvas-help'},h('summary',null,'About Painter & Help'),
       h('p',null,'Painter is a browser painting studio. Open it online once, let it finish loading and bookmark it to paint offline in the same browser. Export a .ridgepaint file to keep your layers editable.'),
       h('p',null,'Choose Letter for a landscape sheet, Custom Size for your own dimensions or Paperback Cover for a 6 × 9 book. Choose Create to begin. At startup, × or Cancel opens a blank Letter canvas. Later, either returns to your painting.'),
+      h('p',null,surfaceHelp),
       h('p',null,'Import Image starts a canvas from a PNG or JPEG. To add an image to a painting, choose File → Import as Layer. File also offers Export and, on supported devices, Share.')));
 
   const coverOptions = paperback && h('fieldset',{disabled:busy||reading,className:'book-options'},
@@ -118,7 +121,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
 
   const writerHelp = paperback && h('section',{className:'canvas-help writer-help','aria-labelledby':'writer-help-title'},
     h('h3',{id:'writer-help-title'},'Using a cover from Writer'),
-    h('p',null,'In Writer’s 6 × 9 PDF proof, choose Create a paperback cover using your EPUB cover. Check the PDF page count, KDP ink and paper, and the sampled color. Under Cover artwork, Painting surface changes only the texture.'),
+    h('p',null,'In Writer’s 6 × 9 PDF proof, choose Create a paperback cover using your EPUB cover. Check the page count, ink, paper and sampled color. '+surfaceHelp),
     h('p',null,'Leave On front off if the artwork already includes the title and author. On spine needs 80 print pages. Edit or clear the blurb here. Painter fits it above the barcode in 10–18 pt EB Garamond. Select Back text to edit it later. Your original stays in Writer.'),
     h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.'));
 
