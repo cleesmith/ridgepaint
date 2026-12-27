@@ -1,5 +1,5 @@
 import {openImage} from './image-files.js?v=50';
-import {panelWidth,panelHeight} from './paperback.js?v=122';
+import {panelWidth,panelHeight} from './paperback.js?v=123';
 
 // One shared slot. Compare and remove in the same transaction so a late tab
 // cannot consume the next book, even if both proofs have the same page count.

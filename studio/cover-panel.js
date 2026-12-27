@@ -1,5 +1,5 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=122';
+import {stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=123';
 import {openImage} from './image-files.js?v=50';
 
 export const bookDefaults={pages:200,paper:'bw-white',title:'',subtitle:'',author:'',front:false,spine:true};
@@ -7,19 +7,34 @@ export function BookFields({book,change,lettering=false}) {
   let size;
   try {size=dimensions(book);} catch {}
   function set(key,value) {change({...book,[key]:value});}
-  return h('div',{className:'book-fields'},
-    h('label',null,'Final interior page count of PDF',h('input',{type:'number',step:1,min:24,max:830,required:true,
-      value:book.pages||'',onChange:e=>set('pages',Number(e.target.value))})),
-    h('label',null,'KDP: Interior ink and paper',h('select',{value:book.paper,onChange:e=>set('paper',e.target.value)},
-      ...Object.entries(stocks).map(([id,[label]])=>h('option',{key:id,value:id},label)))),
-    size && h('p',{className:'paper-dimensions'},size.printPages+' print pages · '+Number(size.spine.toFixed(5))+' in spine · '+Number(size.inches.toFixed(5))+' × 9.25 in'),
-    size && stockWarning(book) && h('p',{className:'cover-warning'},stockWarning(book)),
-    lettering && h('div',null,
-      h('label',null,'Book title (optional)',h('input',{type:'text',maxLength:220,value:book.title,onChange:e=>set('title',e.target.value)})),
-      h('label',null,'Author (optional)',h('input',{type:'text',maxLength:160,value:book.author,onChange:e=>set('author',e.target.value)})),
-      (book.title || book.author) && h('div',{className:'cover-checks'},...['front','spine'].map(key=>h('label',{key},
-        h('input',{type:'checkbox',checked:book[key]&&(key==='front'||size?.printPages>=80),disabled:key==='spine'&&!(size?.printPages>=80),
-          onChange:e=>set(key,e.target.checked)}),key==='front'?'On front':size?.printPages>=80?'On spine':'On spine (80+ print pages)'))),
+  const spineAllowed=size?.printPages>=80;
+  const warning=size && stockWarning(book);
+  const spine=size && Number(size.spine.toFixed(5))+' in';
+  const full=size && Number(size.inches.toFixed(5))+' × 9.25 in';
+  const print=h('div',{className:'book-fields'},
+    lettering && h('h3',null,'Print size'),
+    h('label',null,lettering?'PDF page count':'Final interior page count of PDF',
+      h('input',{type:'number',inputMode:'numeric',step:1,min:24,max:830,required:true,
+        value:book.pages||'',onChange:e=>set('pages',Number(e.target.value))})),
+    h('label',null,lettering?'KDP ink and paper':'KDP: Interior ink and paper',
+      h('select',{value:book.paper,onChange:e=>set('paper',e.target.value)},
+        ...Object.entries(stocks).map(([id,[label]])=>h('option',{key:id,value:id},label)))),
+    size && (lettering ? h('dl',{className:'print-summary','aria-live':'polite','aria-atomic':true},
+      h('dt',null,'Print pages'),h('dd',null,size.printPages),
+      h('dt',null,'Spine width'),h('dd',null,spine),
+      h('dt',null,'Full cover'),h('dd',null,full)) :
+      h('p',{className:'paper-dimensions'},size.printPages+' print pages · '+spine+' spine · '+full)),
+    warning && h('p',{className:'cover-warning'},warning));
+  if (!lettering) return print;
+  return h('div',{className:'book-columns'},print,
+    h('div',{className:'book-fields'},
+      h('h3',null,'Lettering'),
+      h('label',null,'Book title',h('input',{type:'text',placeholder:'Optional',maxLength:220,value:book.title,onChange:e=>set('title',e.target.value)})),
+      h('label',null,'Author',h('input',{type:'text',placeholder:'Optional',maxLength:160,value:book.author,onChange:e=>set('author',e.target.value)})),
+      h('div',{className:'cover-checks'},...['front','spine'].map(key=>h('label',{key},
+        h('input',{type:'checkbox',checked:book[key]&&(key==='front'||spineAllowed),disabled:key==='spine'&&!spineAllowed,
+          onChange:e=>set(key,e.target.checked)}),key==='front'?'On front':'On spine'))),
+      !spineAllowed && h('p',{className:'paper-dimensions'},'Spine lettering needs 80 print pages.'),
       h('label',null,'Front subtitle (optional)',h('textarea',{rows:3,maxLength:4096,value:book.subtitle??'',
         placeholder:'Press Return to start a new line.',onChange:e=>set('subtitle',e.target.value)}))));
 }

@@ -1,7 +1,8 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=122';
-import {stockWarning} from './paperback.js?v=122';
-import {NewCanvas} from './new-canvas.js?v=122';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=123';
+import {stockWarning} from './paperback.js?v=123';
+import {NewCanvas} from './new-canvas.js?v=123';
+import {letter} from './sheet.js?v=18';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
 
@@ -140,17 +141,23 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     }
   }
   const size = studio.size;
-  const canvasTitles = {letter:'8.5″ × 11″ Letter Canvas',custom:'New Canvas',paperback:'6″ × 9″ Paperback Book Cover'};
-  return h('dialog',{ref:dialog,className:'file-panel','aria-labelledby':'file-title',
+  function cancelCanvas() {
+    if (locked) return;
+    // At startup the renderer only has a placeholder. Later, leave the painting intact.
+    if (startup) createCanvas(letter);
+    else close();
+  }
+  return h('dialog',{ref:dialog,className:creating?'file-panel canvas-dialog':'file-panel','aria-labelledby':'file-title',
     onClick:e=>{
-      if (startup || locked || e.target !== dialog.current) return;
+      if (creating || locked || e.target !== dialog.current) return;
       const r = dialog.current.getBoundingClientRect();
       if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
     },
-    onCancel:e=>{e.preventDefault();if (!startup && !locked) close();}},
-    h('div',{className:'file-heading'},h('strong',{id:'file-title'},creating ? canvasTitles[preset] : 'File'),
-      !startup && h('button',{type:'button',disabled:locked,onClick:close},'Done')),
-    creating ? h(NewCanvas,{studio,busy:locked,startup,preset,setPreset,create:createCanvas,openPainting:choosePainting,cancel:startup ? null : ()=>{setError('');setCreating(false);}}) : h('div',null,
+    onCancel:e=>{e.preventDefault();if (creating) cancelCanvas();else if (!locked) close();}},
+    creating ? h(NewCanvas,{studio,busy:locked,startup,preset,setPreset,error,
+      create:createCanvas,openPainting:choosePainting,cancel:cancelCanvas}) : h('div',null,
+    h('div',{className:'file-heading'},h('strong',{id:'file-title'},'File'),
+      h('button',{type:'button',disabled:locked,onClick:close},'Done')),
     h('button',{type:'button',className:'new-canvas-link',disabled:locked,onClick:()=>{setPreset('letter');setError('');setCreating(true);}},'New canvas…'),
     h('label',null,'Painting name',h('input',{type:'text',maxLength:120,value:name,disabled:locked,
       onChange:e=>setName(e.target.value)})),
@@ -171,5 +178,5 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
       h('button',{type:'button',disabled:locked,onClick:choosePainting},'Open .ridgepaint'),
       h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>fromInput(e,false)}))),
     h('input',{ref:projectPicker,hidden:true,type:'file',accept:'.ridgepaint',onChange:e=>fromInput(e,true)}),
-    error ? h('p',{role:'alert'},error) : (busy || (!creating && !ready)) && h('p',{role:'status'},busy ? (creating ? 'Creating canvas…' : 'Importing…') : 'Preparing export…'));
+    !creating && (error ? h('p',{role:'alert'},error) : (busy || !ready) && h('p',{role:'status'},busy ? 'Importing…' : 'Preparing export…')));
 }

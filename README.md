@@ -2,15 +2,27 @@
 
 Painter is a browser painting studio. It also creates 6 × 9 inch paperback covers. Open Painter in a WebGPU-capable browser while online and let it finish loading before using it offline. Export a .ridgepaint file to keep an editable copy of your work.
 
+## Start a canvas
+
+When Painter opens, choose a **Canvas type**. You can also start a new canvas from **File → New canvas** or **Surface → New canvas**.
+
+- **Letter** opens a landscape sheet measuring 11 × 8.5 inches (3300 × 2550 px at 300 DPI).
+- **Custom Size** lets you enter the width and height in pixels and a resolution of at least 300 DPI. Check the print size as you adjust the numbers.
+- **Paperback Cover** opens the 6 × 9 cover settings. On wide screens, the artwork, print size, lettering and back cover blurb appear side by side. Smaller screens use fewer columns.
+
+Choose **Create** to use your settings. At startup, **×**, **Cancel** or **Escape** opens a blank Letter canvas. If you already have a canvas open, these actions return you to it without changing your work.
+
+Letter and Custom Size also offer **Import Image**, **Open .ridgepaint** and **About Painter & Help**. Import Image starts a canvas from a PNG or JPEG. To add an image to an existing painting, use **File → Import as Layer**. The File menu also offers Open .ridgepaint, Export and, in supported browsers, Share.
+
 ## Create a paperback cover
 
 Choose **Paperback Cover** and enter the final interior PDF page count, or open Painter from the 6 × 9 PDF proof in Writer. The original link fills in only the page count.
 
 1. To reuse your front artwork, choose **Create a paperback cover using your EPUB cover** in Writer. Painter shows the front image and fills in the proof’s page count, title and author.
-2. Check the ink and paper. These affect spine width. Adjust **Back and spine** if you prefer a different solid color. The initial color comes from the edges of the front image.
+2. Under **Print size**, check **PDF page count** and **KDP ink and paper**. Painter recalculates print pages, spine width and full cover dimensions as you make changes. **Painting surface** controls the texture. If you used a Writer cover, adjust **Back and spine** to change the color sampled from the edges of the front image.
 3. Leave **On front** off if the image already has lettering. **On spine** is available from 80 print pages. Painter rounds an odd interior count up to the next even number for printing.
-4. If you saved a paperback blurb on Writer’s Title Page, edit or clear the copy in **Back cover blurb**. Painter wraps paragraphs and fits the text inside the print guides above the barcode, using 18 pt EB Garamond down to 10 pt. If the text still needs more room, shorten it or remove blank lines. Your Authors EPUB keeps the original.
-5. Choose **Create cover**. The front image, background, spine lettering and **Back text** are separate layers. Select **Back text** to edit the blurb or add your own. Use **Cover → Background** to change the color later. Check the contrast and barcode area after editing.
+4. Type an optional **Back cover blurb**, or edit or clear the copy from Writer’s Title Page. Painter wraps paragraphs and fits the text inside the print guides above the barcode, using 18 pt EB Garamond down to 10 pt. If the text still needs more room, shorten it or remove blank lines. Your Authors EPUB keeps the original.
+5. Choose **Create**. The front image, background, spine lettering and **Back text** are separate layers. Use **Cover → Front** to place artwork, select **Back text** to edit the blurb and use **Cover → Background** to change the color. Check the contrast and barcode area after editing.
 6. Save an editable .ridgepaint copy, then choose **File → Paperback cover PDF (.pdf)** for printing.
 
 ## Using Writer offline

@@ -1,9 +1,9 @@
-import {readWriterCover} from './writer-cover.js?v=122';
-import {BookFields,bookDefaults} from './cover-panel.js?v=122';
+import {readWriterCover} from './writer-cover.js?v=123';
+import {BookFields,bookDefaults} from './cover-panel.js?v=123';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
-export function NewCanvas({studio, busy, startup, preset, setPreset, create, openPainting, cancel}) {
+export function NewCanvas({studio, busy, startup, preset, setPreset, create, openPainting, cancel, error}) {
   const [book,setBook]=useState(()=>({...bookDefaults,pages:null,surfacePaper:studio.surfacePaper}));
   const [reading,setReading]=useState(false);
   const [warning,setWarning]=useState('');
@@ -58,54 +58,76 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
   const custom = preset === 'custom';
   const size = custom ? {width:Number(width),height:Number(height),dpi:Number(dpi)} : letter;
   const max = studio.maxDimension;
+  const title = paperback ? '6″ × 9″ Paperback Book Cover' : custom ? 'New Canvas' : '11″ × 8.5″ Letter Canvas';
   function field(label, value, setValue, min, max) {
     return h('label',null,label,h('input',{type:'number',inputMode:'numeric',step:1,min,max,
       value,required:true,disabled:busy,onChange:e=>setValue(e.target.value)}));
   }
-  return h('form',{className:'new-canvas',onSubmit:e=>{
+  function submit(e) {
     e.preventDefault();
-    if(paperback) {if(!busy && !reading) create(null,null,coverBook);return;}
-    if (!busy && validSize(size) && (!max || Math.max(size.width,size.height) <= max)) create(size);
-  }},
-    h('label',{className:'canvas-type'},'Canvas type',
-      h('select',{value:preset,disabled:busy,onChange:e=>setPreset(e.target.value)},
-        h('option',{value:'letter'},'Letter'),
-        h('option',{value:'custom'},'Custom Size'),
-        h('option',{value:'paperback'},'Paperback Cover'))),
-    paperback && reading && h('p',{role:'status'},'Reading the EPUB cover from Writer…'),
-    paperback && warning && h('p',{role:'alert'},warning),
-    paperback && h('fieldset',{disabled:busy||reading,className:'book-options'},
-      book.writerCover && h('div',{style:{display:'flex',gap:12,alignItems:'center',marginTop:10}},
-        preview && h('img',{src:preview,width:53,height:80,alt:'Front cover from Writer'}),
-        h('div',null,'EPUB cover from Writer',h('label',{className:'cover-color'},'Back and spine',
-          h('input',{type:'color',value:book.writerCover.color,
-            onChange:e=>setBook({...book,writerCover:{...book.writerCover,color:e.target.value}})})))),
-      h(BookFields,{book:coverBook,change:setBook,lettering:true}),
-      book.writerCover?.blurb?.trim() && h('label',{className:'book-fields'},'Back cover blurb',
-        h('textarea',{rows:4,value:book.blurb,onChange:e=>setBook({...book,blurb:e.target.value})})),
-      h('label',null,'Painting surface',h('select',{value:book.surfacePaper,
-        onChange:e=>setBook({...book,surfacePaper:e.target.value})},
-        ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name))))),
-    custom && h('div',{className:'pixel-fields'},field('Width (px)',width,setWidth,1,max),
-      field('Height (px)',height,setHeight,1,max)),
-    custom && field('Resolution (DPI)',dpi,setDpi,letter.dpi,maxDpi),
-    !paperback && h('p',{className:'paper-dimensions'},custom
-      ? (validSize(size) ? 'Print size · '+printSize(size) : 'Enter whole pixels and at least 300 DPI.')
-      : letter.width+' × '+letter.height+' px · '+letter.dpi+' DPI'),
-    h('div',{className:'file-actions'},
-      h('button',{type:'submit',disabled:busy||(paperback&&reading)},paperback?'Create cover':'Create'),
-      !paperback && h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import Image…')),
-    h('div',{className:'file-actions'},
+    if (busy || reading) return;
+    if (paperback) create(null,null,coverBook);
+    else if (validSize(size) && (!max || Math.max(size.width,size.height) <= max)) create(size);
+  }
+
+  const canvasOptions = !paperback && h('div',null,
+    h('div',{className:'canvas-grid'},
+      h('label',null,'Canvas type',
+        h('select',{value:preset,disabled:busy,onChange:e=>setPreset(e.target.value)},
+          h('option',{value:'letter'},'Letter'),
+          h('option',{value:'custom'},'Custom Size'),
+          h('option',{value:'paperback'},'Paperback Cover'))),
+      custom ? h('div',null,field('Width (px)',width,setWidth,1,max),
+        h('p',{className:'paper-dimensions'},validSize(size) ? 'Print size · '+printSize(size) : 'Enter whole pixels and at least 300 DPI.'))
+        : h('div',null,h('h3',null,'Canvas size'),letter.width+' × '+letter.height+' px'),
+      custom ? field('Height (px)',height,setHeight,1,max)
+        : h('div',null,h('h3',null,'Resolution'),letter.dpi+' DPI'),
+      custom ? field('Resolution (DPI)',dpi,setDpi,letter.dpi,maxDpi)
+        : h('div',null,h('h3',null,'Print size'),printSize(letter))),
+    h('div',{className:'canvas-files'},
+      h('button',{type:'button',disabled:busy,onClick:()=>picker.current.click()},'Import Image…'),
       h('button',{type:'button',disabled:busy,onClick:openPainting},'Open .ridgepaint'),
-      cancel && h('button',{type:'button',disabled:busy,onClick:cancel},'Cancel')),
-    paperback && h('details',{style:{marginTop:10}},h('summary',null,'Using a cover from Writer'),
-      h('p',null,'After making a 6 × 9 PDF in Writer, choose Create a paperback cover using your EPUB cover. Check the paper stock and the sampled color. Leave On front unchecked if the artwork already includes the title and author. Spine text is available from 80 print pages.'),
-      h('p',null,'If the Authors EPUB has a blurb, edit or clear the copy here. Painter fits it above the barcode in 10–18 pt EB Garamond. If it needs more room, shorten it or remove blank lines. After creating the cover, select Back text to edit it. Your changes stay in Painter.'),
-      h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.')),
-    h('p',null,'You can open Painter once while online, let it finish loading, and bookmark it. Later, open that bookmark in the same browser to paint offline.'),
-    h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>{
-      const file=e.target.files[0];
-      e.target.value='';
-      if (file && !busy) create(null,file);
-    }}));
+      h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.png,.jpg,.jpeg',onChange:e=>{
+        const file=e.target.files[0];
+        e.target.value='';
+        if (file && !busy) create(null,file);
+      }})),
+    h('details',{className:'canvas-help'},h('summary',null,'About Painter & Help'),
+      h('p',null,'Painter is a browser painting studio. Open it online once, let it finish loading and bookmark it to paint offline in the same browser. Export a .ridgepaint file to keep your layers editable.'),
+      h('p',null,'Choose Letter for a landscape sheet, Custom Size for your own dimensions or Paperback Cover for a 6 × 9 book. Choose Create to begin. At startup, × or Cancel opens a blank Letter canvas. Later, either returns to your painting.'),
+      h('p',null,'Import Image starts a canvas from a PNG or JPEG. To add an image to a painting, choose File → Import as Layer. File also offers Export and, on supported devices, Share.')));
+
+  const coverOptions = paperback && h('fieldset',{disabled:busy||reading,className:'book-options'},
+    h('div',{className:'cover-artwork'},
+      h('h3',null,'Cover artwork'),
+      book.writerCover ? h('div',null,
+        preview && h('img',{src:preview,alt:'Front cover from Writer'}),
+        h('p',{className:'art-caption'},'EPUB cover from Writer'),
+        h('label',{className:'cover-color'},'Back and spine',
+          h('input',{type:'color',value:book.writerCover.color,
+            onChange:e=>setBook({...book,writerCover:{...book.writerCover,color:e.target.value}})})))
+        : !reading && h('p',null,'Choose Create, then paint your cover or add an image in Cover → Front.'),
+      h('details',{className:'canvas-help'},h('summary',null,'Using a cover from Writer'),
+        h('p',null,'In Writer’s 6 × 9 PDF proof, choose Create a paperback cover using your EPUB cover. Check the PDF page count, KDP ink and paper, and the sampled color. Painting surface changes the texture only.'),
+        h('p',null,'Leave On front off if the artwork already includes the title and author. On spine needs 80 print pages. Edit or clear the blurb here. Painter fits it above the barcode in 10–18 pt EB Garamond. Select Back text to edit it later. Your original stays in Writer.'),
+        h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.'))),
+    h(BookFields,{book:coverBook,change:setBook,lettering:true}),
+    h('div',{className:'book-fields blurb-field'},
+      h('label',null,'Back cover blurb',
+        h('textarea',{rows:7,placeholder:'Optional',value:book.blurb??'',onChange:e=>setBook({...book,blurb:e.target.value})})),
+      h('p',{className:'paper-dimensions'},'Fits above the barcode.')));
+
+  return h('form',{className:'new-canvas',onSubmit:submit},
+    h('header',null,h('strong',{id:'file-title'},title),
+      paperback && h('label',null,'Painting surface',h('select',{value:book.surfacePaper,disabled:busy||reading,
+        onChange:e=>setBook({...book,surfacePaper:e.target.value})},
+        ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name)))),
+      h('button',{type:'button',className:'canvas-close','aria-label':'Close',disabled:busy,onClick:cancel},'×')),
+    h('div',{className:'canvas-body'},canvasOptions,coverOptions),
+    h('div',{className:'canvas-message','aria-live':'polite'},
+      (error || warning) && h('p',{role:'alert'},error || warning),
+      (busy || reading) && h('p',{role:'status'},reading?'Reading the EPUB cover from Writer…':'Creating canvas…')),
+    h('footer',null,
+      h('button',{type:'button',disabled:busy,onClick:cancel},'Cancel'),
+      h('button',{type:'submit',disabled:busy||reading},'Create')));
 }

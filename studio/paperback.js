@@ -227,10 +227,10 @@ export async function newBook(options,limit,surfacePaper=initialSheet.paper) {
       history.push({tool:'image',image,layer,marks:[],drawn:0});
       history.push({tool:'transform',layer,pose:subtitlePlacement(image.bitmap,size.width,space.top)});
     }
-    if (options.writerCover && options.blurb?.trim()) {
+    if (options.blurb?.trim()) {
       const layer=coverRoles.indexOf('backText');
-      const spec={...coverTextSpec('backText',coverInk(options.writerCover.color)),value:options.blurb};
-      const fitError='The blurb needs more room above the barcode. Shorten or clear the copy here. Writer keeps the full text.';
+      const spec={...coverTextSpec('backText',options.writerCover ? coverInk(options.writerCover.color) : undefined),value:options.blurb};
+      const fitError='The blurb needs more room above the barcode. Shorten it or remove blank lines.';
       if (spec.value.length>4096) throw new Error(fitError);
       // Reflow at real print sizes. Never scale the finished lettering below 10 pt.
       const image=await drawLettering(spec,300,limit,backTextWidth,
