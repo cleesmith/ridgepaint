@@ -16,7 +16,7 @@ Letter and Custom Size also offer **Import Image**, **Open .ridgepaint** and **A
 
 ## Create a paperback cover
 
-Choose **Paperback Cover** and enter the final interior PDF page count, or open Painter from the 6 × 9 PDF proof in Writer. The original link fills in only the page count.
+Choose **Paperback Cover** and enter the final interior PDF page count, or open Painter from the 6 × 9 PDF proof in Writer. The original link fills in only the page count. The **Using a cover from Writer** instructions appear below the settings and stay visible without an extra click.
 
 1. To reuse your front artwork, choose **Create a paperback cover using your EPUB cover** in Writer. Painter shows the front image and fills in the proof’s page count, title and author.
 2. Under **Print size**, check **PDF page count** and **KDP ink and paper**. Painter recalculates print pages, spine width and full cover dimensions as you make changes. **Painting surface** controls the texture. If you used a Writer cover, adjust **Back and spine** to change the color sampled from the edges of the front image.

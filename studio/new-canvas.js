@@ -106,16 +106,18 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
         h('label',{className:'cover-color'},'Back and spine',
           h('input',{type:'color',value:book.writerCover.color,
             onChange:e=>setBook({...book,writerCover:{...book.writerCover,color:e.target.value}})})))
-        : !reading && h('p',null,'Choose Create, then paint your cover or add an image in Cover → Front.'),
-      h('details',{className:'canvas-help'},h('summary',null,'Using a cover from Writer'),
-        h('p',null,'In Writer’s 6 × 9 PDF proof, choose Create a paperback cover using your EPUB cover. Check the PDF page count, KDP ink and paper, and the sampled color. Painting surface changes the texture only.'),
-        h('p',null,'Leave On front off if the artwork already includes the title and author. On spine needs 80 print pages. Edit or clear the blurb here. Painter fits it above the barcode in 10–18 pt EB Garamond. Select Back text to edit it later. Your original stays in Writer.'),
-        h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.'))),
+        : !reading && h('p',null,'Choose Create, then paint your cover or add an image in Cover → Front.')),
     h(BookFields,{book:coverBook,change:setBook,lettering:true}),
     h('div',{className:'book-fields blurb-field'},
       h('label',null,'Back cover blurb',
         h('textarea',{rows:7,placeholder:'Optional',value:book.blurb??'',onChange:e=>setBook({...book,blurb:e.target.value})})),
       h('p',{className:'paper-dimensions'},'Fits above the barcode.')));
+
+  const writerHelp = paperback && h('section',{className:'canvas-help writer-help','aria-labelledby':'writer-help-title'},
+    h('h3',{id:'writer-help-title'},'Using a cover from Writer'),
+    h('p',null,'In Writer’s 6 × 9 PDF proof, choose Create a paperback cover using your EPUB cover. Check the PDF page count, KDP ink and paper, and the sampled color. Painting surface changes the texture only.'),
+    h('p',null,'Leave On front off if the artwork already includes the title and author. On spine needs 80 print pages. Edit or clear the blurb here. Painter fits it above the barcode in 10–18 pt EB Garamond. Select Back text to edit it later. Your original stays in Writer.'),
+    h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.'));
 
   return h('form',{className:'new-canvas',onSubmit:submit},
     h('header',null,h('strong',{id:'file-title'},title),
@@ -123,7 +125,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
         onChange:e=>setBook({...book,surfacePaper:e.target.value})},
         ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name)))),
       h('button',{type:'button',className:'canvas-close','aria-label':'Close',disabled:busy,onClick:cancel},'×')),
-    h('div',{className:'canvas-body'},canvasOptions,coverOptions),
+    h('div',{className:'canvas-body'},canvasOptions,coverOptions,writerHelp),
     h('div',{className:'canvas-message','aria-live':'polite'},
       (error || warning) && h('p',{role:'alert'},error || warning),
       (busy || reading) && h('p',{role:'status'},reading?'Reading the EPUB cover from Writer…':'Creating canvas…')),

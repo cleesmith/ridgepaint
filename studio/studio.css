@@ -605,7 +605,9 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .canvas-files { flex-wrap: wrap; margin: 20px 20px 0; }
 .canvas-help { font-size: 14px; line-height: 1.4; margin: 14px 20px 0; }
 .canvas-help summary { cursor: pointer; font-weight: 550; }
-.cover-artwork .canvas-help { margin-inline: 0; }
+.new-canvas .writer-help { border-top: var(--rule); padding-top: 12px; }
+.new-canvas .writer-help h3 { margin-bottom: 0; font-size: 16px; }
+.new-canvas .writer-help p { margin-top: 6px; }
 .cover-artwork img { display: block; height: 180px; width: auto; max-width: 100%; object-fit: contain; margin: auto; }
 .new-canvas .art-caption { text-align: center; color: #4b5b50; font-size: 14px; margin-top: 5px; }
 .new-canvas .cover-color { justify-content: space-between; }
