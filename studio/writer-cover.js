@@ -84,6 +84,7 @@ export async function readWriterCover(token,pages) {
       catch {logoError=true;}
     }
     return {blob,publisherLogo,logoError,color:edgeColor(bitmap),title:record.title,author:record.author,
+      subtitle:typeof record.subtitle==='string' && record.subtitle.trim() ? record.subtitle : '',
       blurb:typeof record.blurb==='string' ? record.blurb : ''};
   } finally {bitmap.close();}
 }
