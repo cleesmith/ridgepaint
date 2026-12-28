@@ -26,14 +26,21 @@ export function dimensions({pages, paper}) {
 }
 // The spine's print width is fractional. The small image fits between
 // the two raster panel edges with a 1/16-inch inset on each side.
-const spineFootHeight=160, spineImageLimit=512;
+export const publisherLogoSize={width:192,height:160};
+const spineFootHeight=publisherLogoSize.height, spineImageLimit=512;
 function spineFootWidth(width) {return width-2*panelWidth-37.5;}
+// The smallest layer transform is 1/64. Leave both fold insets intact.
+export function canFitSpineLogo(book) {
+  try {return spineFootWidth(dimensions(book).width)>=publisherLogoSize.width/64;}
+  catch {return false;}
+}
 export function spineImageSizes(book) {
   const {spine,dpi,width,height}=dimensions(book);
-  const footWidth=Math.min(spineImageLimit,spineFootWidth(width));
+  const scale=Math.min(1,spineFootWidth(width)/publisherLogoSize.width);
   return {
     full:{width:Math.ceil(spine*dpi-1e-9),height},
-    foot:{width:Math.max(0,Math.ceil(footWidth)),height:spineFootHeight}
+    foot:publisherLogoSize,
+    fitted:scale>=1/64 ? {width:Math.round(scale*publisherLogoSize.width),height:Math.round(scale*spineFootHeight)} : null
   };
 }
 export function stockWarning(cover) {
@@ -165,12 +172,19 @@ export function subtitlePlacement(bitmap,width,top,previous) {
   return pose;
 }
 
-export function coverTextPose(role,bitmap,width) {
+function letteringRoom(role,withLogo) {
+  if (role==='spineTitle') return 1420;
+  if (role==='spineAuthor') return withLogo?790:930;
+  return backTextWidth;
+}
+
+export function coverTextPose(role,bitmap,width,withLogo=false) {
   if (role==='frontSubtitle') return subtitlePlacement(bitmap,width,subtitleSpace().top);
   const spine=role.startsWith('spine'),title=role.endsWith('Title'),back=role==='backText';
-  const room=spine?(title?1420:930):backTextWidth;
+  const room=letteringRoom(role,withLogo);
   const scale=Math.max(1/64,Math.min(1,room/bitmap.width,(spine?Math.max(1,width-2*panelWidth-37.5):back?backTextHeight:500)/bitmap.height));
-  return {x:spine?width/2:back?panelWidth/2:width-panelWidth+900,y:spine?(title?860:2130):back?1120:title?480:2330,
+  const spineY=title?860:withLogo?2060:2130;
+  return {x:spine?width/2:back?panelWidth/2:width-panelWidth+900,y:spine?spineY:back?1120:title?480:2330,
     scale,angle:spine?Math.PI/2:0};
 }
 
@@ -186,12 +200,17 @@ function coverInk(color) {
 export async function newBook(options,limit,surfacePaper=options.surfacePaper ?? defaultCoverSurface) {
   const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
   const layers=coverRoles.map(coverLayer),history=[],front={};
-  let original;
+  let original,logoBitmap;
   try {
     if (options.writerCover) {
-      const {blob,color}=options.writerCover;
+      const {blob,color,publisherLogo}=options.writerCover;
       original=await createImageBitmap(blob);
       const materials={background:{color},front:{bitmap:original,blob,x:.5,y:.5}};
+      if (publisherLogo && options.includeLogo!==false && canFitSpineLogo(options)) {
+        logoBitmap=await createImageBitmap(publisherLogo);
+        materials.logo={bitmap:logoBitmap,blob:publisherLogo,x:.5,y:.5};
+        layers[coverRoles.indexOf('logo')].visible=true;
+      }
       for (const [part,value] of Object.entries(materials)) {
         const image=await coverLayerImage(part,value,size.width);
         history.push(...coverLayerEdits(coverRoles.indexOf(part),image,size.width));
@@ -208,10 +227,10 @@ export async function newBook(options,limit,surfacePaper=options.surfacePaper ??
         const ctx=document.createElement('canvas').getContext('2d');
         const font=(field==='title'?'700 ':'400 ')+'100px "Painter EB Garamond"';
         await document.fonts.load(font,value);ctx.font=font;
-        const room=area==='spine'?(field==='title'?1420:930):1575;
+        const room=letteringRoom(role,!!logoBitmap);
         spec.size=Math.max(1,Math.min(spec.size,Math.floor(72*room/(3*ctx.measureText(value).width))));
         const image=await drawLettering(spec,300,limit);
-        const pose=coverTextPose(role,image.bitmap,size.width);
+        const pose=coverTextPose(role,image.bitmap,size.width,!!logoBitmap);
         if (area==='front') front[field]={bitmap:image.bitmap,pose,size:spec.size};
         layers[layer].visible=true;
         history.push({tool:'image',image,layer,marks:[],drawn:0},
@@ -246,7 +265,7 @@ export async function newBook(options,limit,surfacePaper=options.surfacePaper ??
     }
     return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
       order:layers.map((_,i)=>i),future:[],sheet:{paper:surfacePaper,fill:null}};
-  } catch(error) { original?.close();for(const e of history) e.image?.bitmap.close();throw error; }
+  } catch(error) { original?.close();logoBitmap?.close();for(const e of history) e.image?.bitmap.close();throw error; }
 }
 
 // The PDF MediaBox uses the unrounded physical width. Guides are a DOM overlay

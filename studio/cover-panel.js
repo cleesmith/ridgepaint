@@ -1,5 +1,5 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {defaultCoverSurface,stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=126';
+import {defaultCoverSurface,stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=127';
 import {openImage} from './image-files.js?v=50';
 
 export const bookDefaults={pages:200,paper:'bw-white',surfacePaper:defaultCoverSurface,title:'',subtitle:'',author:'',front:false,spine:true};
@@ -68,11 +68,10 @@ function spineSizes(book) {
   try { sizes=spineImageSizes(book); }
   catch (error) {return h('p',{className:'cover-warning',role:'status'},error.message);}
   return h('div',{'aria-live':'polite','aria-atomic':true},
-    h('p',null,'Minimum sizes to fill each area at 300 DPI'),
-    h('p',null,'Full spine with top and bottom bleed',imageMinimum(sizes.full)),
-    h('p',null,'Small image at the foot of the spine',sizes.foot.width>0 ? imageMinimum(sizes.foot) :
-      h('strong',{className:'cover-minimum'},'No room between guides')),
-    book.pages<80 && h('p',{className:'cover-warning'},'Below 80 pages, a spine image may not fit between the guides.'),
+    h('p',null,'Full spine with top and bottom bleed at 300 DPI',imageMinimum(sizes.full)),
+    h('p',null,'Small image at the foot of the spine',imageMinimum(sizes.foot)),
+    !sizes.fitted ? h('p',{className:'cover-warning'},'No room for the publisher logo between guides.') :
+      sizes.fitted.width<sizes.foot.width && h('p',null,'Publisher logo on this spine (approx.)',imageMinimum(sizes.fitted)),
     h('p',{className:'paper-dimensions'},'Images start at the foot of the spine. Use Transform to move or resize them.'));
 }
 function LogoPreview({photo}) {

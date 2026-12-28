@@ -1,22 +1,29 @@
-import {readWriterCover} from './writer-cover.js?v=126';
-import {BookFields,bookDefaults} from './cover-panel.js?v=126';
+import {readWriterCover} from './writer-cover.js?v=127';
+import {canFitSpineLogo} from './paperback.js?v=127';
+import {BookFields,bookDefaults} from './cover-panel.js?v=127';
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
 import {letter, maxDpi, papers, printSize, validSize} from './sheet.js?v=18';
 
-const surfaceHelp = 'For paperbacks, Painting surface defaults to Plain under Cover artwork. With a cover from Writer, it’s directly below Back and spine. Changing the texture leaves the print size unchanged.';
+const surfaceHelp = 'Painting surface defaults to Plain under Cover artwork, below Back and spine when using Writer. It changes texture only.';
+const logoHelp = 'Painter fits the Title Page publisher logo into a 192 × 160 px image at the foot of the spine. It scales the image down on narrow spines. Uncheck Spine image to omit it or use Cover → Spine image to replace it later.';
 
-export function NewCanvas({studio, busy, startup, preset, setPreset, create, openPainting, cancel, error}) {
-  const [book,setBook]=useState(()=>({...bookDefaults,pages:null}));
-  const [reading,setReading]=useState(false);
-  const [warning,setWarning]=useState('');
+function usePreview(image) {
   const [preview,setPreview]=useState('');
-  const image=book.writerCover?.blob;
   useEffect(()=>{
     if (!image) {setPreview('');return;}
     const url=URL.createObjectURL(image);
     setPreview(url);
     return ()=>URL.revokeObjectURL(url);
   },[image]);
+  return preview;
+}
+
+export function NewCanvas({studio, busy, startup, preset, setPreset, create, openPainting, cancel, error}) {
+  const [book,setBook]=useState(()=>({...bookDefaults,pages:null}));
+  const [reading,setReading]=useState(false);
+  const [warning,setWarning]=useState('');
+  const preview=usePreview(book.writerCover?.blob);
+  const logoPreview=usePreview(book.writerCover?.publisherLogo);
   useEffect(()=>{
     let generation=0;
     async function readPageLink() {
@@ -39,6 +46,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
       try {
         const cover=await readWriterCover(params.get('transfer'),pages);
         if (current!==generation) return;
+        if (cover.logoError) setWarning('The publisher logo could not be read. You can add a spine image in Cover after creating the paperback.');
         setBook(old=>({...old,title:cover.title,author:cover.author,blurb:cover.blurb,writerCover:cover}));
       } catch {
         if (current===generation) setWarning('Only the page count came through. Try again from Writer or create a cover here.');
@@ -51,6 +59,7 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
     return ()=>{generation++;window.removeEventListener('hashchange',readPageLink);};
   },[]);
   const coverBook={...book,pages:book.pages ?? bookDefaults.pages};
+  const logoFits=canFitSpineLogo(coverBook);
   const paperback=preset==='paperback';
   const initial = startup ? letter : studio.size;
   const [width,setWidth] = useState(String(initial.width));
@@ -98,13 +107,14 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
       h('p',null,'Painter is a browser painting studio. Open it online once, let it finish loading and bookmark it to paint offline in the same browser. Export a .ridgepaint file to keep your layers editable.'),
       h('p',null,'Choose Letter for a landscape sheet, Custom Size for your own dimensions or Paperback Cover for a 6 × 9 book. Choose Create to begin. At startup, × or Cancel opens a blank Letter canvas. Later, either returns to your painting.'),
       h('p',null,surfaceHelp),
+      h('p',null,logoHelp),
       h('p',null,'Import Image starts a canvas from a PNG or JPEG. To add an image to a painting, choose File → Import as Layer. File also offers Export and, on supported devices, Share.')));
 
   const coverOptions = paperback && h('fieldset',{disabled:busy||reading,className:'book-options'},
     h('div',{className:'cover-artwork'},
       h('h3',null,'Cover artwork'),
       book.writerCover ? h('div',null,
-        preview && h('img',{src:preview,alt:'Front cover from Writer'}),
+        preview && h('img',{src:preview,alt:'Front cover from Writer',className:logoPreview?'front-with-logo':''}),
         h('p',{className:'art-caption'},'EPUB cover from Writer'),
         h('label',{className:'cover-color'},'Back and spine',
           h('input',{type:'color',value:book.writerCover.color,
@@ -112,7 +122,12 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
         : !reading && h('p',null,'Choose Create, then paint your cover or add an image in Cover → Front.'),
       h('label',null,'Painting surface',h('select',{value:book.surfacePaper,
         onChange:e=>setBook({...book,surfacePaper:e.target.value})},
-        ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name))))),
+        ...Object.entries(papers).map(([id,paper])=>h('option',{key:id,value:id},paper.name)))),
+      logoPreview && h('label',{className:'cover-check spine-logo'},
+        h('input',{type:'checkbox',checked:logoFits && book.includeLogo!==false,disabled:!logoFits,
+          onChange:e=>setBook({...book,includeLogo:e.target.checked})}),
+        'Spine image',h('img',{src:logoPreview,alt:'',title:'Publisher logo from Writer'})),
+      logoPreview && !logoFits && h('p',{className:'paper-dimensions',role:'status'},'The spine is too narrow for this logo.')),
     h(BookFields,{book:coverBook,change:setBook,lettering:true}),
     h('div',{className:'book-fields blurb-field'},
       h('label',null,'Back cover blurb',
@@ -122,7 +137,8 @@ export function NewCanvas({studio, busy, startup, preset, setPreset, create, ope
   const writerHelp = paperback && h('section',{className:'canvas-help writer-help','aria-labelledby':'writer-help-title'},
     h('h3',{id:'writer-help-title'},'Using a cover from Writer'),
     h('p',null,'In Writer’s 6 × 9 PDF proof, choose Create a paperback cover using your EPUB cover. Check the page count, ink, paper and sampled color. '+surfaceHelp),
-    h('p',null,'Leave On front off if the artwork already includes the title and author. On spine needs 80 print pages. Edit or clear the blurb here. Painter fits it above the barcode in 10–18 pt EB Garamond. Select Back text to edit it later. Your original stays in Writer.'),
+    h('p',null,'Leave On front off if the artwork already includes the title and author. On spine needs 80 print pages for lettering. '+logoHelp),
+    h('p',null,'Edit or clear the blurb here. Painter fits it above the barcode in 10–18 pt EB Garamond. Select Back text to edit it later. Your original stays in Writer.'),
     h('p',null,'The cover stays in this browser. Both apps must use the same site and be ready for offline use. If the link has been used or replaced, send the cover again from Writer.'));
 
   return h('form',{className:'new-canvas',onSubmit:submit},

@@ -9,16 +9,16 @@ import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-st
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=119';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=126';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=127';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=126';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=126';
-import {reflowLayers} from './cover-reflow.js?v=126';
-import {unpackPainting,closeImages} from './painting-file.js?v=126';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=127';
+import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=127';
+import {reflowLayers} from './cover-reflow.js?v=127';
+import {unpackPainting,closeImages} from './painting-file.js?v=127';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';

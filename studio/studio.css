@@ -608,11 +608,16 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .new-canvas .writer-help p { margin-top: 6px; }
 .cover-artwork img { display: block; height: 180px; width: auto; max-width: 100%; object-fit: contain; margin: auto; }
 @media (max-height: 750px) { .cover-artwork img { height: 140px; } }
+.cover-artwork .front-with-logo { height: clamp(105px, 16vh, 138px); }
+.new-canvas .spine-logo img {
+  width: 40px; height: 32px; margin: 0 0 0 auto;
+  background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 12px 12px;
+}
 .new-canvas .art-caption { text-align: center; color: #4b5b50; font-size: 14px; margin-top: 5px; }
 .new-canvas .cover-color { justify-content: space-between; }
 .cover-color input[type=color] { width: 64px; height: 34px; cursor: pointer; }
 .new-canvas .cover-checks { gap: 16px; flex-wrap: wrap; row-gap: 0; }
-.new-canvas .cover-checks input { margin: 0; width: 17px; height: 17px; accent-color: #386046; }
+.new-canvas :is(.cover-checks, .spine-logo) input { margin: 0; width: 17px; height: 17px; accent-color: #386046; }
 .print-summary { display: grid; grid-template-columns: auto 1fr; gap: 10px 6px; margin: 16px 0 0; padding-top: 14px; border-top: var(--rule); font-size: 14px; }
 .print-summary dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .new-canvas .blurb-field { display: flex; flex-direction: column; }

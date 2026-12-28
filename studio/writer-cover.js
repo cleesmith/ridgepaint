@@ -1,5 +1,5 @@
 import {openImage} from './image-files.js?v=50';
-import {panelWidth,panelHeight} from './paperback.js?v=126';
+import {panelWidth,panelHeight,publisherLogoSize} from './paperback.js?v=127';
 
 // One shared slot. Compare and remove in the same transaction so a late tab
 // cannot consume the next book, even if both proofs have the same page count.
@@ -52,6 +52,25 @@ function edgeColor(bitmap) {
   return best.count ? '#'+[best.r,best.g,best.b].map(v=>Math.round(v/best.count).toString(16).padStart(2,'0')).join('') : '#ffffff';
 }
 
+// Keep the original in Writer. Center the whole mark on a transparent layer.
+async function spineLogo(source) {
+  const {bitmap,blob}=await openImage(source,null);
+  const {width,height}=publisherLogoSize;
+  try {
+    if (bitmap.width===width && bitmap.height===height) return blob;
+    const canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const ctx=canvas.getContext('2d');
+    const scale=Math.min(width/bitmap.width,height/bitmap.height);
+    const w=bitmap.width*scale,h=bitmap.height*scale;
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(bitmap,(width-w)/2,(height-h)/2,w,h);
+    const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+    if (!png) throw new Error('Could not prepare the spine image.');
+    return png;
+  } finally {bitmap.close();}
+}
+
 export async function readWriterCover(token,pages) {
   if (!/^[0-9a-f]{32}$/.test(token)) throw new Error('Invalid Writer link.');
   const record=await takeCover(token,pages);
@@ -59,7 +78,12 @@ export async function readWriterCover(token,pages) {
   const {bitmap,blob}=await openImage(record.cover,null);
   try {
     if (bitmap.width!==panelWidth || bitmap.height!==panelHeight) throw new Error('Unexpected cover size.');
-    return {blob,color:edgeColor(bitmap),title:record.title,author:record.author,
+    let publisherLogo,logoError=false;
+    if (record.publisherLogo) {
+      try {publisherLogo=await spineLogo(record.publisherLogo);}
+      catch {logoError=true;}
+    }
+    return {blob,publisherLogo,logoError,color:edgeColor(bitmap),title:record.title,author:record.author,
       blurb:typeof record.blurb==='string' ? record.blurb : ''};
   } finally {bitmap.close();}
 }
