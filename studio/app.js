@@ -1,4 +1,4 @@
-import {TextControls} from './text-controls.js?v=127';
+import {TextControls} from './text-controls.js?v=131';
 import {trackBrushCursor} from './brush-cursor.js?v=37';
 import {ToolsPanel,brushLists,normalizeBrushLists,saveBrushLists,brushLabel} from './tools-panel.js?v=84';
 import {PickColor} from './pick-color.js?v=32';
@@ -12,20 +12,20 @@ import {FillControls,PigmentPanel,tiltControl} from './paint-controls.js?v=94';
 import {defaultKnife} from './palette-knife.js?v=85';
 import {actionKey, brushSetup, brushPaintSettings, readBrushPreference, saveBrushPreference, sizeKey, sizeRange} from './brush-memory.js?v=119';
 import {MixerPanel} from './mixer-panel.js?v=97';
-import {LayerPanel} from './layer-panel.js?v=116';
+import {LayerPanel} from './layer-panel.js?v=131';
 import {BackgroundControls} from './background-controls.js?v=23';
 import {blankLayer, layerName} from './layer-stack.js?v=97';
 import {RegionSelect} from './rectangle-select.js?v=27';
 import {TransformControls} from './transform-controls.js?v=91';
 import {h, createRoot, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {startStudio} from './brush.js?v=128';
-import {CoverPanel,CoverGuides} from './cover-panel.js?v=127';
-import {FilePanel} from './file-panel.js?v=128';
+import {startStudio} from './brush.js?v=131';
+import {CoverPanel,CoverGuides} from './cover-panel.js?v=131';
+import {FilePanel} from './file-panel.js?v=131';
 
 import {letter, papers, initialSheet, sheetColor, printSize} from './sheet.js?v=18';
 import {graphiteGrades} from './pencil.js?v=85';
 
-const stage = 'Stage 128';
+const stage = 'Stage 131';
 function KnifeAngle({angle,onTurn}) {
   const [draft,setDraft]=useState(String(angle));
   useEffect(()=>setDraft(String(angle)),[angle]);
@@ -772,7 +772,7 @@ function App({initialBrush}) {
 }
 const root=document.getElementById('studio');
 if (new URLSearchParams(location.search).has('bench')) {
-  const {openBenchmark}=await import('./benchmark.js?v=128');
+  const {openBenchmark}=await import('./benchmark.js?v=131');
   openBenchmark(root,startStudio,blankLayer);
 } else {
   const stored = await readBrushPreference();

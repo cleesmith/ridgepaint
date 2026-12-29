@@ -17,7 +17,14 @@ export function panelPaintRange(role, width) {
   if (role==='logo') return [panelWidth,width-panelWidth];
   return undefined;
 }
-export function dimensions({pages, paper}) {
+// An EPUB cover is one full-resolution front panel. Keep its identity separate
+// from both paperback settings and a custom canvas of the same dimensions.
+export const epubSize = Object.freeze({width:panelWidth,height:panelHeight,dpi:300});
+export function coverMetadata({kind,pages,paper,guides}) {
+  return kind==='epub' ? {kind,guides} : {pages,paper,guides};
+}
+export function dimensions({kind, pages, paper}) {
+  if (kind==='epub') return epubSize;
   if (!Number.isInteger(pages) || pages < 24 || pages > 830 || !Object.hasOwn(stocks,paper))
     throw new Error('Enter a whole interior page count from 24 to 830 and select a paper.');
   const printPages = Math.ceil(pages / 2) * 2;
@@ -54,19 +61,22 @@ export function cropRect({bitmap,x,y}) {
 }
 export function checkPhoto(bitmap) {
   if(bitmap.width<panelWidth || bitmap.height<panelHeight)
-    throw new Error('Both panels need at least 1838 × 2775 px. This image is '+bitmap.width+' × '+bitmap.height+' px.');
+    throw new Error('Choose an image of at least 1838 × 2775 px. This image is '+bitmap.width+' × '+bitmap.height+' px.');
 }
 // Panel artwork uses the same layer, transform and visibility path as any placed image.
 // Keep the original photo and crop so Cover can reposition it without resampling a crop.
 // Layer order is bottom to top. The Layers panel displays it in reverse.
-export const coverRoles=['background','front','frontTitle','frontSubtitle','frontAuthor','logo','spineTitle','spineAuthor','back','backText'];
+export const epubRoles=['background','front','frontTitle','frontSubtitle','frontAuthor'];
+export const coverRoles=[...epubRoles,'logo','spineTitle','spineAuthor','back','backText'];
 export const coverParts=['background','front','logo','back'];
 export const coverLayerNames={background:'Background color',front:'Front cover image',frontTitle:'Front title text',
   frontSubtitle:'Front subtitle text',frontAuthor:'Front author text',logo:'Spine image',spineTitle:'Spine title text',
   spineAuthor:'Spine author text',back:'Back cover image',backText:'Back text'};
 export function coverTextRole(role) {return coverRoles.includes(role) && !coverParts.includes(role);}
-export function coverLayer(role) {
-  return {...blankLayer(),coverRole:role,name:coverLayerNames[role],
+export const epubLayerNames={background:'Background color',front:'Cover image',frontTitle:'Title text',
+  frontSubtitle:'Subtitle text',frontAuthor:'Author text'};
+export function coverLayer(role,names=coverLayerNames) {
+  return {...blankLayer(),coverRole:role,name:names[role],
     visible:!['back','logo','frontTitle','frontSubtitle','frontAuthor'].includes(role)};
 }
 export async function coverLayerImage(part,value,width) {
@@ -166,7 +176,8 @@ export function subtitlePlacement(bitmap,width,top,previous) {
   const halfW=(c*w+s*h)/2,halfH=(s*w+c*h)/2;
   const left=width-panelWidth+56.25,right=width-93.75;
   if (halfW*2>right-left || halfH*2>panelHeight-187.5)
-    throw new Error('Reduce Size (pt) or shorten the subtitle to fit the front cover.');
+    throw new Error(width===panelWidth ? 'Reduce Size (pt) or shorten the subtitle to fit the cover.' :
+      'Reduce Size (pt) or shorten the subtitle to fit the front cover.');
   pose.x=Math.max(left+halfW,Math.min(right-halfW,pose.x));
   pose.y=Math.max(93.75+halfH,Math.min(panelHeight-93.75-halfH,pose.y));
   return pose;
@@ -198,30 +209,32 @@ function coverInk(color) {
 }
 
 export async function newBook(options,limit,surfacePaper=options.surfacePaper ?? defaultCoverSurface) {
-  const {pages,paper}=options,size=dimensions(options),cover={pages,paper,guides:true};
-  const layers=coverRoles.map(coverLayer),history=[],front={};
+  const epub=options.kind==='epub', size=dimensions(options);
+  const cover=coverMetadata({...options,guides:true});
+  const roles=epub ? epubRoles : coverRoles;
+  const layers=roles.map(role=>coverLayer(role,epub ? epubLayerNames : coverLayerNames)),history=[],front={};
   let original,logoBitmap;
   try {
-    if (options.writerCover) {
+    if (!epub && options.writerCover) {
       const {blob,color,publisherLogo}=options.writerCover;
       original=await createImageBitmap(blob);
       const materials={background:{color},front:{bitmap:original,blob,x:.5,y:.5}};
       if (publisherLogo && options.includeLogo!==false && canFitSpineLogo(options)) {
         logoBitmap=await createImageBitmap(publisherLogo);
         materials.logo={bitmap:logoBitmap,blob:publisherLogo,x:.5,y:.5};
-        layers[coverRoles.indexOf('logo')].visible=true;
+        layers[roles.indexOf('logo')].visible=true;
       }
       for (const [part,value] of Object.entries(materials)) {
         const image=await coverLayerImage(part,value,size.width);
-        history.push(...coverLayerEdits(coverRoles.indexOf(part),image,size.width));
+        history.push(...coverLayerEdits(roles.indexOf(part),image,size.width));
       }
     }
-    for (const area of ['front','spine']) {
+    for (const area of (epub ? ['front'] : ['front','spine'])) {
       if(area==='spine' && size.printPages<80) continue;
       for (const field of ['title','author']) {
         const value=options[field]?.trim();
-        if(!value || !options[area]) continue;
-        const role=area+(field==='title'?'Title':'Author'), layer=coverRoles.indexOf(role);
+        if(!value || (!epub && !options[area])) continue;
+        const role=area+(field==='title'?'Title':'Author'), layer=roles.indexOf(role);
         const ink=area==='spine' && options.writerCover ? coverInk(options.writerCover.color) : undefined;
         const spec={...coverTextSpec(role,ink),value};
         const ctx=document.createElement('canvas').getContext('2d');
@@ -238,7 +251,7 @@ export async function newBook(options,limit,surfacePaper=options.surfacePaper ??
       }
     }
     if (options.subtitle?.trim()) {
-      const layer=coverRoles.indexOf('frontSubtitle');
+      const layer=roles.indexOf('frontSubtitle');
       const spec={...coverTextSpec('frontSubtitle',undefined,front.title?.size),value:options.subtitle};
       const space=subtitleSpace(front.title,front.author);
       const image=await drawLettering(spec,300,limit,backTextWidth,{breakLongWords:true,fitHeight:space.height});
@@ -246,8 +259,8 @@ export async function newBook(options,limit,surfacePaper=options.surfacePaper ??
       history.push({tool:'image',image,layer,marks:[],drawn:0});
       history.push({tool:'transform',layer,pose:subtitlePlacement(image.bitmap,size.width,space.top)});
     }
-    if (options.blurb?.trim()) {
-      const layer=coverRoles.indexOf('backText');
+    if (!epub && options.blurb?.trim()) {
+      const layer=roles.indexOf('backText');
       const spec={...coverTextSpec('backText',options.writerCover ? coverInk(options.writerCover.color) : undefined),value:options.blurb};
       const fitError='The blurb needs more room above the barcode. Shorten it or remove blank lines.';
       if (spec.value.length>4096) throw new Error(fitError);
@@ -263,7 +276,7 @@ export async function newBook(options,limit,surfacePaper=options.surfacePaper ??
       layers[layer].visible=true;
       history.push({tool:'image',image,layer,marks:[],drawn:0},{tool:'transform',layer,pose});
     }
-    return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:coverRoles.indexOf('front'),
+    return {size:{width:size.width,height:size.height,dpi:300},cover,layers,history,selectedLayer:roles.indexOf('front'),
       order:layers.map((_,i)=>i),future:[],sheet:{paper:surfacePaper,fill:null}};
   } catch(error) { original?.close();logoBitmap?.close();for(const e of history) e.image?.bitmap.close();throw error; }
 }

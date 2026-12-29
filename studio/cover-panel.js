@@ -1,5 +1,5 @@
 import {h,useRef,useState,useEffect} from './vendor/react-ui.js';
-import {defaultCoverSurface,stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=127';
+import {defaultCoverSurface,stocks,dimensions,spineImageSizes,backCoverGuide,backCoverBarcode,stockWarning,panelWidth,panelHeight,checkPhoto,cropRect} from './paperback.js?v=131';
 import {openImage} from './image-files.js?v=50';
 
 export const bookDefaults={pages:200,paper:'bw-white',surfacePaper:defaultCoverSurface,title:'',subtitle:'',author:'',front:false,spine:true};
@@ -88,7 +88,11 @@ export function CoverPanel({studio,initialSide='front',close}) {
   const dialog=useRef(null), picker=useRef(null), created=useRef(new Set());
   const outsideStart=useRef(false);
   const [original]=useState(()=>studio.cover);
-  const [book,setBook]=useState(original),[side,setSide]=useState(initialSide);
+  const epub=original.kind==='epub';
+  const tabs=epub ? [['front','Image'],['background','Background']] :
+    [['front','Front'],['back','Back'],['logo','Spine image'],['background','Background']];
+  const [book,setBook]=useState(original);
+  const [side,setSide]=useState(tabs.some(([key])=>key===initialSide) ? initialSide : 'front');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   useEffect(()=>{
     dialog.current.showModal();studio.setFileOpen(true);
@@ -131,23 +135,23 @@ export function CoverPanel({studio,initialSide='front',close}) {
     },
     onCancel:e=>{e.preventDefault();if(!busy)close();}},
     h('form',{onSubmit:apply},h('fieldset',{disabled:busy},
-      h('strong',{id:'cover-title'},'Paperback cover · 6 × 9 in'),
-      h('div',{className:'cover-tabs'},...[['front','Front'],['back','Back'],['logo','Spine image'],['background','Background']].map(([key,label])=>h('button',{type:'button',key,'aria-pressed':side===key,
+      h('strong',{id:'cover-title'},epub ? 'EPUB Cover · 1838 × 2775 px' : 'Paperback cover · 6 × 9 in'),
+      h('div',{className:'cover-tabs'},...tabs.map(([key,label])=>h('button',{type:'button',key,'aria-pressed':side===key,
         onClick:()=>{setSide(key);setError('');}},label))),
       side==='background' ? h('label',{className:'cover-color'},'Full cover color',h('input',{type:'color',value:book.background?.color??'#ffffff',
         onChange:e=>setBook({...book,background:{color:e.target.value}})})) : h('div',null,
         photo && side!=='logo' && h(Crop,{photo,change:setPhoto}),
         photo && side==='logo' && h(LogoPreview,{photo}),
         h('div',{className:'file-actions'},h('button',{type:'button',onClick:()=>picker.current.click()},
-          photo?'Replace image…':side==='logo'?'Place spine image…':'Place '+side+' image…'),photo && h('button',{type:'button',onClick:()=>setPhoto(null)},'Remove image')),
+          photo?'Replace image…':epub?'Place image…':side==='logo'?'Place spine image…':'Place '+side+' image…'),photo && h('button',{type:'button',onClick:()=>setPhoto(null)},'Remove image')),
         h('input',{ref:picker,hidden:true,type:'file',accept:'image/png,image/jpeg,.jpg,.jpeg,.png',onChange:e=>{const f=e.target.files[0];e.target.value='';read(f);}}),
         side==='logo' ? spineSizes(book) :
-          photo ? h('p',null,'Image fills the bleed. Drag the preview to adjust any cropped edge.') :
+          photo ? h('p',null,epub ? 'Image fills the cover. Drag the preview to adjust any cropped edge.' : 'Image fills the bleed. Drag the preview to adjust any cropped edge.') :
           h('p',null,'Paint on the image layer or place an image of at least ',
             imageMinimum({width:panelWidth,height:panelHeight}))),
-      h('details',null,h('summary',null,'Page count and paper'),h(BookFields,{book,change:setBook})),
-      h('label',{className:'cover-check'},h('input',{type:'checkbox',checked:book.guides,onChange:e=>setBook({...book,guides:e.target.checked})}),'Show print guides'),
-      h('p',{className:'paper-dimensions'},'Solid lines mark trim and folds. Keep lettering inside the dashed guides. The PDF reserves the barcode area for KDP.'),
+      !epub && h('details',null,h('summary',null,'Page count and paper'),h(BookFields,{book,change:setBook})),
+      h('label',{className:'cover-check'},h('input',{type:'checkbox',checked:book.guides,onChange:e=>setBook({...book,guides:e.target.checked})}),epub ? 'Show cover guides' : 'Show print guides'),
+      h('p',{className:'paper-dimensions'},epub ? 'Keep lettering inside the dashed guide. The guide stays out of the exported JPEG.' : 'Solid lines mark trim and folds. Keep lettering inside the dashed guides. The PDF reserves the barcode area for KDP.'),
       h('div',{className:'file-actions'},h('button',{type:'button',onClick:close},'Cancel'),h('button',{type:'submit'},'Done')))),
     error && h('p',{role:'alert'},error),busy && h('p',{role:'status'},'Preparing cover…'));
 }
@@ -160,11 +164,16 @@ export function CoverGuides({book,view}) {
       height:hgt*map.scale+'px', transform:'rotate('+map.angle+'rad)'});
   }),[view,w,hgt]);
   const b=37.5, l=6.125*300, r=w-l, margin=18.75;
-  const back=backCoverGuide(hgt), barcode=backCoverBarcode(hgt);
+
   function rect(x,y,width,height,dashed=false) {return h('rect',{x,y,width,height,vectorEffect:'non-scaling-stroke',strokeDasharray:dashed?'5 4':undefined});}
   function line(x) {return h('line',{x1:x,y1:0,x2:x,y2:hgt,vectorEffect:'non-scaling-stroke'});}
   function label(x,y,t) {return h('text',{x,y,textAnchor:'middle'},t);}
-  return h('svg',{ref:svg,viewBox:'0 0 '+w+' '+hgt,className:'cover-guides','aria-hidden':true},
+  const frame={ref:svg,viewBox:'0 0 '+w+' '+hgt,className:'cover-guides','aria-hidden':true};
+  // The lettering area matches the front panel, without a spine or barcode.
+  if (book.kind==='epub') return h('svg',frame,
+    h('g',{fill:'none',stroke:'currentColor'},rect(r+b,2*b,l-3*b,hgt-4*b,true)));
+  const back=backCoverGuide(hgt), barcode=backCoverBarcode(hgt);
+  return h('svg',frame,
     h('g',{fill:'none',stroke:'currentColor'},rect(b,b,w-2*b,hgt-2*b),line(l),line(r),
       rect(back.left,back.top,back.right-back.left,back.bottom-back.top,true),rect(r+b,2*b,l-3*b,hgt-4*b,true),
       r-l>2*margin&&rect(l+margin,2*b,r-l-2*margin,hgt-4*b,true),rect(barcode.x,barcode.y,barcode.width,barcode.height,true)),

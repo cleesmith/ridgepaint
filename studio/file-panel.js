@@ -1,7 +1,7 @@
 import {h, useEffect, useRef, useState} from './vendor/react-ui.js';
-import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=127';
-import {stockWarning} from './paperback.js?v=127';
-import {NewCanvas} from './new-canvas.js?v=128';
+import {isPainting, unpackPainting, closeImages} from './painting-file.js?v=131';
+import {stockWarning} from './paperback.js?v=131';
+import {NewCanvas} from './new-canvas.js?v=131';
 import {letter} from './sheet.js?v=18';
 
 const formats = {ridgepaint:'Editable painting (.ridgepaint)',png:'PNG image (.png)',jpg:'JPEG image (.jpg)'};
@@ -15,12 +15,16 @@ function releaseExport(url, proofs) {
 
 export function FilePanel({studio, name, setName, close, startNew, startup}) {
   const dialog = useRef(null), picker = useRef(null), projectPicker = useRef(null);
-  const [format,setFormat] = useState('ridgepaint'), [ready,setReady] = useState(null);
+  const cover=studio.cover, epub=cover?.kind==='epub';
+  const [format,setFormat] = useState(epub ? 'jpg' : 'ridgepaint'), [ready,setReady] = useState(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState('');
   const [creating,setCreating] = useState(Boolean(startNew));
   const [preset,setPreset] = useState('letter');
   const [sharing,setSharing] = useState(false);
   const locked = busy || sharing;
+  const paperback=!!cover && !epub;
+  const choices=epub ? {jpg:formats.jpg,ridgepaint:formats.ridgepaint} :
+    paperback ? {...formats,pdf:'Paperback cover PDF (.pdf)'} : formats;
   const canExport = ready?.format === format && !locked;
   const canOfferShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
   const filename = (name.trim().replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-') || 'Painting') + '.' + format;
@@ -83,10 +87,13 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
     if (!startup && studio.hasPainting() && !window.confirm('Start a new canvas? Export first to keep the current painting.')) return;
     setBusy(true); setError('');
     try {
-      if(book) await studio.newPaperback(book);
+      if(book) await studio.newCover(book);
       else if (file) await studio.newCanvasFromImage(file);
       else await studio.newCanvas(size);
-      setName(file ? file.name.replace(/\.(jpe?g|png)$/i,'') : (book?.title?.trim() || (book?'Paperback cover':'Painting'))); close(book?'cover':null);
+      const epub=book?.kind==='epub';
+      const fallback=epub ? 'EPUB Cover' : book ? 'Paperback cover' : 'Painting';
+      setName(file ? file.name.replace(/\.(jpe?g|png)$/i,'') : (book?.title?.trim() || fallback));
+      close(book && !epub ? 'cover' : null);
     } catch (err) {
       setError(err.message || 'This canvas could not be created.');
     } finally { setBusy(false); }
@@ -163,7 +170,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
       onChange:e=>setName(e.target.value)})),
     h('label',null,'Export format',h('select',{value:format,disabled:locked,onChange:e=>{
       setError('');setFormat(e.target.value);
-    }},...Object.entries(studio.cover?{...formats,pdf:'Paperback cover PDF (.pdf)'}:formats).map(([key,label])=>h('option',{key,value:key},label)))),
+    }},...Object.entries(choices).map(([key,label])=>h('option',{key,value:key},label)))),
     format !== 'ridgepaint' && h('p',{className:'paper-dimensions'},
       size.width+' × '+size.height+' px · '+size.dpi+' DPI'),
     h('div',{className:'file-actions'},
@@ -171,7 +178,7 @@ export function FilePanel({studio, name, setName, close, startNew, startup}) {
         ? h('a',{className:'export-file',href:ready.url,download:filename},'Export')
         : h('button',{type:'button',disabled:true},'Export'),
       canOfferShare && h('button',{type:'button',disabled:!canExport,onClick:shareFile},'Share…')),
-    studio.cover && format==='pdf' && h('div',{className:'file-actions'},
+    paperback && format==='pdf' && h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:!canExport,onClick:openProof},'Open PDF proof in a new tab')),
     h('div',{className:'file-actions'},
       h('button',{type:'button',disabled:locked,onClick:()=>picker.current.click()},'Import as Layer…'),

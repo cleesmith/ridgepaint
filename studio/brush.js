@@ -9,16 +9,16 @@ import {blankLayer, planLayerChange, indexLayerArt, olderEdits} from './layer-st
 import {initialPlacement, samePlacement, changeOfPlacement, boundsAfterPlacement} from './layer-placement.js?v=91';
 import {createSpray, sprayDiameter, sprayInterval} from './airbrush.js?v=34';
 import {createRenderer} from './gpu.js?v=119';
-import {createGraphicsReport, describeLoss} from './graphics-report.js?v=128';
+import {createGraphicsReport, describeLoss} from './graphics-report.js?v=131';
 import {pixelGrid} from './pixel.js?v=24';
 import {selectBackground} from './background-gpu.js?v=97';
 
 import {trackShape} from './shape-assist.js?v=74';
 import {createNavigation} from './navigation.js?v=80';
-import {packSnapshot,relitColor} from './painting-snapshot.js?v=127';
-import {panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=127';
-import {reflowLayers} from './cover-reflow.js?v=127';
-import {unpackPainting,closeImages} from './painting-file.js?v=127';
+import {packSnapshot,relitColor} from './painting-snapshot.js?v=131';
+import {coverMetadata,panelPaintRange,coverParts,coverTextRole,coverTextPose,backTextWidth,backTextPlacement,subtitleSpace,subtitlePlacement,coverLayerImage,coverLayerEdits,dimensions as coverSize,newBook,printCover} from './paperback.js?v=131';
+import {reflowLayers} from './cover-reflow.js?v=131';
+import {unpackPainting,closeImages} from './painting-file.js?v=131';
 import {clipboardPng, pasteClip} from './clipboard.js?v=48';
 import {openImage, printResolution} from './image-files.js?v=50';
 import {initialSheet, papers, letter, validSize} from './sheet.js?v=18';
@@ -1714,7 +1714,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       if (cover) this.updateCover({...coverSettings(),guides:!cover.guides}).catch(reportLayerError);
     },
     coverPdfWarning() {
-      if(!cover || coverSize(cover).printPages>=80) return '';
+      if(!cover || cover.kind==='epub' || coverSize(cover).printPages>=80) return '';
       const spineLeft=6.125*300,spineRight=docSize.width-spineLeft;
       for(const id of order) {
         if(!layers[id].visible || !layers[id].opacity || !textOnLayer(id)) continue;
@@ -1723,7 +1723,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       }
       return '';
     },
-    async newPaperback(options) {
+    async newCover(options) {
       const book=await newBook(options,renderer.maxDimension);
       try {
         await replacePainting({...book,lightDegrees,thickness,rakeThickness,brushOpacity,paint,palette,
@@ -1732,8 +1732,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
     },
     async updateCover(next) {
       if(!cover || allocating || placement) throw new Error('The cover is busy.');
+      if (next.kind!==cover.kind) throw new Error('The cover has changed. Open Cover again.');
       const geometry=coverSize(next), after={width:geometry.width,height:geometry.height,dpi:300};
-      const settings={pages:next.pages,paper:next.paper,guides:next.guides};
+      const settings=coverMetadata(next);
       const edit={tool:'paperback',before:cover,after:settings};
       const previous=coverSettings(), materialEdits=[],visibility=[];
       try {
@@ -1896,6 +1897,9 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
         Boolean(layer.name || layer.alphaLocked || !layer.visible || layer.opacity !== 100 || layer.mode !== 'normal');
     },
     async exportFile(format,signal,layersOnly=false) {
+      const epub=cover?.kind==='epub';
+      if (epub && format!=='jpg' && format!=='ridgepaint')
+        throw new Error('Choose JPEG for your EPUB cover or .ridgepaint to keep editing.');
       if (format==='ridgepaint') {
         const current=renderer, key=documentKey;
         if (!current) throw new Error('The paint surface is still unavailable.');
@@ -1971,7 +1975,7 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       redrawRequested = true;
       render(0,true);
       if(format==='pdf') {
-        if(!cover) throw new Error('Choose a paperback cover first.');
+        if(!cover || cover.kind==='epub') throw new Error('Choose a paperback cover first.');
         const warning=this.coverPdfWarning();
         if(warning) throw new Error(warning);
         const result=printCover(canvas,cover,signal);
@@ -1981,9 +1985,12 @@ export function startStudio(canvas, initialLayers, callbacks, initialBrush) {
       const capture = new Promise((resolve,reject) => canvas.toBlob(result => {
         if (result?.type === mime) resolve(result);
         else reject(new Error('The browser could not export this image.'));
-      },mime,0.95));
+      },mime,epub ? 1 : 0.95));
       if (guideDrawn) requestFrame();
-      return printResolution(await capture,exportSize);
+      const output=await printResolution(await capture,exportSize);
+      if (epub && output.size>=50000000)
+        throw new Error('This JPEG is too large for KDP. Save an editable .ridgepaint copy and reduce the image complexity.');
+      return output;
     },
     replacePainting,
     async importImageLayer(file) {

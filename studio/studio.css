@@ -600,6 +600,10 @@ button.mixer-grip { align-self:flex-end; flex:none; width:22px; height:24px; min
 .new-canvas .canvas-grid label { gap: 10px; align-content: start; }
 .canvas-grid :is(input, select) { height: 38px; }
 .new-canvas .canvas-body :is(input[type=number], input[type=text], select) { width: 100%; min-width: 0; font-size: 15px; font-weight: 400; }
+.new-canvas .epub-options .epub-surface,
+.new-canvas .epub-options label + label { margin-top: 20px; }
+.new-canvas .epub-options textarea { min-height: 110px; }
+.new-canvas .epub-options .paper-dimensions { line-height: 1.4; margin-top: 10px; }
 .canvas-files { flex-wrap: wrap; margin: 20px 20px 0; }
 .canvas-help { font-size: 14px; line-height: 1.4; margin: 14px 20px 0; }
 .canvas-help summary { cursor: pointer; font-weight: 550; }

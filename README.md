@@ -1,6 +1,6 @@
 # Painter
 
-Painter is a browser painting studio. It also creates 6 × 9 inch paperback covers. Open Painter in a WebGPU-capable browser while online and let it finish loading before using it offline. Export a .ridgepaint file to keep an editable copy of your work.
+Painter is a browser painting studio. It also creates standalone EPUB cover images and 6 × 9 inch paperback covers. Open Painter in a WebGPU-capable browser while online and let it finish loading before using it offline. Export a .ridgepaint file to keep an editable copy of your work.
 
 ## Start a canvas
 
@@ -8,11 +8,21 @@ When Painter opens, choose a **Canvas type**. You can also start a new canvas fr
 
 - **Letter** opens a landscape sheet measuring 11 × 8.5 inches (3300 × 2550 px at 300 DPI).
 - **Custom Size** lets you enter the width and height in pixels and a resolution of at least 300 DPI. Check the print size as you adjust the numbers.
+- **EPUB Cover** creates a cover at **1838 × 2775 px, 300 DPI**.
 - **Paperback Cover** opens the 6 × 9 cover settings. On wide screens, the artwork, print size, lettering and back cover blurb appear side by side. Smaller screens use fewer columns.
 
 Choose **Create** to use your settings. At startup, **×**, **Cancel** or **Escape** opens a blank Letter canvas. If you already have a canvas open, these actions return you to it without changing your work.
 
 Letter and Custom Size also offer **Import Image**, **Open .ridgepaint** and **About Painter & Help**. Import Image starts a canvas from a PNG or JPEG. To add an image to an existing painting, use **File → Import as Layer**. The File menu also offers Open .ridgepaint, Export and, in supported browsers, Share.
+
+## Create an EPUB cover
+
+Choose **EPUB Cover**. The default surface is **Plain**. Enter any title, author or subtitle you want, or leave the fields blank. Click **Create** to start on **Cover image**.
+
+- Paint directly, or use **Cover → Image** to place a PNG or JPEG at least 1838 × 2775 px. Larger pictures fill the cover proportionally. Drag the preview to adjust the crop. Choose **Cover → Background** for a solid color.
+- The title, subtitle and author each have an editable layer. Blank text layers start hidden. In **Layers**, click **… → Add text** on an empty text layer or **… → Edit text** to change existing lettering.
+- Click the eye beside **Cover template** to toggle the dashed lettering guide. It never appears in exported images.
+- Choose **File → Export** to save a high-quality JPEG (.jpg). You can reuse the JPEG in Painter’s 6 × 9 paperback layout without resizing it. Painter checks that the JPEG is under 50 MB. Choose **Editable painting (.ridgepaint)** to keep the layers. This preset works independently of Writer.
 
 ## Create a paperback cover
 

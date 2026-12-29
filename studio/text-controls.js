@@ -1,5 +1,5 @@
 import {h,useState,useEffect,useRef} from './vendor/react-ui.js';
-import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=127';
+import {coverTextSpec,backTextWidth,panelWidth,backCoverBarcode} from './paperback.js?v=131';
 import {validLettering,textFamily,shadowInk,letteringShadow} from './lettering.js?v=122';
 
 export function TextControls({studio,initial,template,textScale=1,ink,release,size,close,finish}) {
@@ -111,7 +111,7 @@ export function TextControls({studio,initial,template,textScale=1,ink,release,si
   return h('dialog',{ref:dialog,className:'text-editor'+(back?' back-text-editor':subtitle?' subtitle-editor':''),'aria-label':initial?'Edit text':'Add text',
     onCancel:e=>{e.preventDefault();if(!pending.current) close();},onKeyDown:e=>e.stopPropagation()},
     h('form',{onSubmit:submit},h('strong',null,initial?'Edit text':'Add text'),
-      h('label',null,subtitle?'Front subtitle · EB Garamond':'EB Garamond',h('textarea',{ref:text,'aria-label':'Text',value:spec.value,maxLength:4096,rows:3,
+      h('label',null,subtitle ? (studio.cover?.kind==='epub'?'Subtitle':'Front subtitle')+' · EB Garamond' : 'EB Garamond',h('textarea',{ref:text,'aria-label':'Text',value:spec.value,maxLength:4096,rows:3,
         style:typeStyle,onChange:e=>change('value',e.target.value)})),
       h('div',{className:'text-options'},
         h('label',null,'Style',h('select',{value:spec.weight,onChange:e=>change('weight',e.target.value)},

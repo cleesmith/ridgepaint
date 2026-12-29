@@ -184,7 +184,7 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
     const toggle=()=>studio.toggleCoverGuides();
     rows.push(h('div',{key:'template',className:'layer-row template-row'},
       h('span',{className:'layer-thumb','aria-hidden':true},icon('rectangle')),
-      h('button',{type:'button',className:'layer-name-button',title:'Print guides',onClick:toggle},'Cover template'),
+      h('button',{type:'button',className:'layer-name-button',title:cover.kind==='epub'?'Cover guide':'Print guides',onClick:toggle},'Cover template'),
       h('button',{type:'button',className:'layer-eye','aria-label':'Cover template visibility','aria-pressed':cover.guides,
         title:(cover.guides?'Hide ':'Show ')+'cover template',onClick:toggle},icon(cover.guides?'visible':'hidden'))));
   }
@@ -193,7 +193,7 @@ export function LayerPanel({layers, order, selected, studio, ready, pigment, upd
   const duplicate = ['duplicate','Duplicate',false,'Duplicate layer'];
   const remove = ['delete','Delete',!!role,'Delete layer'];
   const actions = [
-    ...(setupPart ? [['coverPart',role==='background'?'Set background color':role==='logo'?'Place spine image…':'Place '+role+' image…',false]] : []),
+    ...(setupPart ? [['coverPart',role==='background'?'Set background color':cover.kind==='epub'?'Place image…':role==='logo'?'Place spine image…':'Place '+role+' image…',false]] : []),
     ...(emptyText ? [['editText','Add text',false]] : []),
     ...(textLayer ? [['editText','Edit text',!active.visible && !role],['rasterize','Rasterize',!active.visible]] : []),
     ['rename','Rename',false],

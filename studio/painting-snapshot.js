@@ -9,7 +9,7 @@ import {minScale,maxScale} from './layer-placement.js?v=91';
 
 import {validLettering} from './lettering.js?v=122';
 
-import {dimensions,checkPhoto,coverParts,coverRoles,coverLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=127';
+import {dimensions,coverMetadata,checkPhoto,coverParts,epubRoles,coverRoles,coverLayerNames,epubLayerNames,coverLayer,coverLayerImage,coverLayerEdits} from './paperback.js?v=131';
 export const boundedWashSignature='RIDGEC03';
 export const layeredCoverSignature='RIDGEC02';
 export const mirrorSignature='RIDGEX01';
@@ -97,11 +97,7 @@ export async function packSnapshot(settings, capture, palette, signal) {
     board={};
     for (const key of Object.keys(boardBytes)) board[key]=await store(data[key]);
   }
-  let cover;
-  if (settings.cover) {
-    const {pages,paper,guides}=settings.cover;
-    cover={pages,paper,guides};
-  }
+  const cover=settings.cover ? coverMetadata(settings.cover) : undefined;
   const meta=text.encode(JSON.stringify({...settings,cover,surfaces,board}));
   const header=new Uint8Array(12);
   const signature = surfaces.some(s=>s.wash?.panelRange) ? boundedWashSignature : (cover || surfaces.some(s=>s.photo?.material)) ? layeredCoverSignature : surfaces.some(s=>s.photo?.pose?.flipX) ? mirrorSignature
@@ -244,10 +240,20 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
     let cover;
     const layers=p.layers.slice(), order=layers.map((_,i)=>i);
     if(p.cover) {
-      const {pages,paper,guides,backColor}=p.cover, d=dimensions(p.cover);
+      const {guides,backColor}=p.cover, d=dimensions(p.cover);
       check(width===d.width && height===d.height && p.size.dpi===300 && typeof guides==='boolean');
-      cover={pages,paper,guides};
-      if (!layeredCover) {
+      cover=coverMetadata(p.cover);
+      if (cover.kind==='epub') {
+        check(layeredCover);
+        const roles=layers.map(l=>l.coverRole).filter(Boolean);
+        check(roles.length===epubRoles.length && epubRoles.every(role=>roles.includes(role)));
+        // Update the original EPUB defaults while keeping custom names.
+        for (const id of order) {
+          const {coverRole:role,name}=layers[id];
+          if (epubRoles.includes(role) && name===coverLayerNames[role])
+            layers[id]={...layers[id],name:epubLayerNames[role]};
+        }
+      } else if (!layeredCover) {
         // These assets were formerly drawn under every real layer. Preserve their
         // stacking, and honor the blank view if the artist had hidden every layer.
         check(backColor===null || hexColor(backColor));
@@ -307,7 +313,7 @@ export async function readSnapshot(blob,p,start,maxDimension,layeredCover=false)
         order.splice(at,0,layers.length);
         layers.push(coverLayer('frontSubtitle'));
       }
-      if (layeredCover) {
+      if (layeredCover && cover.kind!=='epub') {
         // Update old default labels only. Keep custom names and artist-arranged stacks.
         const oldLabels={logo:'Spine publisher logo image',backText:'Back cover text'};
         let oldCover=false;
